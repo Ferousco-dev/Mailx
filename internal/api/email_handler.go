@@ -71,7 +71,7 @@ func (h *emailHandler) recipientLimit() int {
 
 // renderTemplate loads templateID (tenant-scoped) and substitutes variables.
 // Rendering happens here, once, before outbound.Build/DKIM — never again at
-// delivery or retry time (see docs/design-v0.33.md).
+// delivery or retry time (see docs/design/design-v0.33.md).
 func (h *emailHandler) renderTemplate(ctx context.Context, tenantID, templateID string, variables map[string]string) (emailtemplate.Rendered, *apiError) {
 	t, err := h.db.GetTemplate(ctx, tenantID, templateID)
 	if errors.Is(err, database.ErrNotFound) {

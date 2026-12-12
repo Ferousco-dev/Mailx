@@ -154,7 +154,7 @@ func lastMTAValue(field string) string {
 
 // sanitize bounds length and strips control characters (defense against log
 // injection and header injection if this value is ever echoed — see
-// docs/design-v0.32.md "Security"): only printable ASCII/UTF-8 survives, CR/LF
+// docs/design/design-v0.32.md "Security"): only printable ASCII/UTF-8 survives, CR/LF
 // and other control bytes become a space.
 func sanitize(s string, max int) string {
 	if len(s) > max {

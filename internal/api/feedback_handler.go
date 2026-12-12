@@ -23,7 +23,7 @@ type FeedbackConfig struct {
 // tenant-facing /v1 route, NOT general inbound email. It accepts exactly one
 // thing — feedback about a message MailX already sent — from an
 // operator-trusted caller (a bounce mailbox relay or provider webhook adapter
-// the operator runs; see docs/design-v0.32.md). Tenant is always resolved
+// the operator runs; see docs/design/design-v0.32.md). Tenant is always resolved
 // server-side from the correlated message, never from the request.
 type feedbackHandler struct {
 	db          *database.DB
@@ -132,7 +132,7 @@ func (h *feedbackHandler) handleIngest(w http.ResponseWriter, r *http.Request) {
 
 // resolveMessageID prefers a Correlator-verified token (unforgeable) and falls
 // back to a bare message_id, which is safe here ONLY because this whole route
-// already requires the operator ingestion credential (see docs/design-v0.32.md
+// already requires the operator ingestion credential (see docs/design/design-v0.32.md
 // "Correlation" for why a public route could not make the same trade-off).
 func (h *feedbackHandler) resolveMessageID(req feedbackRequest) (string, bool) {
 	if req.CorrelationToken != "" && h.correlator != nil {

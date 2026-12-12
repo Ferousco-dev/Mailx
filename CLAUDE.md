@@ -14,7 +14,7 @@ Every MailX task follows this order:
 
 ### Update Ilana when a task changes any of
 
-new feature; completed milestone; architecture; database schema or migration; API endpoint or contract (also `internal/api/openapi.go`);
+new feature; completed milestone; architecture; database schema or migration; API endpoint or contract (also `internal/api/openapi.json`);
 authentication; authorization/scope; security rule; queue, retry, or delivery behavior/semantics; event or webhook behavior;
 configuration or environment variable; infrastructure; dependency; important bug fix; important invariant; known limitation or
 technical debt; testing requirement; operational behavior; roadmap status.

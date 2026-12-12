@@ -78,7 +78,7 @@ func (db *DB) MarkBroadcastFailed(ctx context.Context, id, reason string) error 
 
 // SnapshotBroadcastBatch advances the durable audience scan by AT MOST
 // batchSize members: one bounded transaction, never the whole audience (see
-// docs/design-v0.36.md "no giant transaction"). Membership rows are
+// docs/design/design-v0.36.md "no giant transaction"). Membership rows are
 // filtered to audience_snapshot_at, so a member added to the Audience after
 // acceptance is never included, however long expansion takes; a member
 // REMOVED before its range is scanned is simply absent from this read (a

@@ -8,7 +8,7 @@
 // (ip4/ip6 mechanisms in direct mode; a named include in relay mode), and build
 // a truthful record to publish or merge.
 //
-// Deliberate limits (documented in docs/design-v0.27.md):
+// Deliberate limits (documented in docs/design/design-v0.27.md):
 //   - include, a, mx, exists, ptr and redirect are parsed but NEVER resolved.
 //     RFC 7208 section 4.6.4 caps evaluation at 10 DNS-querying terms; walking a
 //     tenant-controlled DNS tree is unbounded work, so MailX validates only the

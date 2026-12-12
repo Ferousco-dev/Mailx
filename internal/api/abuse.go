@@ -27,7 +27,7 @@ type Limiter interface {
 // *AbuseControls disables them (development and tests only; cmd/mailx refuses
 // to run without them unless the operator opts out loudly).
 //
-// Failure policy (deliberate, documented in docs/design-v0.31.md): when the
+// Failure policy (deliberate, documented in docs/design/design-v0.31.md): when the
 // limiter store is unreachable, requests that send mail or change state FAIL
 // CLOSED with 503 and Retry-After, because an unmetered outage would let a
 // tenant send without limit. Read-only GETs FAIL OPEN, because they cannot send

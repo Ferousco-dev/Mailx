@@ -82,7 +82,7 @@ func payloadFor(event database.Event) (EventEnvelope, error) {
 	// v0.32: feedback events carry which recipient the feedback was about (the
 	// tenant's own recipient address — not cross-tenant data) and, for bounces,
 	// the RFC 3463 enhanced status. Never the raw DSN/diagnostic text or any
-	// internal correlation token (see docs/design-v0.32.md "Events").
+	// internal correlation token (see docs/design/design-v0.32.md "Events").
 	if publicType == EventBounced || publicType == EventComplained {
 		if v, ok := event.Metadata["recipient"]; ok {
 			data["recipient"] = v

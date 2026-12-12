@@ -23,7 +23,7 @@ const macLen = 16
 // an HMAC, so a party that does not know the server secret cannot claim
 // "this feedback is for message X" merely by knowing or guessing X.
 //
-// Design (docs/design-v0.32.md "Correlation"): message IDs are already 128-bit
+// Design (docs/design/design-v0.32.md "Correlation"): message IDs are already 128-bit
 // crypto-random (internal/storage.NewID) and never sequential, so they are not
 // guessable — but guessability is only ONE of the two properties correlation
 // needs. The other is: an attacker who can submit SOMETHING to the ingestion
@@ -33,7 +33,7 @@ const macLen = 16
 // boundary (internal/api) ALSO requires its own operator credential for every
 // request; the token is defense in depth for the (documented, deferred) case
 // where feedback reaches MailX through a channel that isn't fully trusted
-// end-to-end — see docs/design-v0.32.md "Return-Path" for why MailX does not
+// end-to-end — see docs/design/design-v0.32.md "Return-Path" for why MailX does not
 // yet also embed this token via envelope Return-Path (VERP).
 type Correlator struct {
 	secret []byte

@@ -132,7 +132,7 @@ func (db *DB) UpdateTemplate(ctx context.Context, tenantID, id string, u Templat
 }
 
 // DeleteTemplate is a hard delete: no versioning/soft-delete in v0.33 (see
-// docs/design-v0.33.md). Messages already sent from this template keep their
+// docs/design/design-v0.33.md). Messages already sent from this template keep their
 // own durable content and are unaffected.
 func (db *DB) DeleteTemplate(ctx context.Context, tenantID, id string) error {
 	tag, err := db.pool.Exec(ctx, `DELETE FROM templates WHERE tenant_id = $1 AND id = $2`, tenantID, id)

@@ -20,7 +20,7 @@ import (
 // broadcastHandler accepts bulk-send requests. It durably records the
 // broadcast and returns 202 quickly; it NEVER expands the audience, renders,
 // signs, or sends anything itself — internal/broadcast.Expander does that
-// asynchronously and in bounded steps. See docs/design-v0.36.md.
+// asynchronously and in bounded steps. See docs/design/design-v0.36.md.
 type broadcastHandler struct {
 	db  *database.DB
 	now func() time.Time

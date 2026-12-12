@@ -3,7 +3,7 @@
 // orchestration ONLY: rendering/MIME/DKIM/persistence are the EXISTING
 // primitives (internal/outbound, internal/dkim, internal/mail,
 // internal/storage, database.InsertMessage) — this package creates no
-// second delivery path. See docs/design-v0.36.md.
+// second delivery path. See docs/design/design-v0.36.md.
 package broadcast
 
 import (
@@ -143,7 +143,7 @@ func (e *Expander) tick(ctx context.Context) {
 // process advances ONE broadcast by one bounded step: at most
 // defaultSnapshotBatch audience rows snapshotted and at most
 // defaultMaterializeBatch recipients materialized. Never the whole
-// audience — see docs/design-v0.36.md "no giant transaction".
+// audience — see docs/design/design-v0.36.md "no giant transaction".
 func (e *Expander) process(ctx context.Context, b database.Broadcast) {
 	if err := e.db.MarkBroadcastExpanding(ctx, b.ID); err != nil {
 		if errors.Is(err, database.ErrBroadcastStateConflict) {

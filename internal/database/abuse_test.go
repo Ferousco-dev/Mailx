@@ -101,7 +101,7 @@ func TestListPendingOutboxSingleTenantFillsBatchAndSkipsFutureAndDispatched(t *t
 
 // EXPLAIN evidence that tenant discovery is an index probe, not a scan of the
 // backlog. Skips the plan-shape assertion when the table is too small for the
-// planner to prefer the index; the shape is recorded in docs/design-v0.31.md.
+// planner to prefer the index; the shape is recorded in docs/design/design-v0.31.md.
 func TestListPendingOutboxUsesTenantIndex(t *testing.T) {
 	db := newTestDB(t)
 	ctx := context.Background()
@@ -117,7 +117,7 @@ func TestListPendingOutboxUsesTenantIndex(t *testing.T) {
 	if _, err := db.pool.Exec(ctx, `SET enable_seqscan = off`); err != nil {
 		t.Skip("cannot steer planner on this pool")
 	}
-	// The real fair-dispatch query, logged as evidence (recorded in docs/design-v0.31.md).
+	// The real fair-dispatch query, logged as evidence (recorded in docs/design/design-v0.31.md).
 	if pr, perr := db.pool.Query(ctx, "EXPLAIN (ANALYZE, COSTS OFF, TIMING OFF) "+fairOutboxSQL, 100, maxFairTenants); perr == nil {
 		for pr.Next() {
 			var line string

@@ -72,7 +72,7 @@ Auth: `Authorization: Bearer mx_<key_id>_<secret>` (not a JWT). Scopes: `emails:
 Operator listener (`MAILX_OBSERVABILITY_ADDR`, default `:9090`, separate from the API): `GET /metrics`, `/health/live` (no dependency calls), `/health/ready`; no `/v1`.
 Routes: `POST /v1/emails`, `GET /v1/emails[/{id}]`, `/v1/domains` (+`/{id}`, `/{id}/verify`, DELETE), `/v1/webhooks` (+`/{id}`, `/{id}/rotate-secret`, `/{id}/deliveries`, DELETE), `GET /v1/events`, `GET /v1/domains/{id}/dkim` (+POST, `/verify`), `GET /v1/domains/{id}/spf`, `POST /v1/domains/{id}/spf/verify`, `GET /v1/domains/{id}/dmarc`, `POST /v1/domains/{id}/dmarc/verify`, `POST|GET /v1/suppressions`, `GET|DELETE /v1/suppressions/{id}`.
 `POST /v1/emails` in v0.22: text/html body, to/cc/bcc, reply-to; **all recipients must share one domain (422 `mixed_recipient_domains`)**; attachments/tags/custom headers deferred.
-OpenAPI is hand-written (`internal/api/openapi.go`) and guarded by a runtime drift test: API changes must update it. As of DEC-196 the spec carries `tags` (13 resource groups) + `operationId` on every operation, and `info.contact`/`info.license` + two `servers` entries (production + self-hosted relative) — a company-standard, Swagger-UI-groupable contract, not just a flat route dump. `/docs` (Swagger UI at `internal/api/openapi.go`'s `docsPage`, CDN-served, dev-only) has deep linking, persisted auth, and a tag/operation filter box enabled.
+OpenAPI is hand-written (`internal/api/openapi.json`, embedded by `internal/api/openapi.go`) and guarded by a runtime drift test: API changes must update it. As of DEC-196 the spec carries `tags` (13 resource groups) + `operationId` on every operation, and `info.contact`/`info.license` + two `servers` entries (production + self-hosted relative) — a company-standard, Swagger-UI-groupable contract, not just a flat route dump. `/docs` (Swagger UI at `internal/api/openapi.go`'s `docsPage`, CDN-served, dev-only) has deep linking, persisted auth, and a tag/operation filter box enabled.
 
 ## Database (PostgreSQL 16; migrations 000001-000014; forward-only fixes, applied migrations never edited)
 
@@ -124,7 +124,7 @@ Abuse controls (v0.31), all optional, invalid value FAILS STARTUP: `MAILX_ABUSE_
 - Invariants: metrics/logging failure never alters SMTP, queue, DB, event, or webhook behavior; no logs table, no migrations (still 11).
 - Worker errors passed to `WithOnError` are internal-infrastructure errors only; the recipient address was removed from the worker's "not addressable" error text.
 
-## Outbound SMTP TLS (v0.24; design: `docs/design-v0.24.md`)
+## Outbound SMTP TLS (v0.24; design: `docs/design/design-v0.24.md`)
 
 - Flow: 220 -> EHLO (HELO fallback on 5xx) -> capabilities -> policy -> `STARTTLS` (must be 220) -> reject if bytes follow the 220 -> `s.caps = nil` -> `tls.Client(raw).HandshakeContext` (bounded) -> swap I/O to TLS conn -> EHLO again (no HELO fallback) -> new capabilities -> MAIL/RCPT/DATA. `raw` never changes (deadline watcher race-free); `conn` is the I/O conn.
 - Policy `MAILX_SMTP_TLS_POLICY`: `opportunistic` (default: TLS if advertised, plaintext only when NOT advertised) or `required` (never sends a message without verified TLS; fails before MAIL FROM). No silent downgrade: refusal (even 5xx), malformed reply, handshake or verification failure, or post-TLS EHLO failure fails the attempt; no plaintext retry on that connection or by reconnecting.
@@ -135,7 +135,7 @@ Abuse controls (v0.31), all optional, invalid value FAILS STARTUP: `MAILX_ABUSE_
 - Invariants added: capabilities from before a handshake are never used after it; `Accepted=true` over TLS is never retransmitted even if QUIT/teardown fails (tested at client and worker-pipeline level); liveness/readiness never depend on remote SMTP/TLS; the inbound listener does not advertise STARTTLS (tested).
 - Deployment: the Docker runtime image installs `ca-certificates` (alpine ships none, which would have broken all peer verification including HTTPS webhooks).
 
-## Outbound SMTP AUTH / trusted relay (v0.25; design: `docs/design-v0.25.md`)
+## Outbound SMTP AUTH / trusted relay (v0.25; design: `docs/design/design-v0.25.md`)
 
 - Flow: ... EHLO again (post-TLS) -> AUTH advertised in THAT reply? -> PLAIN (preferred) or LOGIN -> 235 -> MAIL FROM. Credentials imply TLS-required regardless of `MAILX_SMTP_TLS_POLICY`; no STARTTLS, refused STARTTLS, handshake or certificate failure all end the attempt before any AUTH byte. Mechanism chosen only from post-TLS capabilities (both `AUTH x y` and legacy `AUTH=x y` spellings). PLAIN uses the initial response unless the command would exceed the line limit, then the challenge form. CRAM-MD5, DIGEST-MD5, XOAUTH2/OAUTHBEARER, SCRAM unsupported.
 - Routing: `delivery.Config.Relay` (nil = direct). Relay mode routes every delivery to the one configured relay (no MX lookup, no credentials-bearing path anywhere else, no fallback to direct on any failure). Direct mode resolves MX hosts and carries no credentials. `delivery.Result.Transport` = direct|relay. Config: `MAILX_RELAY_HOST` (enables), `MAILX_RELAY_PORT` (587), `MAILX_RELAY_USERNAME`, `MAILX_RELAY_PASSWORD`; invalid combinations are startup errors that name variables, never values. Compose and `.env.example` carry no credentials.
@@ -144,7 +144,7 @@ Abuse controls (v0.31), all optional, invalid value FAILS STARTUP: `MAILX_ABUSE_
 - Observability: `mailx_smtp_auth_attempts_total{mechanism (plain|login|none), outcome (success|rejected|temporary|no_tls|not_advertised|no_mechanism|protocol_error|connection_lost|timeout|canceled)}`; worker `delivery_outcome` adds `transport`, `auth_mechanism`, `auth_outcome`. Liveness/readiness never touch the relay.
 - Invariants added: credentials never sent over plaintext or on stale pre-TLS capabilities; MAIL FROM unreachable before 235; direct MX delivery never authenticates (tested with a real MX that offers AUTH); relay failure never becomes direct delivery; AUTH success is not delivery (Accepted still needs final DATA 2xx; QUIT failure after acceptance keeps Accepted=true through the relay path).
 
-## DKIM and verified-From (v0.26; design: `docs/design-v0.26.md`)
+## DKIM and verified-From (v0.26; design: `docs/design/design-v0.26.md`)
 
 - Verified-From: `POST /v1/emails` requires the RFC 5322 From domain (parsed with `net/mail`, canonicalized by `domain.Normalize` via `domain.FromDomain`) to EXACTLY equal a verified, non-deleted domain of the authenticated tenant (`db.VerifiedSenderDomain`). No suffix or parent/subdomain inference; another tenant's or an unverified domain gives 403 `from_domain_not_authorized`. Runs before the idempotency claim, the FileStore write and every insert; `InsertMessage(SenderDomain)` re-checks FOR SHARE in its transaction. MAIL FROM is still the From address (bounce architecture unchanged). The API is the only outbound creator.
 - Signing: `dkim.Sign` = rsa-sha256, 2048-bit, relaxed/relaxed, d=From domain (must equal the message From domain, exactly one From), signed headers from,to,cc,subject,date,message-id,mime-version,content-type,content-transfer-encoding,reply-to (present ones), tags v,a,c,d,s,t,h,bh,b only. Done at acceptance in the API after MIME is final and before storage: stored bytes = queued bytes = transmitted bytes (tested at a capturing MX for direct and relay, plus independent verification with go-msgauth). Retries resend the stored bytes; a message keeps its acceptance-time signature across key rotation.
@@ -155,7 +155,7 @@ Abuse controls (v0.31), all optional, invalid value FAILS STARTUP: `MAILX_ABUSE_
 - API: `GET|POST /v1/domains/{id}/dkim`, `POST /v1/domains/{id}/dkim/verify` (domains:read/write, tenant-scoped 404); OpenAPI updated (drift test).
 - Observability: `mailx_dkim_signatures_total{algorithm (rsa-sha256), outcome (signed|unsigned_no_key|key_unavailable|key_decrypt_failed|key_invalid|sign_failed|domain_mismatch)}`; nothing domain-, selector- or key-derived is logged or labelled.
 
-## SPF sending-authorization guidance (v0.27; design: `docs/design-v0.27.md`)
+## SPF sending-authorization guidance (v0.27; design: `docs/design/design-v0.27.md`)
 
 - Purpose: help a tenant publish ONE correct SPF record and check it. It is guidance/readiness only: it never authorizes sending, never blocks sending, never evaluates a message, and never emits Received-SPF/Authentication-Results.
 - SPF identity (verified in code): receivers check the envelope sender. MAIL FROM = the API From address (`email_handler.go`), so the record belongs on the tenant's own sending domain. Bounces use the null reverse path, for which receivers check HELO; MailX's HELO/EHLO is the constant `mailx.local` (`cmd/mailx/serve.go`), which cannot carry an SPF record (deliverability gap, v0.29). Header From and DMARC alignment are out of scope (v0.28).
@@ -167,7 +167,7 @@ Abuse controls (v0.31), all optional, invalid value FAILS STARTUP: `MAILX_ABUSE_
 - No persistence: DNS is the source of truth; no migration, no index. Observability: `mailx_spf_verifications_total{mode (direct|relay), outcome (statuses)}` allowlisted; no domain/tenant/IP/record/DNS-error label or log field. Health endpoints never touch SPF or public DNS.
 - Structural boundary test: `internal/spf` may not import smtp/delivery/worker/dkim/queue/dispatch/secretbox; smtp/delivery/worker/dkim/dispatch/queue/retry/bounce may not import spf; `email_handler.go` must not mention SPF. So SPF cannot alter routing, relay credentials, STARTTLS, AUTH, signing or delivery truth.
 
-## DMARC readiness (v0.28; design: `docs/design-v0.28.md`)
+## DMARC readiness (v0.28; design: `docs/design/design-v0.28.md`)
 
 - Standard: RFC 9989 (with 9990/9991) obsoletes RFC 7489 (verified at rfc-editor.org). MailX follows it: `pct/rf/ri` removed (ignored, warning), `np/psd/t` parsed, multiple records discarded, unknown tags ignored, `v=DMARC1` first, `p` absent + valid `rua` acts as `p=none`. Tag names/values are matched case-insensitively (lenient ABNF reading).
 - Sender-side only: no receiving-side evaluation, no Authentication-Results/DMARC-Signature, never blocks or authorizes sending, never claims a receiver result (`receiver_result` is always `not_observed`). DMARC cannot grant From authorization (tested); DKIM/SPF are consumed as facts and not modified (tested both ways).
@@ -180,7 +180,7 @@ Abuse controls (v0.31), all optional, invalid value FAILS STARTUP: `MAILX_ABUSE_
 - Null reverse-path: DSNs are still not transmitted; if they ever are with `MAIL FROM:<>`, SPF would use `postmaster@<HELO>` = the configured SMTP hostname (v0.29; `mailx.local` only in local mode) which cannot align with a tenant From domain; only an aligned DKIM signature could give DMARC. DSN transmission is still out of scope.
 - Boundary tests: `internal/dmarc` may not import smtp/delivery/worker/dkim/spf/queue/dispatch/secretbox; those and the send handler may not reference DMARC.
 
-## Public SMTP identity (v0.29; design: `docs/design-v0.29.md`)
+## Public SMTP identity (v0.29; design: `docs/design/design-v0.29.md`)
 
 - Two identity layers, never conflated: a TENANT's verified domain controls From authorization, DKIM `d=`, SPF policy and DMARC alignment; the INFRASTRUCTURE hostname (`MAILX_SMTP_HOSTNAME`, the operator's, the PTR name of the sending IPs) controls EHLO/HELO, PTR/rDNS, forward DNS, Message-ID domain and the DSN Reporting-MTA. It is never derived from a tenant domain and tenants never create PTR records.
 - Modes (`cmd/mailx/smtpidentity.go`): hostname set => validated strictly at startup (invalid => startup fails naming the variable and a reason code, never the value); `MAILX_SENDING_IPS` set => hostname REQUIRED (public direct SMTP never uses `mailx.local`); neither => local identity `mailx.local` (compose, tests, fake MX); relay without hostname => local identity with a startup warning. Startup is static only: DNS is never consulted, so a DNS outage cannot stop MailX; `/health/*` never depend on it.
@@ -194,7 +194,7 @@ Abuse controls (v0.31), all optional, invalid value FAILS STARTUP: `MAILX_ABUSE_
 
 - Database settings validation (v0.29 follow-up): at startup MailX reads `max_connections`, `superuser_reserved_connections`, `fsync`, `full_page_writes` and `synchronous_commit` (`database.DB.ServerSettings`) and logs `db_settings_warning` with a bounded `code` (`db_pool_exceeds_server_connections`, `db_fsync_off`, `db_full_page_writes_off`, `db_synchronous_commit_off`) when the pool (default 10) does not fit the non-reserved connections or durability is weakened; it never blocks startup and never touches DNS. Verified end to end: silent against the low-memory profile, four warnings against a deliberately weakened server. Opt-in memory profile: `compose.low-memory.yaml` (DEC-077); the default Compose file keeps stock PostgreSQL settings.
 
-## Recipient suppression (v0.30; design: `docs/design-v0.30.md`)
+## Recipient suppression (v0.30; design: `docs/design/design-v0.30.md`)
 
 - Meaning: durable tenant-scoped POLICY ("this tenant must not send to this address"), NOT a delivery fact. History is never rewritten by creating/deleting one. Table `suppressions` (migration 000013): `UNIQUE (tenant_id, email)` is both the concurrency control (`INSERT .. ON CONFLICT DO NOTHING`; first writer's reason/source win) and the hot lookup index; `idx_suppressions_tenant_created (tenant_id, created_at DESC, id DESC)` serves keyset listing. `reason` manual|hard_bounce|complaint|unsubscribe, `source` api|delivery|feedback (WHY vs HOW); only manual/api and hard_bounce/delivery are produced; complaint/unsubscribe/feedback are reserved (schema-ready for v0.32, refused by the API so callers cannot forge system facts). Evidence columns for hard bounces: `message_id`, `smtp_code`, `enhanced_status`.
 - Key (`suppression.Normalize`, used by API, worker AND store): trim + one `<>` pair + one trailing domain dot; ASCII only; plain dot-atom local part; LDH domain, no IP-looking names; LOCAL PART LOWER-CASED FOR THE KEY ONLY (transport still preserves case; RFC 5321 2.4 discourages case-sensitive local parts and folding is the fail-safe direction for a deny list); dots and `+tag` are never folded (no provider rules). Every accepted recipient must be keyable (422 `invalid_recipient` at acceptance).
@@ -208,7 +208,7 @@ Abuse controls (v0.31), all optional, invalid value FAILS STARTUP: `MAILX_ABUSE_
 - Observability: `mailx_suppression_checks_total{result clear|partial|all|error}`, `mailx_suppression_writes_total{reason,source}` (allowlisted); no address/tenant/domain/message label; health unchanged; no Redis cache (PostgreSQL is the only source of truth).
 - Measured (EXPLAIN ANALYZE, BUFFERS, 120,000 rows over two tenants): recipient lookup Index Only Scan on the unique index 0.031 ms/14 buffers; worker join 0.016 ms; list index-ordered, no sort, 0.014 ms; end-to-end benchmark ~0.36 ms per delivery attempt including the PostgreSQL round trip.
 
-## Abuse controls (v0.31; design: `docs/design-v0.31.md`)
+## Abuse controls (v0.31; design: `docs/design/design-v0.31.md`)
 
 - Purpose: make legitimate sending safer (limit blast radius of a compromised key, runaway client, or one tenant starving others). NOT a reputation system, content filter, ML, billing, or warm-up.
 - Tenant is the primary boundary. `requestLimitMiddleware` (after `authenticateMiddleware`, so unauthenticated requests never spend a bucket) charges a TENANT bucket and the API KEY's guard bucket in ONE atomic call (all-or-nothing); key limit <= tenant limit is validated, and every key charges the tenant bucket, so extra keys never raise a limit. 429 `tenant_rate_limited` / `api_key_rate_limited`.
