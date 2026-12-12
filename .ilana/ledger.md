@@ -379,3 +379,7 @@ User set a new product direction (trust-first, developer-first, CLI-first; `docs
 - Found: `TestMFAVerifyRateLimitedAndOAuthNotConfigured` fails on the pre-refactor code too when run alone (see DEF-031).
 
 - Dependency upgrade (user approved): Go 1.27.2 -> 1.27.5, x/net 0.60.0 -> 0.64.0, x/crypto 0.57.0 -> 0.60.0, x/sync, x/sys, x/text bumped with them. govulncheck: no vulnerabilities found. RSK-050 closed.
+
+## 2026-12-12 delivery receipts decided (DEC-256)
+- PR #42 merged (`3134e52`). Dependabot #36 and #38 closed as superseded; #32, #40, #41 left open for the user.
+- User decided against a compulsory per-message receipt callback; the existing email and event log is the receipt, webhooks stay opt-in. Next: developer CLI.

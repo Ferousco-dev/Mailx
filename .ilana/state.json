@@ -18,7 +18,7 @@
     "DEF": 31,
     "CR": 25,
     "RSK": 52,
-    "DEC": 255,
+    "DEC": 256,
     "MET": 72,
     "ETH": 1
   },
@@ -38,7 +38,7 @@
     "ilana_current_through": "v0.48 deliver and forget",
     "current_milestone": "v0.48 Deliver and Forget",
     "current_milestone_status": "v0.48 deliver and forget complete (DEC-251..254): content deleted at terminal outcome, receipts kept 30 days by default, sweep for leftovers. v0.47 items still open: leave-org/transfer-ownership, email change, org slug; live Paystack test-mode verification of auto-renewal (RSK-048).",
-    "next_milestone": "Developer CLI (login, domains, keys, send, logs) per docs/vision.md; v0.49 Stress Test (moved from v0.48 by CR-025); live Paystack test-mode verification before launch (RSK-048)",
+    "next_milestone": "Developer CLI (login, domains, keys, send, logs --follow) per docs/vision.md; DEC-256 makes the existing log the delivery receipt. Then v0.49 Stress Test (CR-025); live Paystack test-mode verification before launch (RSK-048). Open: code still has Free/Plus/Pro plans while the vision says Free and Pro only.",
     "broadcast_controls": {
       "status": "implemented in PR #30; pending review",
       "decision": "DEC-250",
