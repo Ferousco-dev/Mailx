@@ -560,9 +560,18 @@ func (h *EmailHandler) HandleList(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	ids := make([]string, len(rows))
+	for i, msg := range rows {
+		ids[i] = msg.ID
+	}
+	recipients, err := h.DB.ListRecipientsForMessages(r.Context(), ids)
+	if err != nil {
+		httpx.WriteError(w, r, httpx.NewError(httpx.ErrInternal, "internal_error", "failed to list emails"))
+		return
+	}
 	resp := EmailList{Data: make([]Email, 0, len(rows))}
 	for _, msg := range rows {
-		resp.Data = append(resp.Data, emailFromRow(msg, nil))
+		resp.Data = append(resp.Data, emailFromRow(msg, recipients[msg.ID]))
 	}
 	if len(rows) == limit {
 		last := rows[len(rows)-1]

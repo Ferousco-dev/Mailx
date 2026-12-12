@@ -70,6 +70,34 @@ func (db *DB) ListRecipients(ctx context.Context, messageID string) ([]Recipient
 	return out, rows.Err()
 }
 
+// ListRecipientsForMessages loads the recipients of many messages in one
+// query (for a page of the email list), keyed by message id, each in
+// insertion order. Callers pass ids they already scoped to one tenant.
+func (db *DB) ListRecipientsForMessages(ctx context.Context, messageIDs []string) (map[string][]Recipient, error) {
+	out := make(map[string][]Recipient, len(messageIDs))
+	if len(messageIDs) == 0 {
+		return out, nil
+	}
+	rows, err := db.pool.Query(ctx, `
+		SELECT id, message_id, address, header_kind, status, smtp_code, enhanced_status, diagnostic, created_at, updated_at
+		FROM recipients WHERE message_id = ANY($1) ORDER BY message_id, created_at, id`,
+		messageIDs,
+	)
+	if err != nil {
+		return nil, fmt.Errorf("database: list recipients for messages: %w", normalizeErr(err))
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var r Recipient
+		if err := rows.Scan(&r.ID, &r.MessageID, &r.Address, &r.HeaderKind, &r.Status,
+			&r.SMTPCode, &r.EnhancedStatus, &r.Diagnostic, &r.CreatedAt, &r.UpdatedAt); err != nil {
+			return nil, fmt.Errorf("database: scan recipient: %w", err)
+		}
+		out[r.MessageID] = append(out[r.MessageID], r)
+	}
+	return out, rows.Err()
+}
+
 // RecipientStatusUpdate is one recipient's terminal status, as produced by
 // internal/bounce.RecipientStatuses. address (not id) identifies the
 // recipient, since that is what the delivery/bounce layers actually know.
