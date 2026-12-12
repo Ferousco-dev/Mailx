@@ -17,9 +17,11 @@
   </p>
 </div>
 
-MailX is open-source email infrastructure written in Go. Submit mail through a tenant-scoped REST API or authenticated SMTP submission, send directly to recipient mail servers or through a trusted relay, and follow each message through signed webhooks.
+MailX is open-source email delivery for developers, built on trust. It delivers your email and then deletes it.
 
-PostgreSQL records delivery history. Redis schedules work, and local storage keeps the MIME message. The protocol, queue and delivery code live in this repository.
+Send through the REST API or through SMTP with an API key as the password, whichever fits your app. MailX delivers directly to recipient mail servers or through a trusted relay. While a message is on its way, MailX keeps its content so it can retry. Once it is delivered, or fails for good, the body, attachments, subject and From header are deleted. What stays is a short receipt (recipients, each attempt, the receiving server's reply and the final status), which you can read through the API or receive through signed webhooks. Receipts are deleted too, after 30 days by default.
+
+The code is open, so you can read exactly how this works. See [the vision](./docs/vision.md) for where MailX is going.
 
 > [!WARNING]
 > MailX is under active development and is not production-ready. The supplied stack is for local development. Keep the unauthenticated SMTP receiver and operator endpoints off untrusted networks.
@@ -28,6 +30,7 @@ PostgreSQL records delivery history. Redis schedules work, and local storage kee
 
 | Area | Included |
 | --- | --- |
+| Privacy | Message content deleted once delivery ends, short delivery receipts, retention controls |
 | Sending | Plain text and HTML, templates, scheduled emails, batch submission, direct MX delivery and authenticated relay delivery |
 | Campaigns | Contacts, audiences, personalized broadcasts, scheduling, rescheduling before expansion and cancellation of further message handoffs |
 | Delivery safety | Verified sender domains, DKIM signing, recipient suppression, tenant limits, bounded workers and durable retry history |
@@ -179,7 +182,7 @@ flowchart TD
     Submission["Authenticated SMTP submission<br/>Implicit TLS, optional"] --> Accept
     Campaign["Scheduled broadcast"] --> Expand["Snapshot and personalize<br/>Bounded expansion"]
     Expand --> Accept
-    Accept --> Files[("Local message storage<br/>Raw MIME and attachments")]
+    Accept --> Files[("Local message storage<br/>Raw MIME and attachments, only while in flight")]
     Accept --> DB[("PostgreSQL<br/>Messages, recipients, outbox and events")]
     DB --> Dispatch["Dispatch due outbox work"]
     Dispatch --> Redis[("Redis<br/>Available jobs and leased claims")]
@@ -187,6 +190,7 @@ flowchart TD
     Worker --> Transport["MX lookup or trusted relay<br/>SMTP and STARTTLS policy"]
     Transport --> Remote["Recipient mail server"]
     Worker -->|"Persist outcome before ack or retry"| DB
+    Worker -->|"Delete content once delivery ends"| Files
     DB --> Fanout["Durable event fan-out"]
     Fanout --> Hooks["Webhook workers<br/>Sign, deliver and retry"]
     Hooks --> Target["Subscriber HTTPS endpoint"]
@@ -201,11 +205,13 @@ flowchart TD
 | Component | Responsibility |
 | --- | --- |
 | PostgreSQL | Authoritative message state, attempts, tenant data, campaign snapshots and webhook history |
-| Local files | Stored message bytes and extracted attachments |
+| Local files | Message bytes and attachments, kept only until delivery ends |
 | Redis | Job scheduling and temporary claim ownership |
 | Workers | Delivery attempts; commit outcomes before acknowledging jobs or scheduling retries |
 
 Acceptance writes the message, recipients, queued event and outbox row in one database transaction. The dispatcher retries the handoff to Redis. Workers load durable state when reclaiming a job, so they can resume after a crash.
+
+When a message reaches its final status (delivered, failed, bounced or suppressed), the worker deletes its content and clears its subject and From header. A sweep at startup and every five minutes catches anything a crash left behind. Looking up the email afterwards returns the receipt with `content_deleted: true`.
 
 Delivery is at least once. A crash after a remote server accepts mail but before MailX records that outcome can lead to a repeat attempt. SMTP has no transaction that spans both servers.
 
@@ -315,8 +321,9 @@ Tests use isolated PostgreSQL schemas and Redis namespaces. Set `MAILX_TEST_DATA
 
 | Path | Contains |
 | --- | --- |
-| [`cmd/mailx`](./cmd/mailx) | Runtime wiring, configuration and operator commands |
-| [`internal/api`](./internal/api) | HTTP handlers, middleware and the OpenAPI contract |
+| [`cmd/mailx`](./cmd/mailx) | Runtime wiring; [`config`](./cmd/mailx/internal/config) reads settings, [`admin`](./cmd/mailx/internal/admin) holds operator commands |
+| [`internal/api`](./internal/api) | Server and routes. One folder per feature: [`emails`](./internal/api/emails), [`senders`](./internal/api/senders) (domains, DKIM, SPF, DMARC, BIMI), [`contactbook`](./internal/api/contactbook), [`campaigns`](./internal/api/campaigns), [`mailtemplates`](./internal/api/mailtemplates), [`eventhooks`](./internal/api/eventhooks), [`blocklist`](./internal/api/blocklist), [`insights`](./internal/api/insights), [`tracker`](./internal/api/tracker), [`feedbackapi`](./internal/api/feedbackapi), [`accounts`](./internal/api/accounts), [`subscriptions`](./internal/api/subscriptions), [`limits`](./internal/api/limits), [`docs`](./internal/api/docs) (OpenAPI), shared helpers in [`httpx`](./internal/api/httpx) |
+| [`internal/forget`](./internal/forget) | Deletes message content once delivery ends |
 | [`internal/database`](./internal/database) | PostgreSQL repositories and versioned migrations |
 | [`internal/smtp`](./internal/smtp) | SMTP protocol server and outbound client |
 | [`internal/broadcast`](./internal/broadcast) | Campaign snapshots and bounded message handoffs |
@@ -325,7 +332,7 @@ Tests use isolated PostgreSQL schemas and Redis namespaces. Set `MAILX_TEST_DATA
 
 ## Project status
 
-MailX implements the sending pipeline and account backend, with features through the v0.47 account and organization work. Some features require optional configuration. The repository remains a project under active development. Its [progress record](./.ilana/milestones.md) tracks the completed milestones and remaining scope.
+MailX implements the sending pipeline and account backend, with features through v0.48 (deliver and forget). A developer CLI and agent access are next; see [the vision](./docs/vision.md). Some features require optional configuration. The repository remains a project under active development. Its [progress record](./.ilana/milestones.md) tracks the completed milestones and remaining scope.
 
 DNS readiness checks describe sender configuration; they cannot guarantee inbox placement. General inbound mailbox hosting is outside the current scope. Generated bounce/DSN reports are recorded locally rather than automatically sent.
 
