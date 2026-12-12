@@ -3,6 +3,8 @@ package api
 import (
 	"context"
 
+	"github.com/Ferousco-dev/mailx/internal/api/limits"
+
 	"github.com/Ferousco-dev/mailx/internal/database"
 	"github.com/Ferousco-dev/mailx/internal/dkim"
 	"github.com/Ferousco-dev/mailx/internal/storage"
@@ -10,7 +12,7 @@ import (
 
 type SubmissionAcceptor struct{ h *emailHandler }
 
-func NewSubmissionAcceptor(db *database.DB, store *storage.FileStore, dkimSvc *dkim.Service, abuse *AbuseControls, msgDomain string) *SubmissionAcceptor {
+func NewSubmissionAcceptor(db *database.DB, store *storage.FileStore, dkimSvc *dkim.Service, abuse *limits.AbuseControls, msgDomain string) *SubmissionAcceptor {
 	h := newEmailHandler(db, store)
 	h.dkim = dkimSvc
 	h.abuse = abuse

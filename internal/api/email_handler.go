@@ -10,6 +10,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Ferousco-dev/mailx/internal/api/limits"
+
 	"github.com/Ferousco-dev/mailx/internal/api/httpx"
 
 	"github.com/Ferousco-dev/mailx/internal/database"
@@ -48,7 +50,7 @@ type emailHandler struct {
 	dkim *dkim.Service
 	now  func() time.Time
 	// abuse holds outbound abuse controls; nil disables them.
-	abuse *AbuseControls
+	abuse *limits.AbuseControls
 	// msgDomain is the right-hand side of generated Message-IDs (RFC 5322 3.6.4:
 	// a domain of the generating host). It is MailX's infrastructure hostname,
 	// never a tenant domain, and defaults to the local development identity.

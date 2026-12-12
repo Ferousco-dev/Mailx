@@ -4,6 +4,8 @@ import (
 	"context"
 	"time"
 
+	"github.com/Ferousco-dev/mailx/internal/api/limits"
+
 	"github.com/Ferousco-dev/mailx/internal/api/httpx"
 	"github.com/Ferousco-dev/mailx/internal/api/subscriptions"
 	"github.com/Ferousco-dev/mailx/internal/database"
@@ -41,7 +43,7 @@ func (h *emailHandler) admitSend(ctx context.Context, tenantID string, deliverab
 	if queued >= p.TenantMaxQueuedMessages {
 		a.Metrics.AbuseDecision("tenant_queue", "limited")
 		e := httpx.NewError(httpx.ErrRateLimited, "tenant_queue_full", "this account has too many undelivered messages; retry after they drain")
-		e.RetryAfter = capacityRetryAfter
+		e.RetryAfter = limits.CapacityRetryAfter
 		return e
 	}
 	a.Metrics.AbuseDecision("tenant_queue", "allowed")
@@ -53,7 +55,7 @@ func (h *emailHandler) admitSend(ctx context.Context, tenantID string, deliverab
 	if pending >= p.MaxPendingDispatch {
 		a.Metrics.AbuseDecision("backpressure", "limited")
 		e := httpx.NewError(httpx.ErrTemporarilyUnavailable, "system_busy", "MailX is temporarily at capacity; retry later")
-		e.RetryAfter = capacityRetryAfter
+		e.RetryAfter = limits.CapacityRetryAfter
 		return e
 	}
 	a.Metrics.AbuseDecision("backpressure", "allowed")
@@ -66,7 +68,7 @@ func (h *emailHandler) admitSend(ctx context.Context, tenantID string, deliverab
 		a.Metrics.AbuseDecision("recipient", "unavailable")
 		a.Logger().Error("rate_limiter_unavailable", "route_class", "send")
 		e := httpx.NewError(httpx.ErrTemporarilyUnavailable, "rate_limiter_unavailable", "sending limits are temporarily unavailable; retry later")
-		e.RetryAfter = unavailableRetryAfter
+		e.RetryAfter = limits.UnavailableRetryAfter
 		return e
 	case dec.Impossible:
 		a.Metrics.AbuseDecision("recipient", "impossible")

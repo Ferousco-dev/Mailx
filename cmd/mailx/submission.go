@@ -6,6 +6,8 @@ import (
 	"os"
 	"strings"
 
+	"github.com/Ferousco-dev/mailx/internal/api/limits"
+
 	stdmail "net/mail"
 
 	"github.com/Ferousco-dev/mailx/internal/api"
@@ -77,7 +79,7 @@ func normalizeMailboxKey(addr string) string {
 	return strings.ToLower(strings.TrimSpace(addr))
 }
 
-func runSubmissionReceiver(ctx context.Context, db *database.DB, store *storage.FileStore, dkimSvc *dkim.Service, abuse *api.AbuseControls, authSvc *auth.Service, msgDomain string, o obs) error {
+func runSubmissionReceiver(ctx context.Context, db *database.DB, store *storage.FileStore, dkimSvc *dkim.Service, abuse *limits.AbuseControls, authSvc *auth.Service, msgDomain string, o obs) error {
 	addr := submissionAddr()
 	certFile := os.Getenv("MAILX_SUBMISSION_TLS_CERT")
 	keyFile := os.Getenv("MAILX_SUBMISSION_TLS_KEY")

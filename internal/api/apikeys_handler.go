@@ -8,6 +8,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Ferousco-dev/mailx/internal/api/limits"
+
 	"github.com/Ferousco-dev/mailx/internal/api/httpx"
 
 	"github.com/Ferousco-dev/mailx/internal/auth"
@@ -222,7 +224,7 @@ func (h *orgAPIKeyHandler) handleRevoke(w http.ResponseWriter, r *http.Request) 
 // apiKeyMintLimitMiddleware bounds POST create/rotate per human, mirroring
 // orgInviteLimitMiddleware (DEC-247): an authenticated, owner-gated,
 // occasional mutation keyed on the verified human ID rather than IP.
-func apiKeyMintLimitMiddleware(a *AbuseControls) func(http.Handler) http.Handler {
+func apiKeyMintLimitMiddleware(a *limits.AbuseControls) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		if a == nil || a.Limiter == nil {
 			return next
@@ -238,7 +240,7 @@ func apiKeyMintLimitMiddleware(a *AbuseControls) func(http.Handler) http.Handler
 				a.Metrics.AbuseDecision("api_key_mint", "unavailable")
 				a.Logger().Error("rate_limiter_unavailable", "route_class", "api_key_mint")
 				e := httpx.NewError(httpx.ErrTemporarilyUnavailable, "rate_limiter_unavailable", "request limiting is temporarily unavailable; retry later")
-				e.RetryAfter = unavailableRetryAfter
+				e.RetryAfter = limits.UnavailableRetryAfter
 				httpx.WriteError(w, r, e)
 			case dec.Impossible:
 				a.Metrics.AbuseDecision("api_key_mint", "impossible")

@@ -9,9 +9,10 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Ferousco-dev/mailx/internal/api/limits"
+
 	"github.com/Ferousco-dev/mailx/cmd/mailx/internal/obs"
 
-	"github.com/Ferousco-dev/mailx/internal/api"
 	"github.com/Ferousco-dev/mailx/internal/ratelimit"
 	"github.com/Ferousco-dev/mailx/internal/worker"
 	"github.com/redis/go-redis/v9"
@@ -152,11 +153,11 @@ func OpenAbuseControls(o obs.Obs) (*AbuseRuntime, error) {
 }
 
 // APIControls returns the API's controls, or nil when disabled.
-func (a *AbuseRuntime) APIControls(o obs.Obs) *api.AbuseControls {
+func (a *AbuseRuntime) APIControls(o obs.Obs) *limits.AbuseControls {
 	if a == nil || !a.Enabled {
 		return nil
 	}
-	return &api.AbuseControls{Limiter: a.Store, Policy: a.Policy, Metrics: o.Metrics, Log: o.Log, TrustedProxyCIDRs: trustedProxyCIDRs(o)}
+	return &limits.AbuseControls{Limiter: a.Store, Policy: a.Policy, Metrics: o.Metrics, Log: o.Log, TrustedProxyCIDRs: trustedProxyCIDRs(o)}
 }
 
 // trustedProxyCIDRs parses MAILX_TRUSTED_PROXY_CIDRS (comma-separated

@@ -7,6 +7,8 @@ import (
 	"net/url"
 	"time"
 
+	"github.com/Ferousco-dev/mailx/internal/api/limits"
+
 	"github.com/Ferousco-dev/mailx/internal/api/httpx"
 
 	"github.com/Ferousco-dev/mailx/internal/humanauth"
@@ -14,13 +16,13 @@ import (
 
 // OAuth sign-in and TOTP MFA endpoints (v0.47 phase 3b, DEC-231..DEC-234).
 
-func registerMFAAndOAuthRoutes(mux *http.ServeMux, ha *humanAuthHandler, authenticated func(http.Handler) http.Handler, abuse *AbuseControls) {
-	mux.Handle("GET /v1/auth/oauth/{provider}/start", httpx.Chain(http.HandlerFunc(ha.handleOAuthStart), authIPLimitMiddleware(abuse)))
-	mux.Handle("GET /v1/auth/oauth/{provider}/callback", httpx.Chain(http.HandlerFunc(ha.handleOAuthCallback), authIPLimitMiddleware(abuse)))
-	mux.Handle("POST /v1/auth/mfa/verify", httpx.Chain(http.HandlerFunc(ha.handleMFAVerify), mfaVerifyIPLimitMiddleware(abuse)))
+func registerMFAAndOAuthRoutes(mux *http.ServeMux, ha *humanAuthHandler, authenticated func(http.Handler) http.Handler, abuse *limits.AbuseControls) {
+	mux.Handle("GET /v1/auth/oauth/{provider}/start", httpx.Chain(http.HandlerFunc(ha.handleOAuthStart), limits.AuthIPLimitMiddleware(abuse)))
+	mux.Handle("GET /v1/auth/oauth/{provider}/callback", httpx.Chain(http.HandlerFunc(ha.handleOAuthCallback), limits.AuthIPLimitMiddleware(abuse)))
+	mux.Handle("POST /v1/auth/mfa/verify", httpx.Chain(http.HandlerFunc(ha.handleMFAVerify), limits.MFAVerifyIPLimitMiddleware(abuse)))
 	mux.Handle("POST /v1/auth/mfa/enroll", authenticated(http.HandlerFunc(ha.handleMFAEnroll)))
-	mux.Handle("POST /v1/auth/mfa/confirm", authenticated(httpx.Chain(http.HandlerFunc(ha.handleMFAConfirm), mfaVerifyIPLimitMiddleware(abuse))))
-	mux.Handle("POST /v1/auth/mfa/disable", authenticated(httpx.Chain(http.HandlerFunc(ha.handleMFADisable), authIPLimitMiddleware(abuse))))
+	mux.Handle("POST /v1/auth/mfa/confirm", authenticated(httpx.Chain(http.HandlerFunc(ha.handleMFAConfirm), limits.MFAVerifyIPLimitMiddleware(abuse))))
+	mux.Handle("POST /v1/auth/mfa/disable", authenticated(httpx.Chain(http.HandlerFunc(ha.handleMFADisable), limits.AuthIPLimitMiddleware(abuse))))
 }
 
 // writeMFARequired writes the intermediate MFA state if err is

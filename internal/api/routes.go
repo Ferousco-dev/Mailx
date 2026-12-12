@@ -6,6 +6,8 @@ import (
 	"net/http"
 	"time"
 
+	"github.com/Ferousco-dev/mailx/internal/api/limits"
+
 	"github.com/Ferousco-dev/mailx/internal/api/subscriptions"
 
 	"github.com/Ferousco-dev/mailx/internal/api/httpx"
@@ -29,7 +31,7 @@ type routeServices struct {
 	dmarc     *dmarc.Service
 	bimi      *bimi.Service
 	metrics   *observability.Metrics
-	abuse     *AbuseControls
+	abuse     *limits.AbuseControls
 	feedback  *feedbackHandler             // nil disables the ingestion route
 	track     *trackHandler                // nil disables /track routes
 	humanAuth *humanauth.Service           // nil disables /v1/auth/* and /v1/orgs
@@ -143,14 +145,14 @@ func newMux(h *emailHandler, authSvc authService, readiness func() error, extras
 	v1.HandleFunc("GET /v1/webhooks/{id}/deliveries", requireScope(auth.ScopeWebhooksRead)(webhooks.handleDeliveries))
 	v1.HandleFunc("GET /v1/events", requireScope(auth.ScopeWebhooksRead)(webhooks.handleEvents))
 
-	var abuse *AbuseControls
+	var abuse *limits.AbuseControls
 	if len(extras) > 0 {
 		abuse = extras[0].abuse
 	}
 	// Order matters: authenticate first (the limiter needs the tenant and key),
 	// then the request limiter, then the route. Unauthenticated requests are
 	// rejected before they can touch a tenant bucket.
-	authenticated := httpx.Chain(httpx.RecordRoute(v1), authenticateMiddleware(authSvc), requestLimitMiddleware(abuse))
+	authenticated := httpx.Chain(httpx.RecordRoute(v1), authenticateMiddleware(authSvc), limits.RequestLimitMiddleware(abuse))
 	mux.Handle("/v1/", authenticated)
 
 	mux.HandleFunc("GET /health/live", func(w http.ResponseWriter, r *http.Request) {
@@ -185,14 +187,14 @@ func newMux(h *emailHandler, authSvc authService, readiness func() error, extras
 		// through requestLimitMiddleware above — see authIPLimitMiddleware's
 		// doc for why that would otherwise leave password-guessing/
 		// signup-flooding completely unthrottled.
-		mux.Handle("POST /v1/auth/signup", httpx.Chain(http.HandlerFunc(ha.handleSignup), authIPLimitMiddleware(abuse)))
-		mux.Handle("POST /v1/auth/login", httpx.Chain(http.HandlerFunc(ha.handleLogin), authIPLimitMiddleware(abuse)))
-		mux.Handle("POST /v1/auth/refresh", httpx.Chain(http.HandlerFunc(ha.handleRefresh), authIPLimitMiddleware(abuse)))
+		mux.Handle("POST /v1/auth/signup", httpx.Chain(http.HandlerFunc(ha.handleSignup), limits.AuthIPLimitMiddleware(abuse)))
+		mux.Handle("POST /v1/auth/login", httpx.Chain(http.HandlerFunc(ha.handleLogin), limits.AuthIPLimitMiddleware(abuse)))
+		mux.Handle("POST /v1/auth/refresh", httpx.Chain(http.HandlerFunc(ha.handleRefresh), limits.AuthIPLimitMiddleware(abuse)))
 		mux.HandleFunc("POST /v1/auth/logout", ha.handleLogout)
-		mux.Handle("POST /v1/auth/forgot-password", httpx.Chain(http.HandlerFunc(ha.handleForgotPassword), passwordResetIPLimitMiddleware(abuse)))
-		mux.Handle("POST /v1/auth/reset-password", httpx.Chain(http.HandlerFunc(ha.handleResetPassword), passwordResetIPLimitMiddleware(abuse)))
-		mux.Handle("POST /v1/auth/verify-email", httpx.Chain(http.HandlerFunc(ha.handleVerifyEmail), authIPLimitMiddleware(abuse)))
-		mux.Handle("POST /v1/auth/resend-verification", httpx.Chain(http.HandlerFunc(ha.handleResendVerification), emailVerificationResendIPLimitMiddleware(abuse)))
+		mux.Handle("POST /v1/auth/forgot-password", httpx.Chain(http.HandlerFunc(ha.handleForgotPassword), limits.PasswordResetIPLimitMiddleware(abuse)))
+		mux.Handle("POST /v1/auth/reset-password", httpx.Chain(http.HandlerFunc(ha.handleResetPassword), limits.PasswordResetIPLimitMiddleware(abuse)))
+		mux.Handle("POST /v1/auth/verify-email", httpx.Chain(http.HandlerFunc(ha.handleVerifyEmail), limits.AuthIPLimitMiddleware(abuse)))
+		mux.Handle("POST /v1/auth/resend-verification", httpx.Chain(http.HandlerFunc(ha.handleResendVerification), limits.EmailVerificationResendIPLimitMiddleware(abuse)))
 		orgsAuthenticated := humanAuthMiddleware(extras[0].humanAuth)
 		registerMFAAndOAuthRoutes(mux, ha, orgsAuthenticated, abuse)
 		mux.Handle("POST /v1/orgs", orgsAuthenticated(http.HandlerFunc(ha.handleCreateOrg)))
@@ -200,13 +202,13 @@ func newMux(h *emailHandler, authSvc authService, readiness func() error, extras
 		// Owner-only, JWT-authenticated, then its own tighter per-human
 		// bucket (see orgInviteLimitMiddleware's doc) — chained in that
 		// order so the limiter always has a real human ID to key on.
-		mux.Handle("POST /v1/orgs/{id}/invites", orgsAuthenticated(httpx.Chain(http.HandlerFunc(ha.handleCreateInvite), orgInviteLimitMiddleware(abuse))))
+		mux.Handle("POST /v1/orgs/{id}/invites", orgsAuthenticated(httpx.Chain(http.HandlerFunc(ha.handleCreateInvite), limits.OrgInviteLimitMiddleware(abuse))))
 		// Deliberately NOT behind orgsAuthenticated: the invitee may have no
 		// account yet, so a bearer token here is optional — see
 		// handleAcceptInvite's doc. Still rate-limited by IP
 		// (orgInviteAcceptIPLimitMiddleware) since this route is public and
 		// the no-account-yet path runs a full bcrypt hash per call.
-		mux.Handle("POST /v1/orgs/invites/accept", httpx.Chain(http.HandlerFunc(ha.handleAcceptInvite), orgInviteAcceptIPLimitMiddleware(abuse)))
+		mux.Handle("POST /v1/orgs/invites/accept", httpx.Chain(http.HandlerFunc(ha.handleAcceptInvite), limits.OrgInviteAcceptIPLimitMiddleware(abuse)))
 
 		// Dashboard backend (v0.47 phase 3a, DEC-228..230): profile, org
 		// detail, members, pending invites, and org-scoped analytics that

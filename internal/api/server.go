@@ -8,6 +8,8 @@ import (
 	"net/http"
 	"time"
 
+	"github.com/Ferousco-dev/mailx/internal/api/limits"
+
 	"github.com/Ferousco-dev/mailx/internal/api/subscriptions"
 
 	"github.com/Ferousco-dev/mailx/internal/api/httpx"
@@ -68,7 +70,7 @@ type Config struct {
 	MessageIDDomain string
 	// Abuse configures outbound abuse controls (request/recipient limits, queue
 	// caps, backpressure). Nil disables them; production wiring sets it.
-	Abuse *AbuseControls
+	Abuse *limits.AbuseControls
 	// Feedback configures the outbound feedback ingestion route (v0.32). Nil
 	// disables /internal/feedback entirely.
 	Feedback *FeedbackConfig

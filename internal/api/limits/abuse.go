@@ -1,4 +1,4 @@
-package api
+package limits
 
 import (
 	"context"
@@ -46,11 +46,11 @@ type AbuseControls struct {
 	TrustedProxyCIDRs []*net.IPNet
 }
 
-// unavailableRetryAfter is what a client is told when the limiter or a capacity
+// UnavailableRetryAfter is what a client is told when the limiter or a capacity
 // check cannot answer: short, because such outages are usually brief.
 const (
-	unavailableRetryAfter = 5
-	capacityRetryAfter    = 30
+	UnavailableRetryAfter = 5
+	CapacityRetryAfter    = 30
 )
 
 func (a *AbuseControls) Logger() *slog.Logger {
@@ -60,12 +60,12 @@ func (a *AbuseControls) Logger() *slog.Logger {
 	return a.Log
 }
 
-// requestLimitMiddleware charges the tenant bucket and the API key's own guard
+// RequestLimitMiddleware charges the tenant bucket and the API key's own guard
 // bucket atomically (all or nothing) for every authenticated /v1 request. The
 // tenant bucket is charged by every key, so creating more API keys never raises
 // a tenant's limit; the key bucket only stops one key from using the whole tenant
 // allowance. Refusals never charge either bucket.
-func requestLimitMiddleware(a *AbuseControls) func(http.Handler) http.Handler {
+func RequestLimitMiddleware(a *AbuseControls) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		if a == nil || a.Limiter == nil {
 			return next
@@ -87,7 +87,7 @@ func requestLimitMiddleware(a *AbuseControls) func(http.Handler) http.Handler {
 					return
 				}
 				e := httpx.NewError(httpx.ErrTemporarilyUnavailable, "rate_limiter_unavailable", "request limiting is temporarily unavailable; retry later")
-				e.RetryAfter = unavailableRetryAfter
+				e.RetryAfter = UnavailableRetryAfter
 				httpx.WriteError(w, r, e)
 			case dec.Impossible:
 				a.Metrics.AbuseDecision("request", "impossible")
@@ -109,7 +109,7 @@ func requestLimitMiddleware(a *AbuseControls) func(http.Handler) http.Handler {
 	}
 }
 
-// authIPLimitMiddleware protects the unauthenticated human-auth surface
+// AuthIPLimitMiddleware protects the unauthenticated human-auth surface
 // (POST /v1/auth/signup|login|refresh) from password-guessing/account-
 // enumeration/signup-flooding — these requests are registered OUTSIDE the
 // /v1/ authenticated chain (see routes.go's comment on why) and so never
@@ -127,13 +127,13 @@ func requestLimitMiddleware(a *AbuseControls) func(http.Handler) http.Handler {
 // unconditionally instead (with no allowlist) would let any caller spoof a
 // different IP per request and bypass this entirely, so it is only
 // consulted when the immediate peer is a configured trusted proxy.
-func authIPLimitMiddleware(a *AbuseControls) func(http.Handler) http.Handler {
+func AuthIPLimitMiddleware(a *AbuseControls) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		if a == nil || a.Limiter == nil {
 			return next
 		}
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			ip := authClientIP(r, a.TrustedProxyCIDRs)
+			ip := AuthClientIP(r, a.TrustedProxyCIDRs)
 			p := a.Policy
 			dec, err := a.Limiter.Allow(r.Context(),
 				ratelimit.Bucket{Key: "auth:ip:" + ip, Rate: p.AuthIPRate, Burst: p.AuthIPBurst, Cost: 1},
@@ -143,7 +143,7 @@ func authIPLimitMiddleware(a *AbuseControls) func(http.Handler) http.Handler {
 				a.Metrics.AbuseDecision("auth", "unavailable")
 				a.Logger().Error("rate_limiter_unavailable", "route_class", "auth")
 				e := httpx.NewError(httpx.ErrTemporarilyUnavailable, "rate_limiter_unavailable", "request limiting is temporarily unavailable; retry later")
-				e.RetryAfter = unavailableRetryAfter
+				e.RetryAfter = UnavailableRetryAfter
 				httpx.WriteError(w, r, e)
 			case dec.Impossible:
 				a.Metrics.AbuseDecision("auth", "impossible")
@@ -161,20 +161,20 @@ func authIPLimitMiddleware(a *AbuseControls) func(http.Handler) http.Handler {
 	}
 }
 
-// passwordResetIPLimitMiddleware protects POST /v1/auth/forgot-password
+// PasswordResetIPLimitMiddleware protects POST /v1/auth/forgot-password
 // and /v1/auth/reset-password with their OWN, much tighter bucket than
 // authIPLimitMiddleware — see Policy.PasswordResetIPRate's doc for why a
 // shared bucket with login would be too permissive here (forgot-password
 // sends real email on every call; a shared budget sized for login-guessing
 // resistance would let a caller email-bomb a victim far more cheaply than
 // intended).
-func passwordResetIPLimitMiddleware(a *AbuseControls) func(http.Handler) http.Handler {
+func PasswordResetIPLimitMiddleware(a *AbuseControls) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		if a == nil || a.Limiter == nil {
 			return next
 		}
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			ip := authClientIP(r, a.TrustedProxyCIDRs)
+			ip := AuthClientIP(r, a.TrustedProxyCIDRs)
 			p := a.Policy
 			dec, err := a.Limiter.Allow(r.Context(),
 				ratelimit.Bucket{Key: "auth:reset:ip:" + ip, Rate: p.PasswordResetIPRate, Burst: p.PasswordResetIPBurst, Cost: 1},
@@ -184,7 +184,7 @@ func passwordResetIPLimitMiddleware(a *AbuseControls) func(http.Handler) http.Ha
 				a.Metrics.AbuseDecision("password_reset", "unavailable")
 				a.Logger().Error("rate_limiter_unavailable", "route_class", "password_reset")
 				e := httpx.NewError(httpx.ErrTemporarilyUnavailable, "rate_limiter_unavailable", "request limiting is temporarily unavailable; retry later")
-				e.RetryAfter = unavailableRetryAfter
+				e.RetryAfter = UnavailableRetryAfter
 				httpx.WriteError(w, r, e)
 			case dec.Impossible:
 				a.Metrics.AbuseDecision("password_reset", "impossible")
@@ -202,16 +202,16 @@ func passwordResetIPLimitMiddleware(a *AbuseControls) func(http.Handler) http.Ha
 	}
 }
 
-// emailVerificationResendIPLimitMiddleware protects POST
+// EmailVerificationResendIPLimitMiddleware protects POST
 // /v1/auth/resend-verification with its own bucket, same tightness class
 // as passwordResetIPLimitMiddleware: every call can send a real email.
-func emailVerificationResendIPLimitMiddleware(a *AbuseControls) func(http.Handler) http.Handler {
+func EmailVerificationResendIPLimitMiddleware(a *AbuseControls) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		if a == nil || a.Limiter == nil {
 			return next
 		}
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			ip := authClientIP(r, a.TrustedProxyCIDRs)
+			ip := AuthClientIP(r, a.TrustedProxyCIDRs)
 			p := a.Policy
 			dec, err := a.Limiter.Allow(r.Context(),
 				ratelimit.Bucket{Key: "auth:verify-resend:ip:" + ip, Rate: p.EmailVerificationResendIPRate, Burst: p.EmailVerificationResendIPBurst, Cost: 1},
@@ -221,7 +221,7 @@ func emailVerificationResendIPLimitMiddleware(a *AbuseControls) func(http.Handle
 				a.Metrics.AbuseDecision("email_verification_resend", "unavailable")
 				a.Logger().Error("rate_limiter_unavailable", "route_class", "email_verification_resend")
 				e := httpx.NewError(httpx.ErrTemporarilyUnavailable, "rate_limiter_unavailable", "request limiting is temporarily unavailable; retry later")
-				e.RetryAfter = unavailableRetryAfter
+				e.RetryAfter = UnavailableRetryAfter
 				httpx.WriteError(w, r, e)
 			case dec.Impossible:
 				a.Metrics.AbuseDecision("email_verification_resend", "impossible")
@@ -239,14 +239,14 @@ func emailVerificationResendIPLimitMiddleware(a *AbuseControls) func(http.Handle
 	}
 }
 
-// orgInviteLimitMiddleware protects POST /v1/orgs/{id}/invites with its own
+// OrgInviteLimitMiddleware protects POST /v1/orgs/{id}/invites with its own
 // tighter bucket, keyed by the inviting human's ID rather than IP — unlike
 // the auth-surface middlewares above, this route is already authenticated
 // (behind humanAuthMiddleware, which must run first) so a stable, unspoofable
 // identity is available. See Policy.OrgInviteRate's doc for why a shared
 // bucket with ordinary API traffic would be too permissive here (this
 // triggers a real outbound email per call).
-func orgInviteLimitMiddleware(a *AbuseControls) func(http.Handler) http.Handler {
+func OrgInviteLimitMiddleware(a *AbuseControls) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		if a == nil || a.Limiter == nil {
 			return next
@@ -262,7 +262,7 @@ func orgInviteLimitMiddleware(a *AbuseControls) func(http.Handler) http.Handler 
 				a.Metrics.AbuseDecision("org_invite", "unavailable")
 				a.Logger().Error("rate_limiter_unavailable", "route_class", "org_invite")
 				e := httpx.NewError(httpx.ErrTemporarilyUnavailable, "rate_limiter_unavailable", "request limiting is temporarily unavailable; retry later")
-				e.RetryAfter = unavailableRetryAfter
+				e.RetryAfter = UnavailableRetryAfter
 				httpx.WriteError(w, r, e)
 			case dec.Impossible:
 				a.Metrics.AbuseDecision("org_invite", "impossible")
@@ -280,7 +280,7 @@ func orgInviteLimitMiddleware(a *AbuseControls) func(http.Handler) http.Handler 
 	}
 }
 
-// orgInviteAcceptIPLimitMiddleware protects the public POST
+// OrgInviteAcceptIPLimitMiddleware protects the public POST
 // /v1/orgs/invites/accept route, which is unauthenticated (the invitee has
 // no session or API key yet - the invite token itself is the credential)
 // and, on the no-account-yet path, runs a full bcrypt hash before the
@@ -291,13 +291,13 @@ func orgInviteLimitMiddleware(a *AbuseControls) func(http.Handler) http.Handler 
 // this route is the same cost class as Login (one bcrypt op per call) and
 // carries no extra email-sending risk that would justify a tighter budget
 // like PasswordResetIPRate's.
-func orgInviteAcceptIPLimitMiddleware(a *AbuseControls) func(http.Handler) http.Handler {
+func OrgInviteAcceptIPLimitMiddleware(a *AbuseControls) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		if a == nil || a.Limiter == nil {
 			return next
 		}
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			ip := authClientIP(r, a.TrustedProxyCIDRs)
+			ip := AuthClientIP(r, a.TrustedProxyCIDRs)
 			p := a.Policy
 			dec, err := a.Limiter.Allow(r.Context(),
 				ratelimit.Bucket{Key: "org:invite:accept:ip:" + ip, Rate: p.AuthIPRate, Burst: p.AuthIPBurst, Cost: 1},
@@ -307,7 +307,7 @@ func orgInviteAcceptIPLimitMiddleware(a *AbuseControls) func(http.Handler) http.
 				a.Metrics.AbuseDecision("org_invite_accept", "unavailable")
 				a.Logger().Error("rate_limiter_unavailable", "route_class", "org_invite_accept")
 				e := httpx.NewError(httpx.ErrTemporarilyUnavailable, "rate_limiter_unavailable", "request limiting is temporarily unavailable; retry later")
-				e.RetryAfter = unavailableRetryAfter
+				e.RetryAfter = UnavailableRetryAfter
 				httpx.WriteError(w, r, e)
 			case dec.Impossible:
 				a.Metrics.AbuseDecision("org_invite_accept", "impossible")
@@ -325,7 +325,7 @@ func orgInviteAcceptIPLimitMiddleware(a *AbuseControls) func(http.Handler) http.
 	}
 }
 
-// authClientIP returns the IP to key the auth rate limiter on: the
+// AuthClientIP returns the IP to key the auth rate limiter on: the
 // connection peer (RemoteAddr), UNLESS that peer is a configured trusted
 // proxy, in which case the rightmost entry of X-Forwarded-For is used
 // instead - the entry the trusted proxy itself appended, describing
@@ -334,7 +334,7 @@ func orgInviteAcceptIPLimitMiddleware(a *AbuseControls) func(http.Handler) http.
 // its own immediately-adjacent proxy, not for arbitrary earlier hops a
 // client could have forged into the header before it ever reached that
 // proxy.
-func authClientIP(r *http.Request, trusted []*net.IPNet) string {
+func AuthClientIP(r *http.Request, trusted []*net.IPNet) string {
 	peer, _, err := net.SplitHostPort(r.RemoteAddr)
 	if err != nil {
 		peer = r.RemoteAddr // no port present (e.g. unix socket, some test harnesses)
@@ -375,17 +375,17 @@ func routeClass(r *http.Request) string {
 	return "write"
 }
 
-// mfaVerifyIPLimitMiddleware protects /v1/auth/mfa/verify and
+// MFAVerifyIPLimitMiddleware protects /v1/auth/mfa/verify and
 // /v1/auth/mfa/confirm with their own tight per-IP bucket
 // (Policy.MFAVerifyIPRate): a 6-digit code is brute-forceable, so neither the
 // login bucket nor the general tenant buckets are tight enough.
-func mfaVerifyIPLimitMiddleware(a *AbuseControls) func(http.Handler) http.Handler {
+func MFAVerifyIPLimitMiddleware(a *AbuseControls) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		if a == nil || a.Limiter == nil {
 			return next
 		}
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			ip := authClientIP(r, a.TrustedProxyCIDRs)
+			ip := AuthClientIP(r, a.TrustedProxyCIDRs)
 			p := a.Policy
 			dec, err := a.Limiter.Allow(r.Context(),
 				ratelimit.Bucket{Key: "auth:mfa:ip:" + ip, Rate: p.MFAVerifyIPRate, Burst: p.MFAVerifyIPBurst, Cost: 1},
@@ -395,7 +395,7 @@ func mfaVerifyIPLimitMiddleware(a *AbuseControls) func(http.Handler) http.Handle
 				a.Metrics.AbuseDecision("mfa_verify", "unavailable")
 				a.Logger().Error("rate_limiter_unavailable", "route_class", "mfa_verify")
 				e := httpx.NewError(httpx.ErrTemporarilyUnavailable, "rate_limiter_unavailable", "request limiting is temporarily unavailable; retry later")
-				e.RetryAfter = unavailableRetryAfter
+				e.RetryAfter = UnavailableRetryAfter
 				httpx.WriteError(w, r, e)
 			case dec.Impossible:
 				a.Metrics.AbuseDecision("mfa_verify", "impossible")

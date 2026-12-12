@@ -7,6 +7,8 @@ import (
 	"net/http"
 	"time"
 
+	"github.com/Ferousco-dev/mailx/internal/api/limits"
+
 	"github.com/Ferousco-dev/mailx/internal/api/httpx"
 
 	"github.com/Ferousco-dev/mailx/internal/idempotency"
@@ -143,7 +145,7 @@ func (h *emailHandler) handleSendBatch(w http.ResponseWriter, r *http.Request) {
 		case err != nil:
 			h.abuse.Metrics.AbuseDecision("request", "unavailable")
 			e := httpx.NewError(httpx.ErrTemporarilyUnavailable, "rate_limiter_unavailable", "request limiting is temporarily unavailable; retry later")
-			e.RetryAfter = unavailableRetryAfter
+			e.RetryAfter = limits.UnavailableRetryAfter
 			httpx.WriteError(w, r, e)
 			return
 		case dec.Impossible:
