@@ -3,15 +3,17 @@ package api
 import (
 	"strings"
 	"testing"
+
+	"github.com/Ferousco-dev/mailx/internal/api/emails"
 )
 
-func trackingTestHandler() *emailHandler {
-	return &emailHandler{trackingSecret: []byte("s3cret"), trackingBaseURL: "https://track.example.com"}
+func trackingTestHandler() *emails.EmailHandler {
+	return &emails.EmailHandler{TrackingSecret: []byte("s3cret"), TrackingBaseURL: "https://track.example.com"}
 }
 
 func TestInjectTrackingNoOpWithoutConfig(t *testing.T) {
-	h := &emailHandler{}
-	out, err := h.injectTracking("t1", "m1", "a@x.com", "<html><a href=\"https://x.com\">go</a></html>", true, true)
+	h := &emails.EmailHandler{}
+	out, err := h.InjectTracking("t1", "m1", "a@x.com", "<html><a href=\"https://x.com\">go</a></html>", true, true)
 	if err != nil || out != "<html><a href=\"https://x.com\">go</a></html>" {
 		t.Fatalf("expected no-op, got %q err=%v", out, err)
 	}
@@ -20,7 +22,7 @@ func TestInjectTrackingNoOpWithoutConfig(t *testing.T) {
 func TestInjectTrackingClicksRewritesNonUnsubscribeLinks(t *testing.T) {
 	h := trackingTestHandler()
 	html := `<a href="https://example.com/a">a</a><a href="https://example.com/unsubscribe?x=1">unsub</a>`
-	out, err := h.injectTracking("t1", "m1", "a@x.com", html, false, true)
+	out, err := h.InjectTracking("t1", "m1", "a@x.com", html, false, true)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -34,7 +36,7 @@ func TestInjectTrackingClicksRewritesNonUnsubscribeLinks(t *testing.T) {
 
 func TestInjectTrackingOpensAppendsPixel(t *testing.T) {
 	h := trackingTestHandler()
-	out, err := h.injectTracking("t1", "m1", "a@x.com", "<html><body>hi</body></html>", true, false)
+	out, err := h.InjectTracking("t1", "m1", "a@x.com", "<html><body>hi</body></html>", true, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -45,7 +47,7 @@ func TestInjectTrackingOpensAppendsPixel(t *testing.T) {
 
 func TestInjectTrackingEmptyHTMLNoOp(t *testing.T) {
 	h := trackingTestHandler()
-	out, err := h.injectTracking("t1", "m1", "a@x.com", "", true, true)
+	out, err := h.InjectTracking("t1", "m1", "a@x.com", "", true, true)
 	if err != nil || out != "" {
 		t.Fatalf("expected empty no-op, got %q err=%v", out, err)
 	}
@@ -54,7 +56,7 @@ func TestInjectTrackingEmptyHTMLNoOp(t *testing.T) {
 func TestInjectTrackingClicksRewritesSingleQuotedLinks(t *testing.T) {
 	h := trackingTestHandler()
 	html := `<a href='https://example.com/a'>a</a><a href='https://example.com/unsubscribe?x=1'>unsub</a>`
-	out, err := h.injectTracking("t1", "m1", "a@x.com", html, false, true)
+	out, err := h.InjectTracking("t1", "m1", "a@x.com", html, false, true)
 	if err != nil {
 		t.Fatal(err)
 	}

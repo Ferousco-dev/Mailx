@@ -6,6 +6,36 @@ import (
 	"net/http"
 	"time"
 
+	"github.com/Ferousco-dev/mailx/internal/api/accounts"
+
+	"github.com/Ferousco-dev/mailx/internal/api/campaigns"
+
+	"github.com/Ferousco-dev/mailx/internal/api/emails"
+
+	"github.com/Ferousco-dev/mailx/internal/api/contactbook"
+
+	"github.com/Ferousco-dev/mailx/internal/api/senders"
+
+	"github.com/Ferousco-dev/mailx/internal/api/blocklist"
+
+	"github.com/Ferousco-dev/mailx/internal/api/docs"
+
+	"github.com/Ferousco-dev/mailx/internal/api/feedbackapi"
+
+	"github.com/Ferousco-dev/mailx/internal/api/tracker"
+
+	"github.com/Ferousco-dev/mailx/internal/api/eventhooks"
+
+	"github.com/Ferousco-dev/mailx/internal/api/mailtemplates"
+
+	"github.com/Ferousco-dev/mailx/internal/api/insights"
+
+	"github.com/Ferousco-dev/mailx/internal/api/limits"
+
+	"github.com/Ferousco-dev/mailx/internal/api/subscriptions"
+
+	"github.com/Ferousco-dev/mailx/internal/api/httpx"
+
 	"github.com/Ferousco-dev/mailx/internal/auth"
 	"github.com/Ferousco-dev/mailx/internal/bimi"
 	"github.com/Ferousco-dev/mailx/internal/dkim"
@@ -25,11 +55,11 @@ type routeServices struct {
 	dmarc     *dmarc.Service
 	bimi      *bimi.Service
 	metrics   *observability.Metrics
-	abuse     *AbuseControls
-	feedback  *feedbackHandler   // nil disables the ingestion route
-	track     *trackHandler      // nil disables /track routes
-	humanAuth *humanauth.Service // nil disables /v1/auth/* and /v1/orgs
-	billing   *BillingConfig     // nil disables /v1/billing/*
+	abuse     *limits.AbuseControls
+	feedback  *feedbackapi.FeedbackHandler // nil disables the ingestion route
+	track     *tracker.TrackHandler        // nil disables /track routes
+	humanAuth *humanauth.Service           // nil disables /v1/auth/* and /v1/orgs
+	billing   *subscriptions.BillingConfig // nil disables /v1/billing/*
 	log       *slog.Logger
 }
 
@@ -38,11 +68,11 @@ type routeServices struct {
 // is the only place that decision is made (see authmiddleware.go); each
 // route separately declares the scope it requires via requireScope, since
 // different routes need different permissions.
-func newMux(h *emailHandler, authSvc authService, readiness func() error, extras ...routeServices) *http.ServeMux {
+func newMux(h *emails.EmailHandler, authSvc authService, readiness func() error, extras ...routeServices) *http.ServeMux {
 	mux := http.NewServeMux()
-	domainService := maildomain.NewService(h.db, maildomain.NewNetTXTResolver())
+	domainService := maildomain.NewService(h.DB, maildomain.NewNetTXTResolver())
 	box, _ := webhook.NewSecretBox(make([]byte, 32))
-	webhookService, _ := webhook.NewService(h.db, box, webhook.URLPolicy{})
+	webhookService, _ := webhook.NewService(h.DB, box, webhook.URLPolicy{})
 	if len(extras) > 0 {
 		if extras[0].domains != nil {
 			domainService = extras[0].domains
@@ -52,105 +82,105 @@ func newMux(h *emailHandler, authSvc authService, readiness func() error, extras
 		}
 	}
 	if len(extras) > 0 && extras[0].dkim != nil {
-		h.dkim = extras[0].dkim
+		h.DKIM = extras[0].dkim
 	}
-	dkimHandler := &dkimHandler{service: h.dkim}
-	suppressions := &suppressionHandler{db: h.db}
+	dkimHandler := &senders.DKIMHandler{Service: h.DKIM}
+	suppressions := &blocklist.SuppressionHandler{DB: h.DB}
 	if len(extras) > 0 {
-		suppressions.metrics = extras[0].metrics
+		suppressions.Metrics = extras[0].metrics
 	}
-	spfHandler := &spfHandler{}
-	dmarcHandler := &dmarcHandler{}
-	bimiHandler := &bimiHandler{}
+	spfHandler := &senders.SPFHandler{}
+	dmarcHandler := &senders.DMARCHandler{}
+	bimiHandler := &senders.BIMIHandler{}
 	if len(extras) > 0 {
-		spfHandler.service = extras[0].spf
-		dmarcHandler.service = extras[0].dmarc
-		bimiHandler.service = extras[0].bimi
+		spfHandler.Service = extras[0].spf
+		dmarcHandler.Service = extras[0].dmarc
+		bimiHandler.Service = extras[0].bimi
 	}
-	domains := newDomainHandler(domainService)
-	domains.db = h.db
-	webhooks := &webhookHandler{service: webhookService, db: h.db}
+	domains := senders.NewDomainHandler(domainService)
+	domains.DB = h.DB
+	webhooks := &eventhooks.WebhookHandler{Service: webhookService, DB: h.DB}
 
 	v1 := http.NewServeMux()
-	v1.HandleFunc("POST /v1/emails", requireScope(auth.ScopeEmailsSend)(h.handleSend))
-	v1.HandleFunc("POST /v1/emails/batch", requireScope(auth.ScopeEmailsSend)(h.handleSendBatch))
-	v1.HandleFunc("GET /v1/emails/{id}", requireScope(auth.ScopeEmailsRead)(h.handleGet))
-	v1.HandleFunc("GET /v1/emails", requireScope(auth.ScopeEmailsRead)(h.handleList))
-	v1.HandleFunc("POST /v1/domains", requireScope(auth.ScopeDomainsWrite)(domains.handleCreate))
-	v1.HandleFunc("GET /v1/domains/{id}", requireScope(auth.ScopeDomainsRead)(domains.handleGet))
-	v1.HandleFunc("GET /v1/domains", requireScope(auth.ScopeDomainsRead)(domains.handleList))
-	v1.HandleFunc("POST /v1/domains/{id}/verify", requireScope(auth.ScopeDomainsWrite)(domains.handleVerify))
-	v1.HandleFunc("DELETE /v1/domains/{id}", requireScope(auth.ScopeDomainsWrite)(domains.handleDelete))
-	v1.HandleFunc("GET /v1/domains/{id}/dkim", requireScope(auth.ScopeDomainsRead)(dkimHandler.handleStatus))
-	v1.HandleFunc("POST /v1/domains/{id}/dkim", requireScope(auth.ScopeDomainsWrite)(dkimHandler.handleCreate))
-	v1.HandleFunc("POST /v1/domains/{id}/dkim/verify", requireScope(auth.ScopeDomainsWrite)(dkimHandler.handleVerify))
-	v1.HandleFunc("GET /v1/domains/{id}/spf", requireScope(auth.ScopeDomainsRead)(spfHandler.handleGet))
-	v1.HandleFunc("POST /v1/domains/{id}/spf/verify", requireScope(auth.ScopeDomainsWrite)(spfHandler.handleVerify))
-	v1.HandleFunc("GET /v1/domains/{id}/dmarc", requireScope(auth.ScopeDomainsRead)(dmarcHandler.handleGet))
-	v1.HandleFunc("POST /v1/domains/{id}/dmarc/verify", requireScope(auth.ScopeDomainsWrite)(dmarcHandler.handleVerify))
-	v1.HandleFunc("GET /v1/domains/{id}/bimi", requireScope(auth.ScopeDomainsRead)(bimiHandler.handleGet))
-	v1.HandleFunc("POST /v1/domains/{id}/bimi/verify", requireScope(auth.ScopeDomainsWrite)(bimiHandler.handleVerify))
-	broadcasts := &broadcastHandler{db: h.db, now: func() time.Time { return time.Now().UTC() }}
-	v1.HandleFunc("POST /v1/broadcasts", requireScope(auth.ScopeBroadcastsWrite)(broadcasts.handleCreate))
-	v1.HandleFunc("GET /v1/broadcasts", requireScope(auth.ScopeBroadcastsRead)(broadcasts.handleList))
-	v1.HandleFunc("GET /v1/broadcasts/{id}", requireScope(auth.ScopeBroadcastsRead)(broadcasts.handleGet))
-	v1.HandleFunc("GET /v1/broadcasts/{id}/recipients", requireScope(auth.ScopeBroadcastsRead)(broadcasts.handleListRecipients))
-	v1.HandleFunc("POST /v1/broadcasts/{id}/cancel", requireScope(auth.ScopeBroadcastsWrite)(broadcasts.handleCancel))
-	v1.HandleFunc("POST /v1/broadcasts/{id}/reschedule", requireScope(auth.ScopeBroadcastsWrite)(broadcasts.handleReschedule))
+	v1.HandleFunc("POST /v1/emails", requireScope(auth.ScopeEmailsSend)(h.HandleSend))
+	v1.HandleFunc("POST /v1/emails/batch", requireScope(auth.ScopeEmailsSend)(h.HandleSendBatch))
+	v1.HandleFunc("GET /v1/emails/{id}", requireScope(auth.ScopeEmailsRead)(h.HandleGet))
+	v1.HandleFunc("GET /v1/emails", requireScope(auth.ScopeEmailsRead)(h.HandleList))
+	v1.HandleFunc("POST /v1/domains", requireScope(auth.ScopeDomainsWrite)(domains.HandleCreate))
+	v1.HandleFunc("GET /v1/domains/{id}", requireScope(auth.ScopeDomainsRead)(domains.HandleGet))
+	v1.HandleFunc("GET /v1/domains", requireScope(auth.ScopeDomainsRead)(domains.HandleList))
+	v1.HandleFunc("POST /v1/domains/{id}/verify", requireScope(auth.ScopeDomainsWrite)(domains.HandleVerify))
+	v1.HandleFunc("DELETE /v1/domains/{id}", requireScope(auth.ScopeDomainsWrite)(domains.HandleDelete))
+	v1.HandleFunc("GET /v1/domains/{id}/dkim", requireScope(auth.ScopeDomainsRead)(dkimHandler.HandleStatus))
+	v1.HandleFunc("POST /v1/domains/{id}/dkim", requireScope(auth.ScopeDomainsWrite)(dkimHandler.HandleCreate))
+	v1.HandleFunc("POST /v1/domains/{id}/dkim/verify", requireScope(auth.ScopeDomainsWrite)(dkimHandler.HandleVerify))
+	v1.HandleFunc("GET /v1/domains/{id}/spf", requireScope(auth.ScopeDomainsRead)(spfHandler.HandleGet))
+	v1.HandleFunc("POST /v1/domains/{id}/spf/verify", requireScope(auth.ScopeDomainsWrite)(spfHandler.HandleVerify))
+	v1.HandleFunc("GET /v1/domains/{id}/dmarc", requireScope(auth.ScopeDomainsRead)(dmarcHandler.HandleGet))
+	v1.HandleFunc("POST /v1/domains/{id}/dmarc/verify", requireScope(auth.ScopeDomainsWrite)(dmarcHandler.HandleVerify))
+	v1.HandleFunc("GET /v1/domains/{id}/bimi", requireScope(auth.ScopeDomainsRead)(bimiHandler.HandleGet))
+	v1.HandleFunc("POST /v1/domains/{id}/bimi/verify", requireScope(auth.ScopeDomainsWrite)(bimiHandler.HandleVerify))
+	broadcasts := &campaigns.BroadcastHandler{DB: h.DB, Now: func() time.Time { return time.Now().UTC() }}
+	v1.HandleFunc("POST /v1/broadcasts", requireScope(auth.ScopeBroadcastsWrite)(broadcasts.HandleCreate))
+	v1.HandleFunc("GET /v1/broadcasts", requireScope(auth.ScopeBroadcastsRead)(broadcasts.HandleList))
+	v1.HandleFunc("GET /v1/broadcasts/{id}", requireScope(auth.ScopeBroadcastsRead)(broadcasts.HandleGet))
+	v1.HandleFunc("GET /v1/broadcasts/{id}/recipients", requireScope(auth.ScopeBroadcastsRead)(broadcasts.HandleListRecipients))
+	v1.HandleFunc("POST /v1/broadcasts/{id}/cancel", requireScope(auth.ScopeBroadcastsWrite)(broadcasts.HandleCancel))
+	v1.HandleFunc("POST /v1/broadcasts/{id}/reschedule", requireScope(auth.ScopeBroadcastsWrite)(broadcasts.HandleReschedule))
 
-	analytics := &analyticsHandler{db: h.db, now: func() time.Time { return time.Now().UTC() }}
-	v1.HandleFunc("GET /v1/analytics/overview", requireScope(auth.ScopeAnalyticsRead)(analytics.handleOverview))
-	v1.HandleFunc("GET /v1/analytics/timeseries", requireScope(auth.ScopeAnalyticsRead)(analytics.handleTimeseries))
-	v1.HandleFunc("GET /v1/analytics/broadcasts/{id}", requireScope(auth.ScopeAnalyticsRead)(analytics.handleBroadcast))
-	v1.HandleFunc("GET /v1/analytics/domains", requireScope(auth.ScopeAnalyticsRead)(analytics.handleDomains))
+	analytics := &insights.AnalyticsHandler{DB: h.DB, Now: func() time.Time { return time.Now().UTC() }}
+	v1.HandleFunc("GET /v1/analytics/overview", requireScope(auth.ScopeAnalyticsRead)(analytics.HandleOverview))
+	v1.HandleFunc("GET /v1/analytics/timeseries", requireScope(auth.ScopeAnalyticsRead)(analytics.HandleTimeseries))
+	v1.HandleFunc("GET /v1/analytics/broadcasts/{id}", requireScope(auth.ScopeAnalyticsRead)(analytics.HandleBroadcast))
+	v1.HandleFunc("GET /v1/analytics/domains", requireScope(auth.ScopeAnalyticsRead)(analytics.HandleDomains))
 
-	audiences := &audienceHandler{db: h.db}
-	v1.HandleFunc("POST /v1/audiences", requireScope(auth.ScopeAudiencesWrite)(audiences.handleCreate))
-	v1.HandleFunc("GET /v1/audiences", requireScope(auth.ScopeAudiencesRead)(audiences.handleList))
-	v1.HandleFunc("GET /v1/audiences/{id}", requireScope(auth.ScopeAudiencesRead)(audiences.handleGet))
-	v1.HandleFunc("PATCH /v1/audiences/{id}", requireScope(auth.ScopeAudiencesWrite)(audiences.handleUpdate))
-	v1.HandleFunc("DELETE /v1/audiences/{id}", requireScope(auth.ScopeAudiencesWrite)(audiences.handleDelete))
-	v1.HandleFunc("POST /v1/audiences/{id}/contacts", requireScope(auth.ScopeAudiencesWrite)(audiences.handleAddMember))
-	v1.HandleFunc("GET /v1/audiences/{id}/contacts", requireScope(auth.ScopeAudiencesRead)(audiences.handleListMembers))
-	v1.HandleFunc("DELETE /v1/audiences/{id}/contacts/{contact_id}", requireScope(auth.ScopeAudiencesWrite)(audiences.handleRemoveMember))
+	audiences := &contactbook.AudienceHandler{DB: h.DB}
+	v1.HandleFunc("POST /v1/audiences", requireScope(auth.ScopeAudiencesWrite)(audiences.HandleCreate))
+	v1.HandleFunc("GET /v1/audiences", requireScope(auth.ScopeAudiencesRead)(audiences.HandleList))
+	v1.HandleFunc("GET /v1/audiences/{id}", requireScope(auth.ScopeAudiencesRead)(audiences.HandleGet))
+	v1.HandleFunc("PATCH /v1/audiences/{id}", requireScope(auth.ScopeAudiencesWrite)(audiences.HandleUpdate))
+	v1.HandleFunc("DELETE /v1/audiences/{id}", requireScope(auth.ScopeAudiencesWrite)(audiences.HandleDelete))
+	v1.HandleFunc("POST /v1/audiences/{id}/contacts", requireScope(auth.ScopeAudiencesWrite)(audiences.HandleAddMember))
+	v1.HandleFunc("GET /v1/audiences/{id}/contacts", requireScope(auth.ScopeAudiencesRead)(audiences.HandleListMembers))
+	v1.HandleFunc("DELETE /v1/audiences/{id}/contacts/{contact_id}", requireScope(auth.ScopeAudiencesWrite)(audiences.HandleRemoveMember))
 
-	contacts := &contactHandler{db: h.db}
-	v1.HandleFunc("POST /v1/contacts", requireScope(auth.ScopeContactsWrite)(contacts.handleCreate))
-	v1.HandleFunc("GET /v1/contacts", requireScope(auth.ScopeContactsRead)(contacts.handleList))
-	v1.HandleFunc("GET /v1/contacts/{id}", requireScope(auth.ScopeContactsRead)(contacts.handleGet))
-	v1.HandleFunc("PATCH /v1/contacts/{id}", requireScope(auth.ScopeContactsWrite)(contacts.handleUpdate))
-	v1.HandleFunc("DELETE /v1/contacts/{id}", requireScope(auth.ScopeContactsWrite)(contacts.handleDelete))
+	contacts := &contactbook.ContactHandler{DB: h.DB}
+	v1.HandleFunc("POST /v1/contacts", requireScope(auth.ScopeContactsWrite)(contacts.HandleCreate))
+	v1.HandleFunc("GET /v1/contacts", requireScope(auth.ScopeContactsRead)(contacts.HandleList))
+	v1.HandleFunc("GET /v1/contacts/{id}", requireScope(auth.ScopeContactsRead)(contacts.HandleGet))
+	v1.HandleFunc("PATCH /v1/contacts/{id}", requireScope(auth.ScopeContactsWrite)(contacts.HandleUpdate))
+	v1.HandleFunc("DELETE /v1/contacts/{id}", requireScope(auth.ScopeContactsWrite)(contacts.HandleDelete))
 
-	templates := &templateHandler{db: h.db}
-	v1.HandleFunc("POST /v1/templates", requireScope(auth.ScopeTemplatesWrite)(templates.handleCreate))
-	v1.HandleFunc("GET /v1/templates", requireScope(auth.ScopeTemplatesRead)(templates.handleList))
-	v1.HandleFunc("GET /v1/templates/{id}", requireScope(auth.ScopeTemplatesRead)(templates.handleGet))
-	v1.HandleFunc("PATCH /v1/templates/{id}", requireScope(auth.ScopeTemplatesWrite)(templates.handleUpdate))
-	v1.HandleFunc("DELETE /v1/templates/{id}", requireScope(auth.ScopeTemplatesWrite)(templates.handleDelete))
-	v1.HandleFunc("POST /v1/suppressions", requireScope(auth.ScopeSuppressionsWrite)(suppressions.handleCreate))
-	v1.HandleFunc("GET /v1/suppressions", requireScope(auth.ScopeSuppressionsRead)(suppressions.handleList))
-	v1.HandleFunc("GET /v1/suppressions/{id}", requireScope(auth.ScopeSuppressionsRead)(suppressions.handleGet))
-	v1.HandleFunc("DELETE /v1/suppressions/{id}", requireScope(auth.ScopeSuppressionsWrite)(suppressions.handleDelete))
-	v1.HandleFunc("POST /v1/webhooks", requireScope(auth.ScopeWebhooksWrite)(webhooks.handleCreate))
-	v1.HandleFunc("GET /v1/webhooks", requireScope(auth.ScopeWebhooksRead)(webhooks.handleList))
-	v1.HandleFunc("GET /v1/webhooks/{id}", requireScope(auth.ScopeWebhooksRead)(webhooks.handleGet))
-	v1.HandleFunc("DELETE /v1/webhooks/{id}", requireScope(auth.ScopeWebhooksWrite)(webhooks.handleDelete))
-	v1.HandleFunc("POST /v1/webhooks/{id}/rotate-secret", requireScope(auth.ScopeWebhooksWrite)(webhooks.handleRotate))
-	v1.HandleFunc("GET /v1/webhooks/{id}/deliveries", requireScope(auth.ScopeWebhooksRead)(webhooks.handleDeliveries))
-	v1.HandleFunc("GET /v1/events", requireScope(auth.ScopeWebhooksRead)(webhooks.handleEvents))
+	templates := &mailtemplates.TemplateHandler{DB: h.DB}
+	v1.HandleFunc("POST /v1/templates", requireScope(auth.ScopeTemplatesWrite)(templates.HandleCreate))
+	v1.HandleFunc("GET /v1/templates", requireScope(auth.ScopeTemplatesRead)(templates.HandleList))
+	v1.HandleFunc("GET /v1/templates/{id}", requireScope(auth.ScopeTemplatesRead)(templates.HandleGet))
+	v1.HandleFunc("PATCH /v1/templates/{id}", requireScope(auth.ScopeTemplatesWrite)(templates.HandleUpdate))
+	v1.HandleFunc("DELETE /v1/templates/{id}", requireScope(auth.ScopeTemplatesWrite)(templates.HandleDelete))
+	v1.HandleFunc("POST /v1/suppressions", requireScope(auth.ScopeSuppressionsWrite)(suppressions.HandleCreate))
+	v1.HandleFunc("GET /v1/suppressions", requireScope(auth.ScopeSuppressionsRead)(suppressions.HandleList))
+	v1.HandleFunc("GET /v1/suppressions/{id}", requireScope(auth.ScopeSuppressionsRead)(suppressions.HandleGet))
+	v1.HandleFunc("DELETE /v1/suppressions/{id}", requireScope(auth.ScopeSuppressionsWrite)(suppressions.HandleDelete))
+	v1.HandleFunc("POST /v1/webhooks", requireScope(auth.ScopeWebhooksWrite)(webhooks.HandleCreate))
+	v1.HandleFunc("GET /v1/webhooks", requireScope(auth.ScopeWebhooksRead)(webhooks.HandleList))
+	v1.HandleFunc("GET /v1/webhooks/{id}", requireScope(auth.ScopeWebhooksRead)(webhooks.HandleGet))
+	v1.HandleFunc("DELETE /v1/webhooks/{id}", requireScope(auth.ScopeWebhooksWrite)(webhooks.HandleDelete))
+	v1.HandleFunc("POST /v1/webhooks/{id}/rotate-secret", requireScope(auth.ScopeWebhooksWrite)(webhooks.HandleRotate))
+	v1.HandleFunc("GET /v1/webhooks/{id}/deliveries", requireScope(auth.ScopeWebhooksRead)(webhooks.HandleDeliveries))
+	v1.HandleFunc("GET /v1/events", requireScope(auth.ScopeWebhooksRead)(webhooks.HandleEvents))
 
-	var abuse *AbuseControls
+	var abuse *limits.AbuseControls
 	if len(extras) > 0 {
 		abuse = extras[0].abuse
 	}
 	// Order matters: authenticate first (the limiter needs the tenant and key),
 	// then the request limiter, then the route. Unauthenticated requests are
 	// rejected before they can touch a tenant bucket.
-	authenticated := chain(recordRoute(v1), authenticateMiddleware(authSvc), requestLimitMiddleware(abuse))
+	authenticated := httpx.Chain(httpx.RecordRoute(v1), authenticateMiddleware(authSvc), limits.RequestLimitMiddleware(abuse))
 	mux.Handle("/v1/", authenticated)
 
 	mux.HandleFunc("GET /health/live", func(w http.ResponseWriter, r *http.Request) {
-		writeJSON(w, http.StatusOK, map[string]string{"status": "live"})
+		httpx.WriteJSON(w, http.StatusOK, map[string]string{"status": "live"})
 	})
 	mux.HandleFunc("GET /health/ready", func(w http.ResponseWriter, r *http.Request) {
 		if err := readiness(); err != nil {
@@ -161,10 +191,10 @@ func newMux(h *emailHandler, authSvc authService, readiness func() error, extras
 			if errors.As(err, &notReady) {
 				body["failed"] = notReady.Failed
 			}
-			writeJSON(w, http.StatusServiceUnavailable, body)
+			httpx.WriteJSON(w, http.StatusServiceUnavailable, body)
 			return
 		}
-		writeJSON(w, http.StatusOK, map[string]string{"status": "ready"})
+		httpx.WriteJSON(w, http.StatusOK, map[string]string{"status": "ready"})
 	})
 
 	if len(extras) > 0 && extras[0].humanAuth != nil {
@@ -175,57 +205,57 @@ func newMux(h *emailHandler, authSvc authService, readiness func() error, extras
 		// prefers the more specific "/v1/auth/" and "/v1/orgs" patterns
 		// over the "/v1/" catch-all, so these never pass through
 		// authenticateMiddleware/requireScope.
-		ha := &humanAuthHandler{svc: extras[0].humanAuth}
+		ha := &accounts.HumanAuthHandler{Svc: extras[0].humanAuth}
 		// IP-keyed rate limit: this surface is unauthenticated by
 		// definition (no tenant/API key exists yet), so it never passes
 		// through requestLimitMiddleware above — see authIPLimitMiddleware's
 		// doc for why that would otherwise leave password-guessing/
 		// signup-flooding completely unthrottled.
-		mux.Handle("POST /v1/auth/signup", chain(http.HandlerFunc(ha.handleSignup), authIPLimitMiddleware(abuse)))
-		mux.Handle("POST /v1/auth/login", chain(http.HandlerFunc(ha.handleLogin), authIPLimitMiddleware(abuse)))
-		mux.Handle("POST /v1/auth/refresh", chain(http.HandlerFunc(ha.handleRefresh), authIPLimitMiddleware(abuse)))
-		mux.HandleFunc("POST /v1/auth/logout", ha.handleLogout)
-		mux.Handle("POST /v1/auth/forgot-password", chain(http.HandlerFunc(ha.handleForgotPassword), passwordResetIPLimitMiddleware(abuse)))
-		mux.Handle("POST /v1/auth/reset-password", chain(http.HandlerFunc(ha.handleResetPassword), passwordResetIPLimitMiddleware(abuse)))
-		mux.Handle("POST /v1/auth/verify-email", chain(http.HandlerFunc(ha.handleVerifyEmail), authIPLimitMiddleware(abuse)))
-		mux.Handle("POST /v1/auth/resend-verification", chain(http.HandlerFunc(ha.handleResendVerification), emailVerificationResendIPLimitMiddleware(abuse)))
-		orgsAuthenticated := humanAuthMiddleware(extras[0].humanAuth)
-		registerMFAAndOAuthRoutes(mux, ha, orgsAuthenticated, abuse)
-		mux.Handle("POST /v1/orgs", orgsAuthenticated(http.HandlerFunc(ha.handleCreateOrg)))
-		mux.Handle("GET /v1/orgs", orgsAuthenticated(http.HandlerFunc(ha.handleListOrgs)))
+		mux.Handle("POST /v1/auth/signup", httpx.Chain(http.HandlerFunc(ha.HandleSignup), limits.AuthIPLimitMiddleware(abuse)))
+		mux.Handle("POST /v1/auth/login", httpx.Chain(http.HandlerFunc(ha.HandleLogin), limits.AuthIPLimitMiddleware(abuse)))
+		mux.Handle("POST /v1/auth/refresh", httpx.Chain(http.HandlerFunc(ha.HandleRefresh), limits.AuthIPLimitMiddleware(abuse)))
+		mux.HandleFunc("POST /v1/auth/logout", ha.HandleLogout)
+		mux.Handle("POST /v1/auth/forgot-password", httpx.Chain(http.HandlerFunc(ha.HandleForgotPassword), limits.PasswordResetIPLimitMiddleware(abuse)))
+		mux.Handle("POST /v1/auth/reset-password", httpx.Chain(http.HandlerFunc(ha.HandleResetPassword), limits.PasswordResetIPLimitMiddleware(abuse)))
+		mux.Handle("POST /v1/auth/verify-email", httpx.Chain(http.HandlerFunc(ha.HandleVerifyEmail), limits.AuthIPLimitMiddleware(abuse)))
+		mux.Handle("POST /v1/auth/resend-verification", httpx.Chain(http.HandlerFunc(ha.HandleResendVerification), limits.EmailVerificationResendIPLimitMiddleware(abuse)))
+		orgsAuthenticated := accounts.HumanAuthMiddleware(extras[0].humanAuth)
+		accounts.RegisterMFAAndOAuthRoutes(mux, ha, orgsAuthenticated, abuse)
+		mux.Handle("POST /v1/orgs", orgsAuthenticated(http.HandlerFunc(ha.HandleCreateOrg)))
+		mux.Handle("GET /v1/orgs", orgsAuthenticated(http.HandlerFunc(ha.HandleListOrgs)))
 		// Owner-only, JWT-authenticated, then its own tighter per-human
 		// bucket (see orgInviteLimitMiddleware's doc) — chained in that
 		// order so the limiter always has a real human ID to key on.
-		mux.Handle("POST /v1/orgs/{id}/invites", orgsAuthenticated(chain(http.HandlerFunc(ha.handleCreateInvite), orgInviteLimitMiddleware(abuse))))
+		mux.Handle("POST /v1/orgs/{id}/invites", orgsAuthenticated(httpx.Chain(http.HandlerFunc(ha.HandleCreateInvite), limits.OrgInviteLimitMiddleware(abuse))))
 		// Deliberately NOT behind orgsAuthenticated: the invitee may have no
 		// account yet, so a bearer token here is optional — see
 		// handleAcceptInvite's doc. Still rate-limited by IP
 		// (orgInviteAcceptIPLimitMiddleware) since this route is public and
 		// the no-account-yet path runs a full bcrypt hash per call.
-		mux.Handle("POST /v1/orgs/invites/accept", chain(http.HandlerFunc(ha.handleAcceptInvite), orgInviteAcceptIPLimitMiddleware(abuse)))
+		mux.Handle("POST /v1/orgs/invites/accept", httpx.Chain(http.HandlerFunc(ha.HandleAcceptInvite), limits.OrgInviteAcceptIPLimitMiddleware(abuse)))
 
 		// Dashboard backend (v0.47 phase 3a, DEC-228..230): profile, org
 		// detail, members, pending invites, and org-scoped analytics that
 		// delegate to the same analyticsHandler the API-key routes use.
-		dh := &dashboardHandler{db: h.db, now: func() time.Time { return time.Now().UTC() }}
-		mux.Handle("GET /v1/me", orgsAuthenticated(http.HandlerFunc(dh.handleGetMe)))
-		mux.Handle("PATCH /v1/me", orgsAuthenticated(http.HandlerFunc(dh.handlePatchMe)))
-		mux.Handle("GET /v1/orgs/{id}", orgsAuthenticated(http.HandlerFunc(dh.handleGetOrg)))
-		mux.Handle("PATCH /v1/orgs/{id}", orgsAuthenticated(http.HandlerFunc(dh.handlePatchOrg)))
-		mux.Handle("GET /v1/orgs/{id}/members", orgsAuthenticated(http.HandlerFunc(dh.handleListMembers)))
-		mux.Handle("DELETE /v1/orgs/{id}/members/{humanId}", orgsAuthenticated(http.HandlerFunc(dh.handleRemoveMember)))
-		mux.Handle("GET /v1/orgs/{id}/invites", orgsAuthenticated(http.HandlerFunc(dh.handleListInvites)))
-		mux.Handle("DELETE /v1/orgs/{id}/invites/{inviteId}", orgsAuthenticated(http.HandlerFunc(dh.handleRevokeInvite)))
-		mux.Handle("GET /v1/orgs/{id}/analytics/overview", orgsAuthenticated(dh.orgAnalytics(analytics.handleOverview)))
-		mux.Handle("GET /v1/orgs/{id}/analytics/timeseries", orgsAuthenticated(dh.orgAnalytics(analytics.handleTimeseries)))
+		dh := &accounts.DashboardHandler{DB: h.DB, Now: func() time.Time { return time.Now().UTC() }}
+		mux.Handle("GET /v1/me", orgsAuthenticated(http.HandlerFunc(dh.HandleGetMe)))
+		mux.Handle("PATCH /v1/me", orgsAuthenticated(http.HandlerFunc(dh.HandlePatchMe)))
+		mux.Handle("GET /v1/orgs/{id}", orgsAuthenticated(http.HandlerFunc(dh.HandleGetOrg)))
+		mux.Handle("PATCH /v1/orgs/{id}", orgsAuthenticated(http.HandlerFunc(dh.HandlePatchOrg)))
+		mux.Handle("GET /v1/orgs/{id}/members", orgsAuthenticated(http.HandlerFunc(dh.HandleListMembers)))
+		mux.Handle("DELETE /v1/orgs/{id}/members/{humanId}", orgsAuthenticated(http.HandlerFunc(dh.HandleRemoveMember)))
+		mux.Handle("GET /v1/orgs/{id}/invites", orgsAuthenticated(http.HandlerFunc(dh.HandleListInvites)))
+		mux.Handle("DELETE /v1/orgs/{id}/invites/{inviteId}", orgsAuthenticated(http.HandlerFunc(dh.HandleRevokeInvite)))
+		mux.Handle("GET /v1/orgs/{id}/analytics/overview", orgsAuthenticated(dh.OrgAnalytics(analytics.HandleOverview)))
+		mux.Handle("GET /v1/orgs/{id}/analytics/timeseries", orgsAuthenticated(dh.OrgAnalytics(analytics.HandleTimeseries)))
 		// Org API-key management (DEC-241..243): the same auth.Service the
 		// CLI uses; create/rotate additionally pass a per-human mint limit.
-		if km, ok := authSvc.(apiKeyManager); ok {
-			kh := &orgAPIKeyHandler{dash: dh, keys: km}
-			mux.Handle("POST /v1/orgs/{id}/api-keys", orgsAuthenticated(chain(http.HandlerFunc(kh.handleCreate), apiKeyMintLimitMiddleware(abuse))))
-			mux.Handle("GET /v1/orgs/{id}/api-keys", orgsAuthenticated(http.HandlerFunc(kh.handleList)))
-			mux.Handle("POST /v1/orgs/{id}/api-keys/{keyId}/rotate", orgsAuthenticated(chain(http.HandlerFunc(kh.handleRotate), apiKeyMintLimitMiddleware(abuse))))
-			mux.Handle("DELETE /v1/orgs/{id}/api-keys/{keyId}", orgsAuthenticated(http.HandlerFunc(kh.handleRevoke)))
+		if km, ok := authSvc.(accounts.APIKeyManager); ok {
+			kh := &accounts.OrgAPIKeyHandler{Dash: dh, Keys: km}
+			mux.Handle("POST /v1/orgs/{id}/api-keys", orgsAuthenticated(httpx.Chain(http.HandlerFunc(kh.HandleCreate), accounts.APIKeyMintLimitMiddleware(abuse))))
+			mux.Handle("GET /v1/orgs/{id}/api-keys", orgsAuthenticated(http.HandlerFunc(kh.HandleList)))
+			mux.Handle("POST /v1/orgs/{id}/api-keys/{keyId}/rotate", orgsAuthenticated(httpx.Chain(http.HandlerFunc(kh.HandleRotate), accounts.APIKeyMintLimitMiddleware(abuse))))
+			mux.Handle("DELETE /v1/orgs/{id}/api-keys/{keyId}", orgsAuthenticated(http.HandlerFunc(kh.HandleRevoke)))
 		}
 	}
 	if len(extras) > 0 && extras[0].billing != nil {
@@ -233,29 +263,29 @@ func newMux(h *emailHandler, authSvc authService, readiness func() error, extras
 		if lg == nil {
 			lg = observability.Discard()
 		}
-		bh := &billingHandler{db: h.db, cfg: extras[0].billing, now: func() time.Time { return time.Now().UTC() }, log: lg}
+		bh := &subscriptions.BillingHandler{DB: h.DB, Cfg: extras[0].billing, Now: func() time.Time { return time.Now().UTC() }, Log: lg}
 		// Public: Paystack calls it directly. Authenticated solely by its
 		// HMAC-SHA512 signature inside the handler (DEC-225).
-		mux.HandleFunc("POST /v1/billing/webhook", bh.handleWebhook)
+		mux.HandleFunc("POST /v1/billing/webhook", bh.HandleWebhook)
 		if extras[0].humanAuth != nil {
-			billingAuthenticated := humanAuthMiddleware(extras[0].humanAuth)
-			mux.Handle("POST /v1/billing/checkout", billingAuthenticated(http.HandlerFunc(bh.handleCheckout)))
-			mux.Handle("GET /v1/billing/subscription", billingAuthenticated(http.HandlerFunc(bh.handleSubscription)))
-			mux.Handle("PATCH /v1/billing/auto-renew", billingAuthenticated(http.HandlerFunc(bh.handleAutoRenew)))
+			billingAuthenticated := accounts.HumanAuthMiddleware(extras[0].humanAuth)
+			mux.Handle("POST /v1/billing/checkout", billingAuthenticated(http.HandlerFunc(bh.HandleCheckout)))
+			mux.Handle("GET /v1/billing/subscription", billingAuthenticated(http.HandlerFunc(bh.HandleSubscription)))
+			mux.Handle("PATCH /v1/billing/auto-renew", billingAuthenticated(http.HandlerFunc(bh.HandleAutoRenew)))
 		}
 	}
 	if len(extras) > 0 && extras[0].feedback != nil {
 		// Deliberately NOT under /v1 and NOT authenticateMiddleware: this is the
 		// operator-only feedback ingestion boundary (see feedback_handler.go),
 		// not a tenant-facing route.
-		mux.HandleFunc("POST /internal/feedback", extras[0].feedback.handleIngest)
+		mux.HandleFunc("POST /internal/feedback", extras[0].feedback.HandleIngest)
 	}
 	if len(extras) > 0 && extras[0].track != nil {
-		mux.HandleFunc("GET /track/open/{token}", extras[0].track.handleOpen)
-		mux.HandleFunc("GET /track/click/{token}", extras[0].track.handleClick)
+		mux.HandleFunc("GET /track/open/{token}", extras[0].track.HandleOpen)
+		mux.HandleFunc("GET /track/click/{token}", extras[0].track.HandleClick)
 	}
-	mux.HandleFunc("GET /openapi.json", serveOpenAPI)
-	mux.HandleFunc("GET /docs", serveDocs)
+	mux.HandleFunc("GET /openapi.json", docs.ServeOpenAPI)
+	mux.HandleFunc("GET /docs", docs.ServeDocs)
 
 	return mux
 }

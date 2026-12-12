@@ -6,14 +6,16 @@ import (
 	"net/http/httptest"
 	"testing"
 
+	"github.com/Ferousco-dev/mailx/internal/api/contactbook"
+
 	"github.com/Ferousco-dev/mailx/internal/auth"
 )
 
 var allContactScopes = []auth.Scope{auth.ScopeContactsRead, auth.ScopeContactsWrite, auth.ScopeSuppressionsRead, auth.ScopeSuppressionsWrite}
 
-func decodeContact(t *testing.T, rec *httptest.ResponseRecorder) contactResource {
+func decodeContact(t *testing.T, rec *httptest.ResponseRecorder) contactbook.ContactResource {
 	t.Helper()
-	var r contactResource
+	var r contactbook.ContactResource
 	if err := json.Unmarshal(rec.Body.Bytes(), &r); err != nil {
 		t.Fatalf("%v: %s", err, rec.Body.String())
 	}
@@ -40,7 +42,7 @@ func TestContactCRUD(t *testing.T) {
 	}
 
 	rec = doJSON(t, ac.h, "GET", "/v1/contacts", nil)
-	var list contactList
+	var list contactbook.ContactList
 	_ = json.Unmarshal(rec.Body.Bytes(), &list)
 	if rec.Code != 200 || len(list.Data) != 1 {
 		t.Fatalf("%d %s", rec.Code, rec.Body.String())

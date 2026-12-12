@@ -37,10 +37,10 @@ Working tree verified: only `.ilana/`, `docs/`, `CLAUDE.md` untracked; no v0.23 
 Decision: enter phase 02.
 
 ## 2026-09-21 | G2 | architect | GATE PASS
-Evidence: `docs/design-v0.23.md` DES-001..DES-008; components observe only (PostgreSQL/Redis remain truth); no queue.Queue interface change; env surface = 3 vars; no migrations.
+Evidence: `docs/design/design-v0.23.md` DES-001..DES-008; components observe only (PostgreSQL/Redis remain truth); no queue.Queue interface change; env surface = 3 vars; no migrations.
 
 ## 2026-09-21 | G3 | interaction-designer | GATE PASS
-Evidence: operator interface specified in `docs/design-v0.23.md` (endpoints, health bodies <1 KiB, bounded component names, log field contract, metric label sets).
+Evidence: operator interface specified in `docs/design/design-v0.23.md` (endpoints, health bodies <1 KiB, bounded component names, log field contract, metric label sets).
 Decision: enter phase 04 construction.
 
 ## 2026-09-21 | G4 | constructor | GATE PASS
@@ -60,7 +60,7 @@ Greptile reviewed PR #14 (3 findings, DEF-005..DEF-007), all fixed with regressi
 Note: architecture.md limitation 6 remains accurate; the SMTP-only mode now also serves the operator listener.
 
 ## 2026-09-21 | G0-G3 | conductor | v0.24 PLAN
-Scope CR-005: outbound STARTTLS only. Reality check: HEAD was `a8849e0`, not the `4148ad6` in the request. RFC 3207 read (STARTTLS keyword, 220/454/501, state reset, EHLO after TLS, public servers must not require it). Design `docs/design-v0.24.md`. No migration needed.
+Scope CR-005: outbound STARTTLS only. Reality check: HEAD was `a8849e0`, not the `4148ad6` in the request. RFC 3207 read (STARTTLS keyword, 220/454/501, state reset, EHLO after TLS, public servers must not require it). Design `docs/design/design-v0.24.md`. No migration needed.
 
 ## 2026-09-21 | G4 | constructor | GATE PASS
 `internal/smtp/client_tls.go` (307 lines), `client.go` refactor (hello/secure, raw/conn), stages, transfer TLS info, delivery fallback, `mailx_smtp_tls_sessions_total`, worker tls_* log fields, `cmd/mailx/tlsconfig.go`, Dockerfile ca-certificates, `.env.example`/compose. No InsecureSkipVerify anywhere in production code.
@@ -72,7 +72,7 @@ fmt, vet, builds (darwin, linux/amd64, linux/arm64), `go test -count=1 ./...` an
 v0.24 complete pending commit. Not pushed. Next: v0.25 SMTP AUTH (not started).
 
 ## 2026-09-21 | G0-G3 | conductor | v0.25 PLAN
-Scope CR-006: outbound SMTP AUTH to a trusted relay only. Baseline at `d0cbda6` green (fmt, vet, build, diff-check, test, race with real PostgreSQL/Redis). RFC 4954 read (mechanism list may change after STARTTLS; 535 permanent, 454 temporary; plaintext mechanisms need TLS; PLAIN over TLS mandatory; initial-response line limit). Design `docs/design-v0.25.md`. No migration.
+Scope CR-006: outbound SMTP AUTH to a trusted relay only. Baseline at `d0cbda6` green (fmt, vet, build, diff-check, test, race with real PostgreSQL/Redis). RFC 4954 read (mechanism list may change after STARTTLS; 535 permanent, 454 temporary; plaintext mechanisms need TLS; PLAIN over TLS mandatory; initial-response line limit). Design `docs/design/design-v0.25.md`. No migration.
 
 ## 2026-09-21 | G4 | constructor | GATE PASS
 `internal/smtp/client_auth.go`, `client.go`/`client_tls.go` integration, `delivery.Config.Relay` + `Result.Transport`, `transfer` Auth plumbing, `mailx_smtp_auth_attempts_total`, worker log fields, `cmd/mailx/relayconfig.go`, `smtptest` AUTH scripting. No InsecureSkipVerify; no credential in any print path.
@@ -87,7 +87,7 @@ fmt, vet, builds (darwin, linux/amd64, linux/arm64), `go test -count=1 ./...` an
 v0.25 complete pending commit. Not pushed (push planned after review). Next: v0.26 DKIM (not started). DEF-009 was caught before commit.
 
 ## 2026-09-21 | G0-G3 | conductor | v0.26 PLAN
-Scope CR-007: DKIM signing, key lifecycle, verified-From. Baseline at `631836c` green (fmt, vet, build, diff-check, test, race with real PostgreSQL/Redis). RFC 6376 and RFC 8301 read (relaxed canonicalization, From must be signed, hash construction, rsa-sha1 forbidden, 2048-bit recommended). Design `docs/design-v0.26.md`; migration 000012 justified (key storage and lifecycle constraints need durable, tenant-safe schema).
+Scope CR-007: DKIM signing, key lifecycle, verified-From. Baseline at `631836c` green (fmt, vet, build, diff-check, test, race with real PostgreSQL/Redis). RFC 6376 and RFC 8301 read (relaxed canonicalization, From must be signed, hash construction, rsa-sha1 forbidden, 2048-bit recommended). Design `docs/design/design-v0.26.md`; migration 000012 justified (key storage and lifecycle constraints need durable, tenant-safe schema).
 
 ## 2026-09-21 | G4 | constructor | GATE PASS
 `internal/dkim` (keys, canon, sign, service), `internal/secretbox`, migration 000012, `database/dkim_keys.go`, sender authorization + in-transaction recheck, API handlers/OpenAPI, cmd wiring, metric. No InsecureSkipVerify, no weak algorithm, no math/rand, no plaintext key path.
@@ -102,7 +102,7 @@ v0.26 complete pending commit. Not pushed. Next: v0.27 SPF (not started). DEF-00
 Greptile reviewed PR #15 (3 findings, DEF-011..DEF-013), all fixed with regression tests; key generation is now preceded by the pending check and capped at 2 concurrent generations.
 
 ## 2026-09-21 | G0-G3 | conductor | v0.27 PLAN
-Scope CR-009: SPF sending-authorization guidance. Baseline at `48939d0` green. RFC 7208 identity/evaluation rules applied (MAIL FROM vs HELO, single record, `all` ends evaluation, 10-lookup limit). Repository audit: MAIL FROM = From address, HELO = `mailx.local`. Design `docs/design-v0.27.md`. No migration: DNS is source of truth (DEC-059). Sending is not blocked by SPF (DEC-054).
+Scope CR-009: SPF sending-authorization guidance. Baseline at `48939d0` green. RFC 7208 identity/evaluation rules applied (MAIL FROM vs HELO, single record, `all` ends evaluation, 10-lookup limit). Repository audit: MAIL FROM = From address, HELO = `mailx.local`. Design `docs/design/design-v0.27.md`. No migration: DNS is source of truth (DEC-059). Sending is not blocked by SPF (DEC-054).
 
 ## 2026-09-21 | G4 | constructor | GATE PASS
 `internal/spf` (record, sending, service), API `spf_handler.go` + routes + OpenAPI, `cmd/mailx/spfconfig.go`, metric `mailx_spf_verifications_total`, compose/.env.example variables (empty by default, no fake IPs).
@@ -115,7 +115,7 @@ v0.27 complete pending commit. Not pushed. Next: v0.28 DMARC (not started).
 
 
 ## 2026-09-21 | G0-G3 | conductor | v0.28 PLAN
-Scope CR-010: DMARC policy, alignment and readiness. Baseline at `cc8c178` green (23 packages, plain and race). RFC 9989 identified as the current standard (RFC 7489 obsolete). Source audit: MAIL FROM = From address, d= = From domain, HELO `mailx.local`. Real domain `appmd.dev` already publishes `v=DMARC1; p=none;` (Gmail reported dmarc=pass), used as a live existing-record case. Design `docs/design-v0.28.md`. No migration (DEC-065).
+Scope CR-010: DMARC policy, alignment and readiness. Baseline at `cc8c178` green (23 packages, plain and race). RFC 9989 identified as the current standard (RFC 7489 obsolete). Source audit: MAIL FROM = From address, d= = From domain, HELO `mailx.local`. Real domain `appmd.dev` already publishes `v=DMARC1; p=none;` (Gmail reported dmarc=pass), used as a live existing-record case. Design `docs/design/design-v0.28.md`. No migration (DEC-065).
 
 ## 2026-09-21 | G4 | constructor | GATE PASS
 `internal/dmarc` (record, align, service), API `dmarc_handler.go` + routes + OpenAPI, adapters in `cmd/mailx/dmarcconfig.go`, metric `mailx_dmarc_verifications_total`. No new config.
@@ -136,7 +136,7 @@ User chose an AWS Lightsail $7/month instance as the first deployment target (DE
 User approved DEC-070: everything on the one Lightsail $7 host, backups from day one, managed PostgreSQL only later. The earlier open hosted-database question in DEC-069 is closed. No code changed; the tuning, swap and backup steps are not yet written or implemented.
 
 ## 2026-09-21 | G0-G3 | conductor | v0.29 PLAN
-Scope CR-012: public SMTP identity, PTR/rDNS readiness, EHLO and Message-ID. Baseline at `5d60bc4` green (24 packages, plain and race). Standards read from RFC text (5321 4.1.1.1/4.1.3, 7208 2.3/2.4, 1912 2.1, 5322 3.6.4) plus Gmail sender guidance (receiver practice, kept separate from RFC requirements). Audit found `mailx.local` in 4 production places (client EHLO, two Message-ID constructions, DSN Reporting-MTA). Design `docs/design-v0.29.md`; no migration.
+Scope CR-012: public SMTP identity, PTR/rDNS readiness, EHLO and Message-ID. Baseline at `5d60bc4` green (24 packages, plain and race). Standards read from RFC text (5321 4.1.1.1/4.1.3, 7208 2.3/2.4, 1912 2.1, 5322 3.6.4) plus Gmail sender guidance (receiver practice, kept separate from RFC requirements). Audit found `mailx.local` in 4 production places (client EHLO, two Message-ID constructions, DSN Reporting-MTA). Design `docs/design/design-v0.29.md`; no migration.
 
 ## 2026-09-21 | G4 | constructor | GATE PASS
 `internal/smtpidentity` (hostname validation, PTR/FCrDNS readiness), `cmd/mailx/smtpidentity.go` (modes, `check-smtp-identity`), Message-ID helper and `api.Config.MessageIDDomain`, worker Reporting-MTA wiring, compose/.env.example.
@@ -151,7 +151,7 @@ v0.29 complete pending commit. Not pushed. OPERATIONAL NOTE: recreating the comp
 User asked for the tested PostgreSQL settings as an opt-in profile (DEC-077). Added `compose.low-memory.yaml` (durability pinned on), `docs/low-memory-deployment.md`, startup database-settings validation (`database.DB.ServerSettings`, `cmd/mailx/dbsettings.go`) and tests. Evidence: Compose applies the exact settings (checked in `pg_settings`); MailX is silent against the profile and warns four ways against a weakened server; full suite green against a `max_connections=20` server (six full runs, no connection errors). One earlier first-run of the suite against a fresh tuned database reported 5 non-ok lines that could not be reproduced in six later runs (including fresh-database first runs with and without the tuning); cause unknown, no evidence it is related to the tuning. The default `compose.yaml` is unchanged.
 
 ## 2026-09-21 | G0-G3 | conductor | v0.30 PLAN
-Scope CR-013: recipient suppression management. Baseline at `0b215ba` green (25 packages, plain and race). Traced one recipient: POST /v1/emails -> InsertMessage (recipients rows, outbox, queued event) -> queue -> worker.processOne -> coordinator/engine -> SMTP -> `PersistDeliveryOutcome` (attempt + status + event in one transaction) -> queue ack. Findings that shaped the design: outcomes persist BEFORE ack; RCPT is all-or-error; recipient rows existed but per-recipient status was never used; message status vocabulary and events had CHECK constraints. Research: RFC 3463 X.1.x/X.2.x/X.7.x read from the RFC text; RFC 5321 2.4 (local-part case) read; SES/SendGrid/Postmark suppression behavior as reference only. Design `docs/design-v0.30.md`; migration 000013 justified (durable policy state, tenant-safe, two query-driven indexes).
+Scope CR-013: recipient suppression management. Baseline at `0b215ba` green (25 packages, plain and race). Traced one recipient: POST /v1/emails -> InsertMessage (recipients rows, outbox, queued event) -> queue -> worker.processOne -> coordinator/engine -> SMTP -> `PersistDeliveryOutcome` (attempt + status + event in one transaction) -> queue ack. Findings that shaped the design: outcomes persist BEFORE ack; RCPT is all-or-error; recipient rows existed but per-recipient status was never used; message status vocabulary and events had CHECK constraints. Research: RFC 3463 X.1.x/X.2.x/X.7.x read from the RFC text; RFC 5321 2.4 (local-part case) read; SES/SendGrid/Postmark suppression behavior as reference only. Design `docs/design/design-v0.30.md`; migration 000013 justified (durable policy state, tenant-safe, two query-driven indexes).
 
 ## 2026-09-21 | G4 | constructor | GATE PASS
 `internal/suppression` (vocabulary, Normalize, QualifiesHardBounce), `database/suppressions.go` + migration 000013, `PersistDeliveryOutcome` atomic hard-bounce suppression, `worker/suppression.go` (`SuppressionGate`, enforcement before any transport), API handlers/routes/scopes/OpenAPI, acceptance check, metrics, `smtptest` RcptReplies/MailReply options.
@@ -163,7 +163,7 @@ fmt, vet, builds (darwin, linux/amd64), `go test -count=1 ./...` and `-race` wit
 v0.30 complete pending commit. Not pushed. Next: v0.31 abuse controls (not started).
 
 ## 2026-09-22 | G0-G3 | conductor | v0.31 PLAN
-Scope CR-014: outbound abuse controls (tenant/key request limits, recipient-volume limit, per-tenant queue cap, global backpressure, per-tenant/destination concurrency permits, fair dispatch, retry jitter). Baseline at `cd75bc6` green (26 packages, plain and race). Audit findings that shaped the design: `ListPendingOutbox` ordered globally by `available_at` (head-of-line starvation); Redis queue `Enqueue` blocks at capacity; idempotency claim precedes the FileStore write so a post-claim refusal must release it; suppression returns the deliverable count for charging; auth already fails closed on dependency errors (precedent). Research: RFC 6585 (429), RFC 9110 10.2.3 (Retry-After), GCRA/token-bucket references, RFC 5321 (100-recipient minimum), Redis Lua atomicity/Cluster hash tags. Design `docs/design-v0.31.md`; migration 000014 justified by EXPLAIN evidence.
+Scope CR-014: outbound abuse controls (tenant/key request limits, recipient-volume limit, per-tenant queue cap, global backpressure, per-tenant/destination concurrency permits, fair dispatch, retry jitter). Baseline at `cd75bc6` green (26 packages, plain and race). Audit findings that shaped the design: `ListPendingOutbox` ordered globally by `available_at` (head-of-line starvation); Redis queue `Enqueue` blocks at capacity; idempotency claim precedes the FileStore write so a post-claim refusal must release it; suppression returns the deliverable count for charging; auth already fails closed on dependency errors (precedent). Research: RFC 6585 (429), RFC 9110 10.2.3 (Retry-After), GCRA/token-bucket references, RFC 5321 (100-recipient minimum), Redis Lua atomicity/Cluster hash tags. Design `docs/design/design-v0.31.md`; migration 000014 justified by EXPLAIN evidence.
 
 ## 2026-09-22 | G4 | constructor | GATE PASS
 `internal/ratelimit` (GCRA `Allow`, lease permits, `Policy`), `internal/api/abuse.go` (middleware, `admitSend`, claim release), `database/abuse.go` + migration 000014 + fair `ListPendingOutbox`, `worker/permits.go`, `retry` jitter, `cmd/mailx/abuseconfig.go`, metrics, programmatic OpenAPI 429/503 with Retry-After, compose/.env docs.
@@ -365,3 +365,17 @@ Updated architecture, DEC-250, milestones, RSK-039 and state to match the cancel
 
 ## 2026-10-17 | CI security and race checks | FIXED
 Security run 39051070021 failed: nine advisories affected Go 1.27.1 and `golang.org/x/net` v0.59.0. Updated the Go directive to 1.27.2 and x/net to v0.60.0; local `govulncheck ./...` now reports zero reachable vulnerabilities. GO-2026-5932 remains module-reported in x/crypto v0.57.0 with no reachable call path and no fixed version (RSK-050). A separate Go CI run for the same commit passed formatting, vet, and normal tests but failed under `-race`: `TestAccessTokenRoundTripsAndRejectsTamperedOrExpired` could replace the final base64url characters without changing the decoded HMAC. Changed the test to flip a middle signature character; its targeted `-race` invocation passes. Local vet/build, webhook/BIMI tests, state JSON parsing and diff checks pass. Docker was unavailable locally, so post-change DB/Redis-backed tests were not run. Ilana updated: architecture.md, defects.md (DEF-028..029), risks.md (RSK-050), state.json (DEF/RSK counters).
+
+## 2026-12-12 | Folder tidy (chore/tidy-folders) | DONE
+Untracked `cmd/.DS_Store` and `internal/.DS_Store`; `.gitignore` now ignores `**/.DS_Store`. Moved `docs/design-v0.23..v0.32.md` into `docs/design/` and rewrote every reference outside migrations; migration SQL comments still cite the old `docs/design-v0.*` paths on purpose (applied migrations are not edited). Moved the OpenAPI JSON out of the Go string in `internal/api/openapi.go` (5,502 -> 120 lines) into `internal/api/openapi.json`, loaded with `//go:embed`; SHA-256 of `openAPISpec` and of the served spec are identical before and after. No behavior change. Evidence: gofmt clean, go vet and go build pass, `go test -race ./...` passes against local Postgres (`mailx_test`) and a temporary Redis; database and queue tests ran with no skips. Found DEF-030 (comments cite design docs v0.33/v0.36/v0.38 that were never committed). Not done: splitting `internal/api` (67 files) into subpackages, left for its own task. Ilana updated: architecture.md (OpenAPI location), defects.md (DEF-030), state.json (DEF counter), ledger.md.
+
+## 2026-12-12 | v0.48 Deliver and forget | DONE
+User set a new product direction (trust-first, developer-first, CLI-first; `docs/vision.md`, CR-025). Built deliver and forget: new `internal/forget` package; `Pool.finishTerminal` forgets content after every terminal outcome; `content-forget-sweep` at startup and every 5 min; migration 000036 (`messages.content_purged_at`, partial index); API `content_deleted`; self-hosted receipt default 30 days. Test found and fixed: a forgotten email's `from` fallback kept angle brackets. Made `TestBroadcastControlMigrationRollbackDoesNotReactivate` roll back to its own migration (`migrateDownBelow`) instead of "the latest". Evidence: gofmt clean, go vet clean, `go test -race ./...` green against local PostgreSQL (`mailx_test`) and a temporary Redis, zero skips in database/api/worker/forget; the in-flight safety test was shown failing with the terminal check removed. Not run: Docker build (Docker unavailable). Ilana updated: architecture.md (new section, retention default, Superseded), decisions.md (DEC-251..254), changes.md (CR-025), risks.md (RSK-051..052), milestones.md (v0.48), state.json (counters, mailx block).
+
+## 2026-12-12 package nesting (DEC-255)
+- Split `internal/api` into 15 feature packages plus `httpx`; split `cmd/mailx` into `internal/{config,admin,env,obs}`. One commit per package, each gated on build and vet. Broke two cycles first: email admission moved out of abuse controls, recipient suppression check moved into emails.
+- `internal/database` left as one package (DEC-255).
+- README: About rewritten for deliver and forget, REST and SMTP named as equal ways to send, architecture diagram gained the content-deletion step, repository map updated. Broadcast state diagram checked against `MarkBroadcastFailed` and left unchanged.
+- Found: `TestMFAVerifyRateLimitedAndOAuthNotConfigured` fails on the pre-refactor code too when run alone (see DEF-031).
+
+- Dependency upgrade (user approved): Go 1.27.2 -> 1.27.5, x/net 0.60.0 -> 0.64.0, x/crypto 0.57.0 -> 0.60.0, x/sync, x/sys, x/text bumped with them. govulncheck: no vulnerabilities found. RSK-050 closed.

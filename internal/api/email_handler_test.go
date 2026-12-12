@@ -10,6 +10,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Ferousco-dev/mailx/internal/api/emails"
+
 	"github.com/Ferousco-dev/mailx/internal/auth"
 	"github.com/Ferousco-dev/mailx/internal/database"
 	"github.com/Ferousco-dev/mailx/internal/storage"
@@ -96,7 +98,7 @@ func setupMuxNoAuth(t *testing.T) (http.Handler, *database.DB, database.Tenant, 
 	if err != nil {
 		t.Fatal(err)
 	}
-	h := newEmailHandler(db, store)
+	h := emails.NewEmailHandler(db, store)
 	authSvc := auth.NewService(db, nil)
 	gen, _, err := authSvc.Create(context.Background(), tenant.ID, "test key",
 		[]string{string(auth.ScopeEmailsSend), string(auth.ScopeEmailsRead), string(auth.ScopeDomainsRead), string(auth.ScopeDomainsWrite), string(auth.ScopeWebhooksRead), string(auth.ScopeWebhooksWrite)}, nil)
@@ -118,7 +120,7 @@ func TestSendTextEmail(t *testing.T) {
 	if rec.Code != http.StatusAccepted {
 		t.Fatalf("got %d: %s", rec.Code, rec.Body.String())
 	}
-	var got email
+	var got emails.Email
 	if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
 		t.Fatal(err)
 	}
@@ -160,7 +162,7 @@ func TestSendMultipleRecipientsCcBccReplyTo(t *testing.T) {
 	if rec.Code != http.StatusAccepted {
 		t.Fatalf("got %d: %s", rec.Code, rec.Body.String())
 	}
-	var got email
+	var got emails.Email
 	_ = json.Unmarshal(rec.Body.Bytes(), &got)
 	if len(got.To) != 2 || len(got.Cc) != 1 || len(got.Bcc) != 1 {
 		t.Fatalf("unexpected recipients: %+v", got)
@@ -299,7 +301,7 @@ func TestSendOversizedBody(t *testing.T) {
 	mux, _, _ := setupSendMux(t)
 	rec := doJSON(t, mux, "POST", "/v1/emails", map[string]any{
 		"from": "a@example.com", "to": []string{"b@example.com"},
-		"text": strings.Repeat("a", maxBodyLen+1),
+		"text": strings.Repeat("a", emails.MaxBodyLen+1),
 	})
 	if rec.Code != http.StatusUnprocessableEntity {
 		t.Fatalf("got %d: %s", rec.Code, rec.Body.String())
@@ -333,20 +335,59 @@ func TestGetExistingEmail(t *testing.T) {
 	sendRec := doJSON(t, mux, "POST", "/v1/emails", map[string]any{
 		"from": "a@example.com", "to": []string{"b@example.com"}, "text": "hello body", "html": "<p>hello</p>",
 	})
-	var sent email
+	var sent emails.Email
 	_ = json.Unmarshal(sendRec.Body.Bytes(), &sent)
 
 	rec := doJSON(t, mux, "GET", "/v1/emails/"+sent.ID, nil)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("got %d: %s", rec.Code, rec.Body.String())
 	}
-	var got email
+	var got emails.Email
 	_ = json.Unmarshal(rec.Body.Bytes(), &got)
 	if got.Text == nil || *got.Text != "hello body" {
 		t.Fatalf("expected text body populated on GET, got %+v", got)
 	}
 	if got.HTML == nil || *got.HTML != "<p>hello</p>" {
 		t.Fatalf("expected html body populated on GET, got %+v", got)
+	}
+}
+
+// v0.48 deliver and forget: once a message is terminal and its content is
+// forgotten, GET returns only the receipt. The raw MIME is still on disk in
+// this test, so this also proves the handler does not read it back.
+func TestGetForgottenEmailReturnsReceiptOnly(t *testing.T) {
+	mux, db, _ := setupSendMux(t)
+	sendRec := doJSON(t, mux, "POST", "/v1/emails", map[string]any{
+		"from": "Alice <a@example.com>", "to": []string{"b@example.com"}, "subject": "secret plans", "text": "hello body", "html": "<p>hello</p>",
+	})
+	var sent emails.Email
+	_ = json.Unmarshal(sendRec.Body.Bytes(), &sent)
+	if sent.ContentDeleted {
+		t.Fatal("a just-sent email reported content_deleted")
+	}
+
+	ctx := context.Background()
+	if err := db.UpdateMessageStatus(ctx, sent.ID, database.StatusDelivered, nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.MarkContentForgotten(ctx, sent.ID); err != nil {
+		t.Fatal(err)
+	}
+
+	rec := doJSON(t, mux, "GET", "/v1/emails/"+sent.ID, nil)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("got %d: %s", rec.Code, rec.Body.String())
+	}
+	var got emails.Email
+	_ = json.Unmarshal(rec.Body.Bytes(), &got)
+	if !got.ContentDeleted || got.Text != nil || got.HTML != nil || got.Subject != "" {
+		t.Fatalf("forgotten email leaked content: %s", rec.Body.String())
+	}
+	if got.Status != "delivered" || len(got.To) != 1 || got.From != "a@example.com" {
+		t.Fatalf("receipt fields missing: %s", rec.Body.String())
+	}
+	if strings.Contains(rec.Body.String(), "secret plans") || strings.Contains(rec.Body.String(), "Alice") {
+		t.Fatalf("response still carries content: %s", rec.Body.String())
 	}
 }
 
@@ -369,7 +410,7 @@ func TestGetCrossTenantAccessIsNotFound(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	h := newEmailHandler(db, store)
+	h := emails.NewEmailHandler(db, store)
 	authSvc := auth.NewService(db, nil)
 	genA, _, err := authSvc.Create(t.Context(), tenantA.ID, "a", []string{string(auth.ScopeEmailsSend), string(auth.ScopeEmailsRead)}, nil)
 	if err != nil {
@@ -386,7 +427,7 @@ func TestGetCrossTenantAccessIsNotFound(t *testing.T) {
 	sendRec := doJSON(t, muxA, "POST", "/v1/emails", map[string]any{
 		"from": "a@example.com", "to": []string{"b@example.com"}, "text": "x",
 	})
-	var sent email
+	var sent emails.Email
 	_ = json.Unmarshal(sendRec.Body.Bytes(), &sent)
 
 	rec := doJSON(t, muxB, "GET", "/v1/emails/"+sent.ID, nil)
@@ -403,7 +444,7 @@ func TestListEmpty(t *testing.T) {
 	if rec.Code != http.StatusOK {
 		t.Fatalf("got %d: %s", rec.Code, rec.Body.String())
 	}
-	var got emailList
+	var got emails.EmailList
 	_ = json.Unmarshal(rec.Body.Bytes(), &got)
 	if len(got.Data) != 0 || got.NextCursor != nil {
 		t.Fatalf("expected empty list, got %+v", got)
@@ -422,14 +463,14 @@ func TestListMultipleAndPaginationAndStatusFilter(t *testing.T) {
 	}
 
 	rec := doJSON(t, mux, "GET", "/v1/emails?limit=2", nil)
-	var page1 emailList
+	var page1 emails.EmailList
 	_ = json.Unmarshal(rec.Body.Bytes(), &page1)
 	if len(page1.Data) != 2 || page1.NextCursor == nil {
 		t.Fatalf("expected a full first page with a cursor, got %+v", page1)
 	}
 
 	rec2 := doJSON(t, mux, "GET", "/v1/emails?limit=2&cursor="+*page1.NextCursor, nil)
-	var page2 emailList
+	var page2 emails.EmailList
 	_ = json.Unmarshal(rec2.Body.Bytes(), &page2)
 	if len(page2.Data) != 2 {
 		t.Fatalf("expected second page of 2, got %+v", page2)
@@ -439,7 +480,7 @@ func TestListMultipleAndPaginationAndStatusFilter(t *testing.T) {
 	}
 
 	statusRec := doJSON(t, mux, "GET", "/v1/emails?status=queued", nil)
-	var byStatus emailList
+	var byStatus emails.EmailList
 	_ = json.Unmarshal(statusRec.Body.Bytes(), &byStatus)
 	if len(byStatus.Data) != 5 {
 		t.Fatalf("expected all 5 queued, got %d", len(byStatus.Data))
@@ -483,7 +524,7 @@ func TestSendScheduledAtAccepted(t *testing.T) {
 	if rec.Code != http.StatusAccepted {
 		t.Fatalf("%d %s", rec.Code, rec.Body.String())
 	}
-	var got email
+	var got emails.Email
 	_ = json.Unmarshal(rec.Body.Bytes(), &got)
 
 	// No-early-send: the durable outbox row must not be due yet.
@@ -525,7 +566,7 @@ func TestSendNoScheduledAtIsImmediatelyDue(t *testing.T) {
 	rec := doJSON(t, mux, "POST", "/v1/emails", map[string]any{
 		"from": "a@example.com", "to": []string{"b@example.com"}, "text": "hi",
 	})
-	var got email
+	var got emails.Email
 	_ = json.Unmarshal(rec.Body.Bytes(), &got)
 	items, err := db.ListPendingOutbox(context.Background(), 100)
 	if err != nil {
@@ -557,7 +598,7 @@ func TestSendTemplateReplaySurvivesTemplateDeletion(t *testing.T) {
 	if first.Code != http.StatusAccepted {
 		t.Fatal(first.Body.String())
 	}
-	var got1 email
+	var got1 emails.Email
 	_ = json.Unmarshal(first.Body.Bytes(), &got1)
 
 	if err := db.DeleteTemplate(context.Background(), tenantID, tmpl.ID); err != nil {
@@ -568,7 +609,7 @@ func TestSendTemplateReplaySurvivesTemplateDeletion(t *testing.T) {
 	if replay.Code != http.StatusAccepted || replay.Header().Get("Idempotency-Replayed") != "true" {
 		t.Fatalf("template deletion broke replay: %d %s", replay.Code, replay.Body.String())
 	}
-	var got2 email
+	var got2 emails.Email
 	_ = json.Unmarshal(replay.Body.Bytes(), &got2)
 	if got1.ID != got2.ID {
 		t.Fatalf("replay created a different email: %s vs %s", got1.ID, got2.ID)

@@ -12,6 +12,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Ferousco-dev/mailx/internal/api/emails"
+
 	"github.com/Ferousco-dev/mailx/internal/auth"
 	"github.com/Ferousco-dev/mailx/internal/database"
 	"github.com/Ferousco-dev/mailx/internal/idempotency"
@@ -36,9 +38,9 @@ func doJSONWithKey(t *testing.T, mux http.Handler, method, path, idemKey string,
 	return rec
 }
 
-func decodeEmail(t *testing.T, rec *httptest.ResponseRecorder) email {
+func decodeEmail(t *testing.T, rec *httptest.ResponseRecorder) emails.Email {
 	t.Helper()
-	var e email
+	var e emails.Email
 	if err := json.Unmarshal(rec.Body.Bytes(), &e); err != nil {
 		t.Fatalf("response is not a valid Email: %v (%s)", err, rec.Body.String())
 	}
@@ -375,7 +377,7 @@ func TestIdempotencyStaleOriginalReplaysReclaimerResultInsteadOfErroring(t *test
 	if err != nil {
 		t.Fatal(err)
 	}
-	h := newEmailHandler(db, store)
+	h := emails.NewEmailHandler(db, store)
 	ctx := context.Background()
 	const op = idempotency.OperationEmailsCreate
 	const key = "dup-key"
@@ -409,7 +411,7 @@ func TestIdempotencyStaleOriginalReplaysReclaimerResultInsteadOfErroring(t *test
 
 	// This is the fix under test: A's handler-level recovery must replay
 	// B's result rather than surfacing an error.
-	resp, ok := h.replayIfCompleted(ctx, tenant.ID, op, key, fp)
+	resp, ok := h.ReplayIfCompleted(ctx, tenant.ID, op, key, fp)
 	if !ok {
 		t.Fatal("expected replayIfCompleted to find B's completed result")
 	}

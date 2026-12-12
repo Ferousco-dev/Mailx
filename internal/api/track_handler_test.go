@@ -5,6 +5,10 @@ import (
 	"net/http"
 	"testing"
 
+	"github.com/Ferousco-dev/mailx/internal/api/emails"
+
+	"github.com/Ferousco-dev/mailx/internal/api/tracker"
+
 	"github.com/Ferousco-dev/mailx/internal/auth"
 	"github.com/Ferousco-dev/mailx/internal/database"
 	"github.com/Ferousco-dev/mailx/internal/storage"
@@ -19,15 +23,15 @@ func setupTrackingMux(t *testing.T) (http.Handler, *database.DB, string) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	h := newEmailHandler(db, store)
-	h.trackingSecret = []byte("s3cret")
-	h.trackingBaseURL = "https://track.example.com"
+	h := emails.NewEmailHandler(db, store)
+	h.TrackingSecret = []byte("s3cret")
+	h.TrackingBaseURL = "https://track.example.com"
 	authSvc := auth.NewService(db, nil)
 	gen, _, err := authSvc.Create(context.Background(), tenant.ID, "k", []string{string(auth.ScopeEmailsSend)}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	track := &trackHandler{db: db, secret: h.trackingSecret}
+	track := &tracker.TrackHandler{DB: db, Secret: h.TrackingSecret}
 	mux := newMux(h, authSvc, func() error { return nil }, routeServices{track: track})
 	return authInjector{next: mux, token: gen.Raw}, db, tenant.ID
 }
@@ -60,8 +64,8 @@ func insertRealMessage(t *testing.T, db *database.DB, tenantID string) string {
 func TestTrackClickRedirectsAndRecordsEvent(t *testing.T) {
 	mux, db, tenantID := setupTrackingMux(t)
 	msgID := insertRealMessage(t, db, tenantID)
-	h := &emailHandler{trackingSecret: []byte("s3cret"), trackingBaseURL: "https://track.example.com"}
-	html, err := h.injectTracking(tenantID, msgID, "bob@example.com", `<a href="https://example.com/page">go</a>`, false, true)
+	h := &emails.EmailHandler{TrackingSecret: []byte("s3cret"), TrackingBaseURL: "https://track.example.com"}
+	html, err := h.InjectTracking(tenantID, msgID, "bob@example.com", `<a href="https://example.com/page">go</a>`, false, true)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -94,8 +98,8 @@ func TestTrackClickRedirectsAndRecordsEvent(t *testing.T) {
 func TestTrackOpenRecordsEventAndServesPixel(t *testing.T) {
 	mux, db, tenantID := setupTrackingMux(t)
 	msgID := insertRealMessage(t, db, tenantID)
-	h := &emailHandler{trackingSecret: []byte("s3cret"), trackingBaseURL: "https://track.example.com"}
-	html, err := h.injectTracking(tenantID, msgID, "bob@example.com", "<html><body>hi</body></html>", true, false)
+	h := &emails.EmailHandler{TrackingSecret: []byte("s3cret"), TrackingBaseURL: "https://track.example.com"}
+	html, err := h.InjectTracking(tenantID, msgID, "bob@example.com", "<html><body>hi</body></html>", true, false)
 	if err != nil {
 		t.Fatal(err)
 	}

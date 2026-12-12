@@ -17,6 +17,12 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Ferousco-dev/mailx/internal/api/emails"
+
+	"github.com/Ferousco-dev/mailx/internal/api/limits"
+
+	"github.com/Ferousco-dev/mailx/internal/api/httpx"
+
 	"github.com/Ferousco-dev/mailx/internal/auth"
 	"github.com/Ferousco-dev/mailx/internal/database"
 	"github.com/Ferousco-dev/mailx/internal/ratelimit"
@@ -97,9 +103,9 @@ func newAbuseRig(t *testing.T, p ratelimit.Policy) *abuseRig {
 		t.Fatal(err)
 	}
 	authSvc := auth.NewService(db, nil)
-	eh := newEmailHandler(db, store)
-	ac := &AbuseControls{Limiter: lim, Policy: p}
-	eh.abuse = ac
+	eh := emails.NewEmailHandler(db, store)
+	ac := &limits.AbuseControls{Limiter: lim, Policy: p}
+	eh.Abuse = ac
 	mux := newMux(eh, authSvc, func() error { return nil }, routeServices{abuse: ac})
 	return &abuseRig{t: t, db: db, mux: mux, auth: authSvc, limit: lim, now: &now, domains: map[string]string{}}
 }
@@ -281,7 +287,7 @@ func TestLimiterOutageFailsClosedForWritesOpenForReads(t *testing.T) {
 	rig.limit.down.Store(true)
 
 	rec := sendTo(t, h, "", rcpts(1, "x"))
-	if rec.Code != http.StatusServiceUnavailable || errCode(t, rec) != "rate_limiter_unavailable" || retryAfter(t, rec) != unavailableRetryAfter {
+	if rec.Code != http.StatusServiceUnavailable || errCode(t, rec) != "rate_limiter_unavailable" || retryAfter(t, rec) != limits.UnavailableRetryAfter {
 		t.Fatalf("send during outage: %d %s", rec.Code, rec.Body.String())
 	}
 	if n := messageCount(t, rig.db, tn.ID); n != 0 {
@@ -442,7 +448,7 @@ func TestTenantQueueCapIsPerTenantAndReleasesTheClaim(t *testing.T) {
 		}
 	}
 	rec := sendTo(t, ha, "cap-key", rcpts(1, "z"))
-	if rec.Code != 429 || errCode(t, rec) != "tenant_queue_full" || retryAfter(t, rec) != capacityRetryAfter {
+	if rec.Code != 429 || errCode(t, rec) != "tenant_queue_full" || retryAfter(t, rec) != limits.CapacityRetryAfter {
 		t.Fatalf("%d %s", rec.Code, rec.Body.String())
 	}
 	if n := messageCount(t, rig.db, a.ID); n != 2 {
@@ -472,7 +478,7 @@ func TestGlobalBackpressureIs503NotTenantBlame(t *testing.T) {
 	sendTo(t, ha, "", rcpts(1, "a1"))
 	sendTo(t, hb, "", rcpts(1, "b1"))
 	rec := sendTo(t, ha, "", rcpts(1, "a2"))
-	if rec.Code != http.StatusServiceUnavailable || errCode(t, rec) != "system_busy" || retryAfter(t, rec) != capacityRetryAfter {
+	if rec.Code != http.StatusServiceUnavailable || errCode(t, rec) != "system_busy" || retryAfter(t, rec) != limits.CapacityRetryAfter {
 		t.Fatalf("%d %s", rec.Code, rec.Body.String())
 	}
 	// It is system-wide: a quiet third party is also asked to retry (503, not 429).
@@ -544,15 +550,15 @@ func benchRequestLimit(b *testing.B, withLimiter bool) {
 	if err := rdb.Ping(context.Background()).Err(); err != nil {
 		b.Fatal(err)
 	}
-	var ac *AbuseControls
+	var ac *limits.AbuseControls
 	if withLimiter {
 		p := testPolicy()
 		p.TenantRequestRate, p.TenantRequestBurst = 1_000_000, 1_000_000
 		p.KeyRequestRate, p.KeyRequestBurst = 1_000_000, 1_000_000
-		ac = &AbuseControls{Limiter: ratelimit.NewStore(rdb, "mailx:apibench"), Policy: p}
+		ac = &limits.AbuseControls{Limiter: ratelimit.NewStore(rdb, "mailx:apibench"), Policy: p}
 	}
-	h := requestLimitMiddleware(ac)(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(200) }))
-	ctx := withAuth(withTenant(context.Background(), "tenant-bench"), []string{"emails:read"}, "key-bench")
+	h := limits.RequestLimitMiddleware(ac)(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(200) }))
+	ctx := httpx.WithAuth(httpx.WithTenant(context.Background(), "tenant-bench"), []string{"emails:read"}, "key-bench")
 	b.ReportAllocs()
 	b.ResetTimer()
 	b.RunParallel(func(pb *testing.PB) {
@@ -587,7 +593,7 @@ func TestAuthClientIPNoTrustedProxiesUsesRemoteAddr(t *testing.T) {
 	r := httptest.NewRequest("POST", "/v1/auth/login", nil)
 	r.RemoteAddr = "203.0.113.5:54321"
 	r.Header.Set("X-Forwarded-For", "1.2.3.4") // must be ignored: no trusted proxy configured
-	if got := authClientIP(r, nil); got != "203.0.113.5" {
+	if got := limits.AuthClientIP(r, nil); got != "203.0.113.5" {
 		t.Fatalf("expected the peer address with no trusted proxies configured, got %q", got)
 	}
 }
@@ -600,7 +606,7 @@ func TestAuthClientIPUntrustedPeerIgnoresXFF(t *testing.T) {
 	r := httptest.NewRequest("POST", "/v1/auth/login", nil)
 	r.RemoteAddr = "203.0.113.5:54321" // NOT within the trusted CIDR
 	r.Header.Set("X-Forwarded-For", "1.2.3.4")
-	if got := authClientIP(r, []*net.IPNet{trusted}); got != "203.0.113.5" {
+	if got := limits.AuthClientIP(r, []*net.IPNet{trusted}); got != "203.0.113.5" {
 		t.Fatalf("expected the peer address for an untrusted peer, got %q", got)
 	}
 }
@@ -616,7 +622,7 @@ func TestAuthClientIPTrustedPeerUsesLastXFFEntry(t *testing.T) {
 	// proxy) is ever trusted, never an earlier hop the original client
 	// could have forged.
 	r.Header.Set("X-Forwarded-For", "9.9.9.9, 198.51.100.7")
-	if got := authClientIP(r, []*net.IPNet{trusted}); got != "198.51.100.7" {
+	if got := limits.AuthClientIP(r, []*net.IPNet{trusted}); got != "198.51.100.7" {
 		t.Fatalf("expected the rightmost X-Forwarded-For entry, got %q", got)
 	}
 }
@@ -628,7 +634,7 @@ func TestAuthClientIPTrustedPeerNoXFFFallsBackToPeer(t *testing.T) {
 	}
 	r := httptest.NewRequest("POST", "/v1/auth/login", nil)
 	r.RemoteAddr = "10.1.2.3:54321"
-	if got := authClientIP(r, []*net.IPNet{trusted}); got != "10.1.2.3" {
+	if got := limits.AuthClientIP(r, []*net.IPNet{trusted}); got != "10.1.2.3" {
 		t.Fatalf("expected fallback to the peer address when X-Forwarded-For is absent, got %q", got)
 	}
 }

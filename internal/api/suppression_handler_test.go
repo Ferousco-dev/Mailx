@@ -11,6 +11,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Ferousco-dev/mailx/internal/api/blocklist"
+
 	"github.com/Ferousco-dev/mailx/internal/auth"
 	"github.com/Ferousco-dev/mailx/internal/database"
 )
@@ -42,9 +44,9 @@ func (a *dkimAPI) keyFor(tenantID string, scopes ...auth.Scope) (actor, string) 
 
 var allSuppScopes = []auth.Scope{auth.ScopeSuppressionsRead, auth.ScopeSuppressionsWrite, auth.ScopeEmailsSend, auth.ScopeEmailsRead, auth.ScopeDomainsRead, auth.ScopeDomainsWrite}
 
-func decodeSupp(t *testing.T, rec *httptest.ResponseRecorder) suppressionResource {
+func decodeSupp(t *testing.T, rec *httptest.ResponseRecorder) blocklist.SuppressionResource {
 	t.Helper()
-	var s suppressionResource
+	var s blocklist.SuppressionResource
 	if err := json.Unmarshal(rec.Body.Bytes(), &s); err != nil {
 		t.Fatalf("%v: %s", err, rec.Body.String())
 	}
@@ -82,7 +84,7 @@ func TestSuppressionLifecycleThroughAPI(t *testing.T) {
 		t.Fatal(rec.Body.String())
 	}
 	rec = doJSON(t, ac.h, "GET", "/v1/suppressions", nil)
-	var list suppressionList
+	var list blocklist.SuppressionList
 	_ = json.Unmarshal(rec.Body.Bytes(), &list)
 	if rec.Code != 200 || len(list.Data) != 1 || list.NextCursor != nil {
 		t.Fatalf("%d %s", rec.Code, rec.Body.String())
@@ -214,7 +216,7 @@ func TestSuppressionTenantIsolationThroughAPI(t *testing.T) {
 	if rec := doJSON(t, ta.h, "GET", "/v1/suppressions/"+sa.ID, nil); rec.Code != 200 {
 		t.Fatal("tenant B's delete attempt must not have removed tenant A's entry")
 	}
-	var list suppressionList
+	var list blocklist.SuppressionList
 	_ = json.Unmarshal(doJSON(t, tb.h, "GET", "/v1/suppressions", nil).Body.Bytes(), &list)
 	if len(list.Data) != 0 {
 		t.Fatalf("tenant B sees tenant A's list: %+v", list)
@@ -250,7 +252,7 @@ func TestSuppressionListPaginationAndFilter(t *testing.T) {
 			path += "&cursor=" + cursor
 		}
 		rec := doJSON(t, ac.h, "GET", path, nil)
-		var list suppressionList
+		var list blocklist.SuppressionList
 		_ = json.Unmarshal(rec.Body.Bytes(), &list)
 		if rec.Code != 200 || len(list.Data) > 2 {
 			t.Fatalf("%d %s", rec.Code, rec.Body.String())
@@ -337,7 +339,7 @@ func TestEmailAcceptanceWithSuppressedRecipients(t *testing.T) {
 	}
 	// Unsuppress: accepted again.
 	rows := doJSON(t, ac.h, "GET", "/v1/suppressions", nil)
-	var list suppressionList
+	var list blocklist.SuppressionList
 	_ = json.Unmarshal(rows.Body.Bytes(), &list)
 	doJSON(t, ac.h, "DELETE", "/v1/suppressions/"+list.Data[0].ID, nil)
 	if rec = a.send(ac, "alice@example.com", map[string]any{"to": []string{"b@example.net"}}); rec.Code != http.StatusAccepted {
@@ -387,11 +389,11 @@ func TestSuppressedStatusAndEventAreValidPublicVocabulary(t *testing.T) {
 }
 
 func FuzzSuppressionCursor(f *testing.F) {
-	for _, s := range []string{"", "!!!", "YQ", encodeSuppressionCursor(database.SuppressionCursor{CreatedAt: time.Now(), ID: "id"})} {
+	for _, s := range []string{"", "!!!", "YQ", blocklist.EncodeSuppressionCursor(database.SuppressionCursor{CreatedAt: time.Now(), ID: "id"})} {
 		f.Add(s)
 	}
 	f.Fuzz(func(t *testing.T, s string) {
-		if c, err := decodeSuppressionCursor(s); err == nil && c.ID == "" {
+		if c, err := blocklist.DecodeSuppressionCursor(s); err == nil && c.ID == "" {
 			t.Fatalf("accepted a cursor without an id: %q", s)
 		}
 	})

@@ -97,3 +97,23 @@ func newTestTenant(t testing.TB, db *DB) Tenant {
 	}
 	return tenant
 }
+
+// migrateDownBelow reverts migrations one at a time until version is no
+// longer applied, so a rollback test keeps targeting its own migration
+// after newer ones are added.
+func migrateDownBelow(t *testing.T, db *DB, version int) {
+	t.Helper()
+	ctx := context.Background()
+	for {
+		applied, err := db.appliedVersions(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !applied[version] {
+			return
+		}
+		if err := db.MigrateDownOne(ctx); err != nil {
+			t.Fatal(err)
+		}
+	}
+}

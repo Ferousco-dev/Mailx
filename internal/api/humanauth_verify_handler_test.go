@@ -8,6 +8,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Ferousco-dev/mailx/internal/api/emails"
+
+	"github.com/Ferousco-dev/mailx/internal/api/limits"
+
 	"github.com/Ferousco-dev/mailx/internal/auth"
 	"github.com/Ferousco-dev/mailx/internal/humanauth"
 	"github.com/Ferousco-dev/mailx/internal/storage"
@@ -30,8 +34,8 @@ func TestEmailVerificationHandlersAndResendRateLimit(t *testing.T) {
 		t.Fatal(err)
 	}
 	p := testPolicy()
-	ac := &AbuseControls{Limiter: rig.limit, Policy: p}
-	mux := newMux(newEmailHandler(rig.db, store), auth.NewService(rig.db, nil), func() error { return nil }, routeServices{abuse: ac, humanAuth: svc})
+	ac := &limits.AbuseControls{Limiter: rig.limit, Policy: p}
+	mux := newMux(emails.NewEmailHandler(rig.db, store), auth.NewService(rig.db, nil), func() error { return nil }, routeServices{abuse: ac, humanAuth: svc})
 
 	// Unique IP per run: the Redis limiter state outlives a single test run.
 	ip := fmt.Sprintf("198.51.100.%d:1234", time.Now().UnixMicro()%250+1)

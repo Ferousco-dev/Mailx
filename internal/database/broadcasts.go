@@ -9,7 +9,7 @@ import (
 )
 
 // Broadcast is a durable bulk-send orchestration record (v0.36). See
-// docs/design-v0.36.md for the full state machine and snapshot semantics.
+// docs/design/design-v0.36.md for the full state machine and snapshot semantics.
 type Broadcast struct {
 	ID              string
 	TenantID        string

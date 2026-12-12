@@ -285,9 +285,9 @@ func TestBroadcastControlMigrationRollbackDoesNotReactivate(t *testing.T) {
 	if _, err := db.CancelBroadcast(ctx, tn.ID, b.ID); err != nil {
 		t.Fatal(err)
 	}
-	if err := db.MigrateDownOne(ctx); err != nil {
-		t.Fatal(err)
-	}
+	// Roll back through 000035 (broadcast control) itself, however many
+	// migrations were added after it.
+	migrateDownBelow(t, db, 35)
 	got, err := db.GetBroadcast(ctx, tn.ID, b.ID)
 	if err != nil || got.Status != "failed" || got.FailureReason != "cancelled" {
 		t.Fatalf("rollback lost cancellation: %+v %v", got, err)

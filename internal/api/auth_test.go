@@ -9,6 +9,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Ferousco-dev/mailx/internal/api/emails"
+
+	"github.com/Ferousco-dev/mailx/internal/api/httpx"
+
 	"github.com/Ferousco-dev/mailx/internal/auth"
 	"github.com/Ferousco-dev/mailx/internal/database"
 	"github.com/Ferousco-dev/mailx/internal/storage"
@@ -25,9 +29,9 @@ func rawRequest(t *testing.T, mux http.Handler, method, path string, headers map
 	return rec
 }
 
-func decodeError(t *testing.T, rec *httptest.ResponseRecorder) errorBody {
+func decodeError(t *testing.T, rec *httptest.ResponseRecorder) httpx.ErrorBody {
 	t.Helper()
-	var body errorBody
+	var body httpx.ErrorBody
 	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
 		t.Fatalf("response is not a valid error envelope: %v (%s)", err, rec.Body.String())
 	}
@@ -41,7 +45,7 @@ func TestAuthMissingHeader(t *testing.T) {
 		t.Fatalf("got %d: %s", rec.Code, rec.Body.String())
 	}
 	body := decodeError(t, rec)
-	if body.Error.Type != ErrAuthentication {
+	if body.Error.Type != httpx.ErrAuthentication {
 		t.Fatalf("unexpected error type: %+v", body)
 	}
 }
@@ -106,7 +110,7 @@ func TestAuthUnknownKeyAndWrongSecret(t *testing.T) {
 
 func TestAuthRevokedKeyRejected(t *testing.T) {
 	_, db, tenant, authSvc, rawKey := setupMuxNoAuth(t)
-	h := newEmailHandler(db, mustStore(t))
+	h := emails.NewEmailHandler(db, mustStore(t))
 	mux := newMux(h, authSvc, func() error { return nil })
 
 	keys, err := authSvc.List(context.Background(), tenant.ID)
@@ -137,7 +141,7 @@ func TestAuthExpiredKeyRejected(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	h := newEmailHandler(db, mustStore(t))
+	h := emails.NewEmailHandler(db, mustStore(t))
 	mux := newMux(h, authSvc, func() error { return nil })
 	rec := rawRequest(t, mux, "GET", "/v1/emails", map[string]string{"Authorization": "Bearer " + gen.Raw})
 	if rec.Code != http.StatusUnauthorized {
@@ -164,7 +168,7 @@ func TestAuthorizationSendOnlyScope(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	h := newEmailHandler(db, mustStore(t))
+	h := emails.NewEmailHandler(db, mustStore(t))
 	mux := newMux(h, authSvc, func() error { return nil })
 	authed := authInjector{next: mux, token: gen.Raw}
 
@@ -188,7 +192,7 @@ func TestAuthorizationReadOnlyScope(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	h := newEmailHandler(db, mustStore(t))
+	h := emails.NewEmailHandler(db, mustStore(t))
 	mux := newMux(h, authSvc, func() error { return nil })
 	authed := authInjector{next: mux, token: gen.Raw}
 
@@ -241,7 +245,7 @@ func (unavailableAuth) Authenticate(ctx context.Context, raw string) (database.A
 // when authentication cannot reach its source of truth, the request must
 // be rejected (503), never silently treated as authenticated.
 func TestAuthDatabaseUnavailableFailsClosed(t *testing.T) {
-	h := newEmailHandler(nil, mustStore(t))
+	h := emails.NewEmailHandler(nil, mustStore(t))
 	mux := newMux(h, unavailableAuth{}, func() error { return nil })
 	rec := rawRequest(t, mux, "GET", "/v1/emails", map[string]string{"Authorization": "Bearer mx_" + strings.Repeat("a", 32) + "_" + strings.Repeat("b", 64)})
 	if rec.Code != http.StatusServiceUnavailable {

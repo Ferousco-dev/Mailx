@@ -8,14 +8,20 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Ferousco-dev/mailx/internal/api/campaigns"
+
+	"github.com/Ferousco-dev/mailx/internal/api/docs"
+
+	"github.com/Ferousco-dev/mailx/internal/api/httpx"
+
 	"github.com/Ferousco-dev/mailx/internal/auth"
 )
 
 var allBroadcastScopes = []auth.Scope{auth.ScopeBroadcastsRead, auth.ScopeBroadcastsWrite, auth.ScopeAudiencesRead, auth.ScopeAudiencesWrite, auth.ScopeContactsRead, auth.ScopeContactsWrite, auth.ScopeTemplatesRead, auth.ScopeTemplatesWrite}
 
-func decodeBroadcast(t *testing.T, rec *httptest.ResponseRecorder) broadcastResource {
+func decodeBroadcast(t *testing.T, rec *httptest.ResponseRecorder) campaigns.BroadcastResource {
 	t.Helper()
-	var r broadcastResource
+	var r campaigns.BroadcastResource
 	if err := json.Unmarshal(rec.Body.Bytes(), &r); err != nil {
 		t.Fatalf("%v: %s", err, rec.Body.String())
 	}
@@ -76,13 +82,13 @@ func TestBroadcastListsRecipientsBounded(t *testing.T) {
 	if rec.Code != 200 {
 		t.Fatalf("%d %s", rec.Code, rec.Body.String())
 	}
-	var list broadcastRecipientList
+	var list campaigns.BroadcastRecipientList
 	_ = json.Unmarshal(rec.Body.Bytes(), &list)
 	// Expansion is async: the list may be empty right after acceptance — the
 	// important thing is the endpoint responds correctly and is bounded, not
 	// that it already has data (that's the expander's job, tested separately).
-	if len(list.Data) > defaultLimit {
-		t.Fatalf("%d rows, want <= %d", len(list.Data), defaultLimit)
+	if len(list.Data) > httpx.DefaultLimit {
+		t.Fatalf("%d rows, want <= %d", len(list.Data), httpx.DefaultLimit)
 	}
 }
 
@@ -202,7 +208,7 @@ func TestBroadcastIdempotencyDifferentBodyConflicts(t *testing.T) {
 }
 
 func TestOpenAPIDocumentsBroadcasts(t *testing.T) {
-	if !strings.Contains(openAPISpec, "/broadcasts") {
+	if !strings.Contains(docs.OpenAPISpec, "/broadcasts") {
 		t.Fatal("OpenAPI spec does not document /v1/broadcasts")
 	}
 }

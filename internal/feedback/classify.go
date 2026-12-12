@@ -4,7 +4,7 @@ import "github.com/Ferousco-dev/mailx/internal/bounce"
 
 // Classify maps one ParsedDSN's structured fields to a Kind. It follows
 // RFC 3464 3.2 ("Action" is the field a DSN generator sets to categorize the
-// outcome) and never looks at free text. See docs/design-v0.32.md "Bounce
+// outcome) and never looks at free text. See docs/design/design-v0.32.md "Bounce
 // classification" for the conservative rule this encodes, mirrored from
 // suppression.QualifiesHardBounce's synchronous rule:
 //

@@ -10,6 +10,8 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/Ferousco-dev/mailx/internal/api/senders"
+
 	"github.com/Ferousco-dev/mailx/internal/database"
 	"github.com/Ferousco-dev/mailx/internal/dkim"
 	"github.com/Ferousco-dev/mailx/internal/dmarc"
@@ -66,9 +68,9 @@ func dmarcAPI(t *testing.T, spfCfg spf.Config) *dkimAPI {
 		})
 }
 
-func decodeDMARC(t *testing.T, body interface{ Bytes() []byte }) dmarcResource {
+func decodeDMARC(t *testing.T, body interface{ Bytes() []byte }) senders.DMARCResource {
 	t.Helper()
-	var out dmarcResource
+	var out senders.DMARCResource
 	if err := json.Unmarshal(body.Bytes(), &out); err != nil {
 		t.Fatal(err)
 	}

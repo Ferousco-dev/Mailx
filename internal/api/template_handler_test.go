@@ -7,14 +7,18 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/Ferousco-dev/mailx/internal/api/docs"
+
+	"github.com/Ferousco-dev/mailx/internal/api/mailtemplates"
+
 	"github.com/Ferousco-dev/mailx/internal/auth"
 )
 
 var allTemplateScopes = []auth.Scope{auth.ScopeTemplatesRead, auth.ScopeTemplatesWrite, auth.ScopeEmailsSend, auth.ScopeEmailsRead}
 
-func decodeTemplate(t *testing.T, rec *httptest.ResponseRecorder) templateResource {
+func decodeTemplate(t *testing.T, rec *httptest.ResponseRecorder) mailtemplates.TemplateResource {
 	t.Helper()
-	var r templateResource
+	var r mailtemplates.TemplateResource
 	if err := json.Unmarshal(rec.Body.Bytes(), &r); err != nil {
 		t.Fatalf("%v: %s", err, rec.Body.String())
 	}
@@ -41,7 +45,7 @@ func TestTemplateCRUD(t *testing.T) {
 	}
 
 	rec = doJSON(t, ac.h, "GET", "/v1/templates", nil)
-	var list templateList
+	var list mailtemplates.TemplateList
 	_ = json.Unmarshal(rec.Body.Bytes(), &list)
 	if rec.Code != 200 || len(list.Data) != 1 {
 		t.Fatalf("%d %s", rec.Code, rec.Body.String())
@@ -314,7 +318,7 @@ func TestSendTemplateIdempotencyDifferentTemplateConflicts(t *testing.T) {
 }
 
 func TestOpenAPIDocumentsTemplates(t *testing.T) {
-	if !strings.Contains(openAPISpec, "/templates") {
+	if !strings.Contains(docs.OpenAPISpec, "/templates") {
 		t.Fatal("OpenAPI spec does not document /v1/templates")
 	}
 }

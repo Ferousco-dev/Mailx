@@ -2,8 +2,9 @@ package main
 
 import (
 	"context"
-	"log/slog"
 	"os"
+
+	obspkg "github.com/Ferousco-dev/mailx/cmd/mailx/internal/obs"
 
 	"github.com/Ferousco-dev/mailx/internal/buildinfo"
 	"github.com/Ferousco-dev/mailx/internal/database"
@@ -18,11 +19,8 @@ import (
 // separate from the developer API listener; Compose publishes it on loopback.
 const defaultObservabilityAddr = ":9090"
 
-// obs bundles the process logger and metrics. Both are observers only.
-type obs struct {
-	log     *slog.Logger
-	metrics *observability.Metrics
-}
+// obs is the shared logger/metrics bundle plus the wiring helpers below.
+type obs struct{ obspkg.Obs }
 
 // newObs builds the logger from MAILX_LOG_LEVEL / MAILX_LOG_FORMAT (invalid
 // values are a startup error) and the metrics registry.
@@ -37,7 +35,7 @@ func newObs() (obs, error) {
 		return obs{}, err
 	}
 	logger = logger.With("version", info.Version, "commit", info.Commit)
-	return obs{log: logger, metrics: m}, nil
+	return obs{obspkg.Obs{Log: logger, Metrics: m}}, nil
 }
 
 // observabilityAddr returns the operator listen address. Unset selects the
@@ -53,18 +51,18 @@ func observabilityAddr() string {
 // Callback errors describe internal infrastructure failures (database,
 // Redis, storage); delivery content and remote SMTP text never flow here.
 func (o obs) errLogger(component string) func(error) {
-	return func(err error) { o.log.Warn("component_error", "component", component, "error", err.Error()) }
+	return func(err error) { o.Log.Warn("component_error", "component", component, "error", err.Error()) }
 }
 
 // component wraps a component run function with start/stop records.
 func (o obs) logged(name string, run func(context.Context) error) component {
 	return component{name, func(ctx context.Context) error {
-		o.log.Info("component_start", "component", name)
+		o.Log.Info("component_start", "component", name)
 		err := run(ctx)
 		if err != nil {
-			o.log.Error("component_stop", "component", name, "result", "error", "error", err.Error())
+			o.Log.Error("component_stop", "component", name, "result", "error", "error", err.Error())
 		} else {
-			o.log.Info("component_stop", "component", name, "result", "ok")
+			o.Log.Info("component_stop", "component", name, "result", "ok")
 		}
 		return err
 	}}
@@ -73,7 +71,7 @@ func (o obs) logged(name string, run func(context.Context) error) component {
 // smtpConfig returns the default SMTP config with the observer attached.
 func (o obs) smtpConfig() smtp.Config {
 	cfg := smtp.DefaultConfig()
-	cfg.Observer = observability.SMTPObserver{Logger: o.log, Metrics: o.metrics}
+	cfg.Observer = observability.SMTPObserver{Logger: o.Log, Metrics: o.Metrics}
 	return cfg
 }
 
@@ -86,10 +84,10 @@ func (o obs) smtpSink(store *storage.FileStore) func(smtp.Session, mail.Message)
 			err = store.Save(record)
 		}
 		if err != nil {
-			o.log.Error("smtp_storage_failed", "session_id", s.ID)
+			o.Log.Error("smtp_storage_failed", "session_id", s.ID)
 			return err
 		}
-		o.log.Info("smtp_message_stored", "session_id", s.ID, "message_id", record.ID)
+		o.Log.Info("smtp_message_stored", "session_id", s.ID, "message_id", record.ID)
 		return nil
 	}
 }

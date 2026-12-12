@@ -52,6 +52,10 @@ type Message struct {
 	UpdatedAt       time.Time
 	QueuedAt        *time.Time
 	DeliveredAt     *time.Time
+	// ContentPurgedAt is when the message's content (raw MIME, subject,
+	// From header) was deleted after it reached a terminal status (v0.48).
+	// Only set by GetMessage and ListMessages.
+	ContentPurgedAt *time.Time
 }
 
 // RecipientInput is one envelope recipient; HeaderKind is nil for an
@@ -323,11 +327,11 @@ func (db *DB) InsertMessage(ctx context.Context, in NewMessage) (Message, error)
 func (db *DB) GetMessage(ctx context.Context, tenantID, id string) (Message, error) {
 	var msg Message
 	err := db.pool.QueryRow(ctx, `
-		SELECT id, tenant_id, mail_from, from_header, subject, message_id_header, status, created_at, updated_at, queued_at, delivered_at
+		SELECT id, tenant_id, mail_from, from_header, subject, message_id_header, status, created_at, updated_at, queued_at, delivered_at, content_purged_at
 		FROM messages WHERE tenant_id = $1 AND id = $2`,
 		tenantID, id,
 	).Scan(&msg.ID, &msg.TenantID, &msg.MailFrom, &msg.FromHeader, &msg.Subject, &msg.MessageIDHeader,
-		&msg.Status, &msg.CreatedAt, &msg.UpdatedAt, &msg.QueuedAt, &msg.DeliveredAt)
+		&msg.Status, &msg.CreatedAt, &msg.UpdatedAt, &msg.QueuedAt, &msg.DeliveredAt, &msg.ContentPurgedAt)
 	if err != nil {
 		return Message{}, normalizeErr(err)
 	}
@@ -359,7 +363,7 @@ func (db *DB) ListMessages(ctx context.Context, tenantID string, status *Message
 	}
 
 	query := `
-		SELECT id, tenant_id, mail_from, from_header, subject, message_id_header, status, created_at, updated_at, queued_at, delivered_at
+		SELECT id, tenant_id, mail_from, from_header, subject, message_id_header, status, created_at, updated_at, queued_at, delivered_at, content_purged_at
 		FROM messages
 		WHERE tenant_id = $1
 		  AND ($2::text IS NULL OR status = $2)
@@ -389,7 +393,7 @@ func (db *DB) ListMessages(ctx context.Context, tenantID string, status *Message
 	for rows.Next() {
 		var msg Message
 		if err := rows.Scan(&msg.ID, &msg.TenantID, &msg.MailFrom, &msg.FromHeader, &msg.Subject, &msg.MessageIDHeader,
-			&msg.Status, &msg.CreatedAt, &msg.UpdatedAt, &msg.QueuedAt, &msg.DeliveredAt); err != nil {
+			&msg.Status, &msg.CreatedAt, &msg.UpdatedAt, &msg.QueuedAt, &msg.DeliveredAt, &msg.ContentPurgedAt); err != nil {
 			return nil, fmt.Errorf("database: scan message: %w", err)
 		}
 		out = append(out, msg)

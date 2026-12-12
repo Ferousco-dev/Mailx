@@ -28,7 +28,7 @@ import (
 // while plan enforcement is OFF (self-hosted). With enforcement on, a NULL
 // retention_days falls back to the tenant's plan RetentionDays instead
 // (DEC-224); an explicit retention_days always wins.
-const DefaultRetentionDays = 90
+const DefaultRetentionDays = 30
 
 // DefaultRetentionDaysFor is the effective default window for a tenant on
 // planID, honoring whether plan enforcement is enabled.

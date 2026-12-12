@@ -13,6 +13,12 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Ferousco-dev/mailx/internal/api/emails"
+
+	"github.com/Ferousco-dev/mailx/internal/api/subscriptions"
+
+	"github.com/Ferousco-dev/mailx/internal/api/httpx"
+
 	"github.com/Ferousco-dev/mailx/internal/auth"
 	"github.com/Ferousco-dev/mailx/internal/billing"
 	"github.com/Ferousco-dev/mailx/internal/database"
@@ -70,8 +76,8 @@ func newBillingAPI(t *testing.T) billingAPI {
 		t.Fatal(err)
 	}
 	db.EnablePlanEnforcement()
-	mux := newMux(newEmailHandler(db, store), auth.NewService(db, nil), func() error { return nil },
-		routeServices{humanAuth: svc, billing: &BillingConfig{Paystack: ps}})
+	mux := newMux(emails.NewEmailHandler(db, store), auth.NewService(db, nil), func() error { return nil },
+		routeServices{humanAuth: svc, billing: &subscriptions.BillingConfig{Paystack: ps}})
 	return billingAPI{mux: mux, db: db, svc: svc, ps: ps, fp: fp}
 }
 
@@ -291,7 +297,7 @@ func TestBillingWebhookRejectsUnusableSignedCharges(t *testing.T) {
 
 func TestBillingWebhookRejectsOversizedBodyAndSignedMissingEvent(t *testing.T) {
 	b := newBillingAPI(t)
-	raw := bytes.Repeat([]byte("x"), maxWebhookBody+1)
+	raw := bytes.Repeat([]byte("x"), subscriptions.MaxWebhookBody+1)
 	if rec := b.webhook(t, raw, b.ps.Sign(raw)); rec.Code != http.StatusRequestEntityTooLarge {
 		t.Fatalf("oversized body: %d %s", rec.Code, rec.Body)
 	}
@@ -302,18 +308,18 @@ func TestBillingWebhookRejectsOversizedBodyAndSignedMissingEvent(t *testing.T) {
 }
 
 func TestPlanLimitAPIError(t *testing.T) {
-	if got := planLimitAPIError(errors.New("storage unavailable"), true); got != nil {
+	if got := subscriptions.PlanLimitAPIError(errors.New("storage unavailable"), true); got != nil {
 		t.Fatalf("non-plan error converted to plan refusal: %+v", got)
 	}
 	wrapped := fmt.Errorf("database: %w: the free plan allows 500 emails per day", database.ErrPlanLimit)
-	volume := planLimitAPIError(wrapped, true)
-	if volume == nil || volume.Type != ErrRateLimited || volume.Code != "daily_send_limit_reached" ||
+	volume := subscriptions.PlanLimitAPIError(wrapped, true)
+	if volume == nil || volume.Type != httpx.ErrRateLimited || volume.Code != "daily_send_limit_reached" ||
 		volume.RetryAfter < 1 || volume.RetryAfter > 24*60*60 ||
 		strings.Contains(volume.Message, "database:") || !strings.Contains(volume.Message, "upgrade your plan") {
 		t.Fatalf("volume refusal = %+v", volume)
 	}
-	cap := planLimitAPIError(wrapped, false)
-	if cap == nil || cap.Type != ErrForbidden || cap.Code != "plan_limit_reached" || cap.RetryAfter != 0 {
+	cap := subscriptions.PlanLimitAPIError(wrapped, false)
+	if cap == nil || cap.Type != httpx.ErrForbidden || cap.Code != "plan_limit_reached" || cap.RetryAfter != 0 {
 		t.Fatalf("cap refusal = %+v", cap)
 	}
 }
@@ -327,7 +333,7 @@ func TestSecondsUntilUTCMidnight(t *testing.T) {
 		{time.Date(2026, time.September, 25, 12, 0, 0, 0, time.UTC), 43200},
 		{time.Date(2026, time.September, 25, 23, 59, 59, 500000000, time.UTC), 1},
 	} {
-		if got := secondsUntilUTCMidnight(tc.at); got != tc.want {
+		if got := subscriptions.SecondsUntilUTCMidnight(tc.at); got != tc.want {
 			t.Errorf("secondsUntilUTCMidnight(%s) = %d, want %d", tc.at, got, tc.want)
 		}
 	}
@@ -377,7 +383,7 @@ func TestBillingSubscriptionShowsActivePaidPeriod(t *testing.T) {
 	if rec.Code != http.StatusOK {
 		t.Fatalf("status = %d, body = %s", rec.Code, rec.Body)
 	}
-	var got subscriptionResponse
+	var got subscriptions.SubscriptionResponse
 	if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
 		t.Fatal(err)
 	}

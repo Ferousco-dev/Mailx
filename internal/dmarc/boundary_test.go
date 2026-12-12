@@ -17,7 +17,7 @@ func TestImportBoundaries(t *testing.T) {
 	for _, dir := range []string{"../smtp", "../delivery", "../worker", "../dkim", "../spf", "../dispatch", "../queue", "../retry", "../bounce"} {
 		assertNoImports(t, dir, []string{"internal/dmarc"})
 	}
-	src, err := os.ReadFile("../api/email_handler.go")
+	src, err := os.ReadFile("../api/emails/email_handler.go")
 	if err != nil {
 		t.Fatal(err)
 	}

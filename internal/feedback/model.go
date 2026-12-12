@@ -16,7 +16,7 @@ import "time"
 
 // Kind is a classified feedback outcome. Only bounce_permanent and complaint
 // are ever suppression-worthy (see suppression.QualifiesAsyncHardBounce); the
-// others are recorded as history and nothing else — see docs/design-v0.32.md
+// others are recorded as history and nothing else — see docs/design/design-v0.32.md
 // "Bounce classification" for the conservative rule this encodes.
 type Kind string
 
@@ -83,7 +83,7 @@ const (
 //
 // Deliberately excluded: arbitrary free-text diagnostic beyond MaxDiagnosticLen,
 // the human-readable part (never used for classification — see
-// docs/design-v0.32.md "Bounce classification": text like "mailbox doesn't
+// docs/design/design-v0.32.md "Bounce classification": text like "mailbox doesn't
 // exist" is never trusted), and the original message body.
 type ParsedDSN struct {
 	Action            Action

@@ -11,6 +11,10 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/Ferousco-dev/mailx/internal/api/emails"
+
+	"github.com/Ferousco-dev/mailx/internal/api/httpx"
+
 	"github.com/Ferousco-dev/mailx/internal/auth"
 	"github.com/Ferousco-dev/mailx/internal/buildinfo"
 	"github.com/Ferousco-dev/mailx/internal/database"
@@ -66,8 +70,8 @@ func newObservedAPI(t *testing.T, readiness func() error) observedAPI {
 	if err != nil {
 		t.Fatal(err)
 	}
-	mux := newMux(newEmailHandler(db, store), authSvc, readiness)
-	h := chain(mux, withRequestIDMiddleware(logger, metrics), withRecoverMiddleware(logger), limitBody)
+	mux := newMux(emails.NewEmailHandler(db, store), authSvc, readiness)
+	h := httpx.Chain(mux, httpx.WithRequestIDMiddleware(logger, metrics), httpx.WithRecoverMiddleware(logger), httpx.LimitBody)
 	return observedAPI{h, logs, metrics, gen.Raw, tenant}
 }
 
@@ -157,7 +161,7 @@ func TestPanicIsRecoveredCorrelatedAndAccessLogged(t *testing.T) {
 	logs := &lockedBuf{}
 	logger, _ := observability.NewLogger(logs, "debug", "json")
 	boom := http.HandlerFunc(func(http.ResponseWriter, *http.Request) { panic("panic-value-" + markerBody) })
-	h := chain(boom, withRequestIDMiddleware(logger, nil), withRecoverMiddleware(logger), limitBody)
+	h := httpx.Chain(boom, httpx.WithRequestIDMiddleware(logger, nil), httpx.WithRecoverMiddleware(logger), httpx.LimitBody)
 	rec := httptest.NewRecorder()
 	h.ServeHTTP(rec, httptest.NewRequest("GET", "/v1/anything", nil))
 	id := rec.Header().Get("X-Request-Id")
@@ -232,7 +236,7 @@ func (panicLogWriter) Write([]byte) (int, error) { panic("log sink down") }
 func TestBrokenLoggerAndNilMetricsDoNotChangeResponses(t *testing.T) {
 	logger, _ := observability.NewLogger(panicLogWriter{}, "debug", "json")
 	ok := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusTeapot) })
-	h := chain(ok, withRequestIDMiddleware(logger, nil), withRecoverMiddleware(logger), limitBody)
+	h := httpx.Chain(ok, httpx.WithRequestIDMiddleware(logger, nil), httpx.WithRecoverMiddleware(logger), httpx.LimitBody)
 	rec := httptest.NewRecorder()
 	h.ServeHTTP(rec, httptest.NewRequest("GET", "/x", nil))
 	if rec.Code != http.StatusTeapot || rec.Header().Get("X-Request-Id") == "" {
@@ -242,7 +246,7 @@ func TestBrokenLoggerAndNilMetricsDoNotChangeResponses(t *testing.T) {
 
 func TestStatusWriterUnwrapsForResponseController(t *testing.T) {
 	rec := httptest.NewRecorder()
-	sw := &statusWriter{ResponseWriter: rec, status: 200}
+	sw := &httpx.StatusWriter{ResponseWriter: rec, Status: 200}
 	if err := http.NewResponseController(sw).Flush(); err != nil {
 		t.Fatalf("Flush through wrapper: %v", err)
 	}

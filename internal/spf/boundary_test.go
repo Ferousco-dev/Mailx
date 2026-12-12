@@ -21,7 +21,7 @@ func TestImportBoundaries(t *testing.T) {
 		assertNoImports(t, dir, []string{"internal/spf"})
 	}
 	// The API's send path (email_handler.go) must not reference SPF either.
-	src, err := os.ReadFile("../api/email_handler.go")
+	src, err := os.ReadFile("../api/emails/email_handler.go")
 	if err != nil {
 		t.Fatal(err)
 	}

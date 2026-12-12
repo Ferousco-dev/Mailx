@@ -8,6 +8,18 @@ import (
 	"net/http"
 	"time"
 
+	"github.com/Ferousco-dev/mailx/internal/api/emails"
+
+	"github.com/Ferousco-dev/mailx/internal/api/feedbackapi"
+
+	"github.com/Ferousco-dev/mailx/internal/api/tracker"
+
+	"github.com/Ferousco-dev/mailx/internal/api/limits"
+
+	"github.com/Ferousco-dev/mailx/internal/api/subscriptions"
+
+	"github.com/Ferousco-dev/mailx/internal/api/httpx"
+
 	"github.com/Ferousco-dev/mailx/internal/bimi"
 	"github.com/Ferousco-dev/mailx/internal/database"
 	"github.com/Ferousco-dev/mailx/internal/dkim"
@@ -64,17 +76,17 @@ type Config struct {
 	MessageIDDomain string
 	// Abuse configures outbound abuse controls (request/recipient limits, queue
 	// caps, backpressure). Nil disables them; production wiring sets it.
-	Abuse *AbuseControls
+	Abuse *limits.AbuseControls
 	// Feedback configures the outbound feedback ingestion route (v0.32). Nil
 	// disables /internal/feedback entirely.
-	Feedback *FeedbackConfig
+	Feedback *feedbackapi.FeedbackConfig
 	// HumanAuth enables /v1/auth/* and /v1/orgs (v0.47 phase 1 human
 	// accounts/organizations). Nil disables those routes entirely; existing
 	// API-key-authenticated /v1 routes are unaffected either way.
 	HumanAuth *humanauth.Service
 	// Billing enables /v1/billing/* (v0.47 phase 2). Nil (self-hosted, no
 	// MAILX_PAYSTACK_SECRET_KEY) leaves those routes unregistered.
-	Billing *BillingConfig
+	Billing *subscriptions.BillingConfig
 	// Logger and Metrics are optional; nil disables the corresponding
 	// observation without changing request handling.
 	Logger  *slog.Logger
@@ -126,9 +138,9 @@ func NewServer(cfg Config) (*Server, error) {
 	if err := cfg.validate(); err != nil {
 		return nil, err
 	}
-	h := newEmailHandler(cfg.DB, cfg.Store)
+	h := emails.NewEmailHandler(cfg.DB, cfg.Store)
 	if cfg.MessageIDDomain != "" {
-		h.msgDomain = cfg.MessageIDDomain
+		h.MsgDomain = cfg.MessageIDDomain
 	}
 	resolver := cfg.DomainResolver
 	if resolver == nil {
@@ -140,23 +152,23 @@ func NewServer(cfg Config) (*Server, error) {
 		defer cancel()
 		return cfg.Ready(ctx)
 	}
-	h.abuse = cfg.Abuse
-	h.trackingSecret = cfg.TrackingSecret
-	h.trackingBaseURL = cfg.TrackingBaseURL
-	var fbHandler *feedbackHandler
+	h.Abuse = cfg.Abuse
+	h.TrackingSecret = cfg.TrackingSecret
+	h.TrackingBaseURL = cfg.TrackingBaseURL
+	var fbHandler *feedbackapi.FeedbackHandler
 	if cfg.Feedback != nil {
-		fbHandler = &feedbackHandler{db: cfg.DB, correlator: cfg.Feedback.Correlator, ingestToken: cfg.Feedback.IngestToken, now: func() time.Time { return time.Now().UTC() }}
+		fbHandler = &feedbackapi.FeedbackHandler{DB: cfg.DB, Correlator: cfg.Feedback.Correlator, IngestToken: cfg.Feedback.IngestToken, Now: func() time.Time { return time.Now().UTC() }}
 	}
-	var trackH *trackHandler
+	var trackH *tracker.TrackHandler
 	if len(cfg.TrackingSecret) > 0 {
-		trackH = &trackHandler{db: cfg.DB, secret: cfg.TrackingSecret}
+		trackH = &tracker.TrackHandler{DB: cfg.DB, Secret: cfg.TrackingSecret}
 	}
 	mux := newMux(h, cfg.Auth, readiness, routeServices{abuse: cfg.Abuse, domains: domainService, webhooks: cfg.Webhooks, dkim: cfg.DKIM, spf: cfg.SPF, dmarc: cfg.DMARC, bimi: cfg.BIMI, metrics: cfg.Metrics, feedback: fbHandler, track: trackH, humanAuth: cfg.HumanAuth, billing: cfg.Billing, log: cfg.Logger})
 	log := cfg.Logger
 	if log == nil {
 		log = observability.Discard()
 	}
-	handler := chain(mux, withRequestIDMiddleware(log, cfg.Metrics), withRecoverMiddleware(log), limitBody)
+	handler := httpx.Chain(mux, httpx.WithRequestIDMiddleware(log, cfg.Metrics), httpx.WithRecoverMiddleware(log), httpx.LimitBody)
 
 	return &Server{httpServer: &http.Server{
 		Addr:              cfg.Addr,

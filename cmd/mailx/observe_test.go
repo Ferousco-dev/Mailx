@@ -31,7 +31,7 @@ func TestNewObsRejectsInvalidLoggingConfiguration(t *testing.T) {
 		t.Fatal("invalid MAILX_LOG_FORMAT must fail startup")
 	}
 	t.Setenv("MAILX_LOG_FORMAT", "text")
-	if o, err := newObs(); err != nil || o.log == nil || o.metrics == nil {
+	if o, err := newObs(); err != nil || o.Log == nil || o.Metrics == nil {
 		t.Fatalf("valid config rejected: %v", err)
 	}
 }
@@ -54,7 +54,7 @@ func testObs(t *testing.T) (obs, *bytes.Buffer) {
 	t.Helper()
 	var buf bytes.Buffer
 	logger, _ := observability.NewLogger(&buf, "debug", "json")
-	return obs{log: logger}, &buf
+	return obs{Log: logger}, &buf
 }
 
 func TestSMTPSinkLogsIDsOnlyNotEnvelopeOrContent(t *testing.T) {

@@ -9,6 +9,10 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/Ferousco-dev/mailx/internal/api/emails"
+
+	"github.com/Ferousco-dev/mailx/internal/api/senders"
+
 	"github.com/Ferousco-dev/mailx/internal/auth"
 	"github.com/Ferousco-dev/mailx/internal/database"
 	maildomain "github.com/Ferousco-dev/mailx/internal/domain"
@@ -44,19 +48,19 @@ func setupDomainAPI(t *testing.T, scopes []string, resolver *domainTXTResolver) 
 	if err != nil {
 		t.Fatal(err)
 	}
-	h := newEmailHandler(db, mustStore(t))
+	h := emails.NewEmailHandler(db, mustStore(t))
 	service := maildomain.NewService(db, resolver)
 	mux := newMux(h, authSvc, func() error { return nil }, routeServices{domains: service})
 	return authInjector{next: mux, token: key.Raw}, db, tenant, key.Raw
 }
 
-func createDomain(t *testing.T, mux http.Handler, name string) domainResource {
+func createDomain(t *testing.T, mux http.Handler, name string) senders.DomainResource {
 	t.Helper()
 	rec := doJSON(t, mux, "POST", "/v1/domains", map[string]any{"name": name})
 	if rec.Code != http.StatusCreated {
 		t.Fatalf("create domain got %d: %s", rec.Code, rec.Body.String())
 	}
-	var resource domainResource
+	var resource senders.DomainResource
 	if err := json.Unmarshal(rec.Body.Bytes(), &resource); err != nil {
 		t.Fatal(err)
 	}
@@ -98,7 +102,7 @@ func TestDomainCreateGetListVerifyDelete(t *testing.T) {
 	if rec.Code != http.StatusOK {
 		t.Fatalf("verify got %d: %s", rec.Code, rec.Body.String())
 	}
-	var verified domainResource
+	var verified senders.DomainResource
 	if err := json.Unmarshal(rec.Body.Bytes(), &verified); err != nil {
 		t.Fatal(err)
 	}
@@ -108,7 +112,7 @@ func TestDomainCreateGetListVerifyDelete(t *testing.T) {
 	attacker := createDomain(t, mux, "attacker.com")
 	resolver.set(attacker.Records[0].Name, created.Records[0].Value)
 	substitution := doJSON(t, mux, "POST", "/v1/domains/"+attacker.ID+"/verify", nil)
-	var notVerified domainResource
+	var notVerified senders.DomainResource
 	if err := json.Unmarshal(substitution.Body.Bytes(), &notVerified); err != nil || notVerified.OwnershipState != "pending" {
 		t.Fatalf("another domain's token verified attacker.com: %+v, %v", notVerified, err)
 	}
@@ -167,7 +171,7 @@ func TestDomainListPagination(t *testing.T) {
 		createDomain(t, mux, name)
 	}
 	first := doJSON(t, mux, "GET", "/v1/domains?limit=2", nil)
-	var page domainList
+	var page senders.DomainList
 	if err := json.Unmarshal(first.Body.Bytes(), &page); err != nil {
 		t.Fatal(err)
 	}
@@ -198,13 +202,13 @@ func TestCrossTenantPendingClaimAndIsolation(t *testing.T) {
 	scopes := []string{string(auth.ScopeDomainsRead), string(auth.ScopeDomainsWrite)}
 	keyA, _, _ := authSvc.Create(context.Background(), a.ID, "a", scopes, nil)
 	keyB, _, _ := authSvc.Create(context.Background(), b.ID, "b", scopes, nil)
-	h := newEmailHandler(db, mustStore(t))
+	h := emails.NewEmailHandler(db, mustStore(t))
 	mux := newMux(h, authSvc, func() error { return nil }, routeServices{domains: maildomain.NewService(db, resolver)})
 	aMux := authInjector{next: mux, token: keyA.Raw}
 	bMux := authInjector{next: mux, token: keyB.Raw}
 	da := createDomain(t, aMux, "example.com")
 	dbDomain := createDomain(t, bMux, "EXAMPLE.COM.")
-	var aList domainList
+	var aList senders.DomainList
 	listRec := doJSON(t, aMux, "GET", "/v1/domains", nil)
 	if err := json.Unmarshal(listRec.Body.Bytes(), &aList); err != nil || len(aList.Data) != 1 || aList.Data[0].ID != da.ID {
 		t.Fatalf("tenant-scoped list leaked or omitted a domain: %+v, %v", aList, err)

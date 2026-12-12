@@ -11,6 +11,10 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/Ferousco-dev/mailx/internal/api/emails"
+
+	"github.com/Ferousco-dev/mailx/internal/api/eventhooks"
+
 	"github.com/Ferousco-dev/mailx/internal/auth"
 	"github.com/Ferousco-dev/mailx/internal/database"
 	"github.com/Ferousco-dev/mailx/internal/webhook"
@@ -27,7 +31,7 @@ func setupWebhookAPI(t *testing.T, scopes []string) (http.Handler, *database.DB,
 	}
 	box, _ := webhook.NewSecretBox(bytes.Repeat([]byte{3}, 32))
 	service, _ := webhook.NewService(db, box, webhook.URLPolicy{AllowHTTP: true, AllowPrivate: true})
-	h := newEmailHandler(db, mustStore(t))
+	h := emails.NewEmailHandler(db, mustStore(t))
 	mux := newMux(h, authSvc, func() error { return nil }, routeServices{webhooks: service})
 	return authInjector{next: mux, token: key.Raw}, db, tenant, service
 }
@@ -40,7 +44,7 @@ func TestWebhookSecretVisibleOnlyOnCreateAndRotation(t *testing.T) {
 	if created.Code != http.StatusCreated {
 		t.Fatalf("create got %d: %s", created.Code, created.Body.String())
 	}
-	var resource webhookResource
+	var resource eventhooks.WebhookResource
 	if err := json.Unmarshal(created.Body.Bytes(), &resource); err != nil {
 		t.Fatal(err)
 	}
@@ -58,7 +62,7 @@ func TestWebhookSecretVisibleOnlyOnCreateAndRotation(t *testing.T) {
 	if rotated.Code != http.StatusOK {
 		t.Fatalf("rotate got %d: %s", rotated.Code, rotated.Body.String())
 	}
-	var replacement webhookResource
+	var replacement eventhooks.WebhookResource
 	_ = json.Unmarshal(rotated.Body.Bytes(), &replacement)
 	if replacement.SigningSecret == "" || replacement.SigningSecret == firstSecret {
 		t.Fatal("rotation did not return a new one-time secret")
@@ -71,7 +75,7 @@ func TestWebhookScopesAndTenantIsolation(t *testing.T) {
 	if created.Code != http.StatusCreated {
 		t.Fatalf("write scope rejected: %s", created.Body.String())
 	}
-	var own webhookResource
+	var own eventhooks.WebhookResource
 	_ = json.Unmarshal(created.Body.Bytes(), &own)
 	if rec := doJSON(t, writeOnly, "GET", "/v1/webhooks", nil); rec.Code != http.StatusForbidden {
 		t.Fatalf("write-only key read = %d", rec.Code)
@@ -88,7 +92,7 @@ func TestWebhookScopesAndTenantIsolation(t *testing.T) {
 	tenantB := newTestTenant(t, db)
 	authSvc := auth.NewService(db, nil)
 	keyB, _, _ := authSvc.Create(context.Background(), tenantB.ID, "b", []string{string(auth.ScopeWebhooksRead), string(auth.ScopeWebhooksWrite)}, nil)
-	h := newEmailHandler(db, mustStore(t))
+	h := emails.NewEmailHandler(db, mustStore(t))
 	muxB := authInjector{next: newMux(h, authSvc, func() error { return nil }, routeServices{webhooks: service}), token: keyB.Raw}
 	for _, methodPath := range [][2]string{
 		{"GET", "/v1/webhooks/" + own.ID},
@@ -117,7 +121,7 @@ func TestWebhookValidationAndDelete(t *testing.T) {
 		}
 	}
 	created := doJSON(t, mux, "POST", "/v1/webhooks", map[string]any{"url": "http://127.0.0.1/h", "events": []string{"email.failed"}})
-	var resource webhookResource
+	var resource eventhooks.WebhookResource
 	_ = json.Unmarshal(created.Body.Bytes(), &resource)
 	if rec := doJSON(t, mux, "DELETE", "/v1/webhooks/"+resource.ID, nil); rec.Code != http.StatusNoContent {
 		t.Fatalf("delete = %d", rec.Code)
@@ -137,7 +141,7 @@ func TestCreateWebhookDNSFailureIsTemporaryAndDoesNotLeakResolverDetail(t *testi
 	_, db, _, _, raw := setupMuxNoAuth(t)
 	box, _ := webhook.NewSecretBox(make([]byte, 32))
 	svc, _ := webhook.NewService(db, box, webhook.URLPolicy{Resolver: dnsFailResolver{}})
-	router := newMux(newEmailHandler(db, nil), auth.NewService(db, nil), func() error { return nil }, routeServices{webhooks: svc})
+	router := newMux(emails.NewEmailHandler(db, nil), auth.NewService(db, nil), func() error { return nil }, routeServices{webhooks: svc})
 	req := httptest.NewRequest("POST", "/v1/webhooks", strings.NewReader(`{"url":"https://hooks.example.com/x","events":["email.queued"]}`))
 	req.Header.Set("Authorization", "Bearer "+raw)
 	req.Header.Set("Content-Type", "application/json")
