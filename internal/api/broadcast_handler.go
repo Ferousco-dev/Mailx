@@ -11,6 +11,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Ferousco-dev/mailx/internal/api/contactbook"
+
 	"github.com/Ferousco-dev/mailx/internal/api/subscriptions"
 
 	"github.com/Ferousco-dev/mailx/internal/api/httpx"
@@ -208,8 +210,8 @@ func validateBroadcastRequest(req createBroadcastRequest, now time.Time) (sendAt
 	if strings.TrimSpace(req.Name) == "" {
 		return nil, httpx.NewError(httpx.ErrValidation, "missing_name", "name is required")
 	}
-	if len(req.Name) > maxAudienceNameLen {
-		return nil, httpx.NewError(httpx.ErrValidation, "invalid_name", fmt.Sprintf("name must be at most %d characters", maxAudienceNameLen))
+	if len(req.Name) > contactbook.MaxAudienceNameLen {
+		return nil, httpx.NewError(httpx.ErrValidation, "invalid_name", fmt.Sprintf("name must be at most %d characters", contactbook.MaxAudienceNameLen))
 	}
 	if strings.TrimSpace(req.AudienceID) == "" {
 		return nil, httpx.NewError(httpx.ErrValidation, "missing_audience_id", "audience_id is required")

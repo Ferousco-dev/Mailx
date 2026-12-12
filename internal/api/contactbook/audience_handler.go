@@ -1,4 +1,4 @@
-package api
+package contactbook
 
 import (
 	"encoding/base64"
@@ -15,12 +15,12 @@ import (
 	"github.com/Ferousco-dev/mailx/internal/database"
 )
 
-const maxAudienceNameLen = 200
+const MaxAudienceNameLen = 200
 
-// audienceHandler manages audiences (named groups of existing Contacts) and
+// AudienceHandler manages audiences (named groups of existing Contacts) and
 // their membership. v0.35 is membership only: no sending, no queue jobs, no
 // template/MIME/DKIM/SMTP involvement anywhere in this file.
-type audienceHandler struct{ db *database.DB }
+type AudienceHandler struct{ DB *database.DB }
 
 type createAudienceRequest struct {
 	Name string `json:"name"`
@@ -34,33 +34,33 @@ type addMemberRequest struct {
 	ContactID string `json:"contact_id"`
 }
 
-type audienceResource struct {
+type AudienceResource struct {
 	ID        string    `json:"id"`
 	Name      string    `json:"name"`
 	CreatedAt time.Time `json:"created_at"`
 	UpdatedAt time.Time `json:"updated_at"`
 }
 
-type audienceList struct {
-	Data       []audienceResource `json:"data"`
+type AudienceList struct {
+	Data       []AudienceResource `json:"data"`
 	NextCursor *string            `json:"next_cursor"`
 }
 
-func audienceFromRow(a database.Audience) audienceResource {
-	return audienceResource{ID: a.ID, Name: a.Name, CreatedAt: a.CreatedAt, UpdatedAt: a.UpdatedAt}
+func audienceFromRow(a database.Audience) AudienceResource {
+	return AudienceResource{ID: a.ID, Name: a.Name, CreatedAt: a.CreatedAt, UpdatedAt: a.UpdatedAt}
 }
 
 func validateAudienceName(name string) *httpx.APIError {
 	if strings.TrimSpace(name) == "" {
 		return httpx.NewError(httpx.ErrValidation, "invalid_name", "name is required")
 	}
-	if len(name) > maxAudienceNameLen {
-		return httpx.NewError(httpx.ErrValidation, "invalid_name", fmt.Sprintf("name must be at most %d characters", maxAudienceNameLen))
+	if len(name) > MaxAudienceNameLen {
+		return httpx.NewError(httpx.ErrValidation, "invalid_name", fmt.Sprintf("name must be at most %d characters", MaxAudienceNameLen))
 	}
 	return nil
 }
 
-func (h *audienceHandler) handleCreate(w http.ResponseWriter, r *http.Request) {
+func (h *AudienceHandler) HandleCreate(w http.ResponseWriter, r *http.Request) {
 	if !httpx.AcceptsJSONContentType(r.Header.Get("Content-Type")) {
 		httpx.WriteError(w, r, httpx.NewError(httpx.ErrUnsupportedMediaType, "unsupported_media_type", "Content-Type must be application/json"))
 		return
@@ -76,7 +76,7 @@ func (h *audienceHandler) handleCreate(w http.ResponseWriter, r *http.Request) {
 		httpx.WriteError(w, r, aerr)
 		return
 	}
-	a, err := h.db.CreateAudience(r.Context(), database.NewAudience{TenantID: httpx.TenantFromContext(r.Context()), Name: req.Name})
+	a, err := h.DB.CreateAudience(r.Context(), database.NewAudience{TenantID: httpx.TenantFromContext(r.Context()), Name: req.Name})
 	switch {
 	case errors.Is(err, database.ErrConflict):
 		httpx.WriteError(w, r, httpx.NewError(httpx.ErrConflictType, "audience_name_taken", "an audience with this name already exists"))
@@ -87,8 +87,8 @@ func (h *audienceHandler) handleCreate(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-func (h *audienceHandler) handleGet(w http.ResponseWriter, r *http.Request) {
-	a, err := h.db.GetAudience(r.Context(), httpx.TenantFromContext(r.Context()), r.PathValue("id"))
+func (h *AudienceHandler) HandleGet(w http.ResponseWriter, r *http.Request) {
+	a, err := h.DB.GetAudience(r.Context(), httpx.TenantFromContext(r.Context()), r.PathValue("id"))
 	if errors.Is(err, database.ErrNotFound) {
 		httpx.WriteError(w, r, httpx.NewError(httpx.ErrNotFoundType, "audience_not_found", "no audience found with that id"))
 		return
@@ -100,7 +100,7 @@ func (h *audienceHandler) handleGet(w http.ResponseWriter, r *http.Request) {
 	httpx.WriteJSON(w, http.StatusOK, audienceFromRow(a))
 }
 
-func (h *audienceHandler) handleUpdate(w http.ResponseWriter, r *http.Request) {
+func (h *AudienceHandler) HandleUpdate(w http.ResponseWriter, r *http.Request) {
 	if !httpx.AcceptsJSONContentType(r.Header.Get("Content-Type")) {
 		httpx.WriteError(w, r, httpx.NewError(httpx.ErrUnsupportedMediaType, "unsupported_media_type", "Content-Type must be application/json"))
 		return
@@ -116,7 +116,7 @@ func (h *audienceHandler) handleUpdate(w http.ResponseWriter, r *http.Request) {
 		httpx.WriteError(w, r, aerr)
 		return
 	}
-	a, err := h.db.UpdateAudience(r.Context(), httpx.TenantFromContext(r.Context()), r.PathValue("id"), req.Name)
+	a, err := h.DB.UpdateAudience(r.Context(), httpx.TenantFromContext(r.Context()), r.PathValue("id"), req.Name)
 	switch {
 	case errors.Is(err, database.ErrNotFound):
 		httpx.WriteError(w, r, httpx.NewError(httpx.ErrNotFoundType, "audience_not_found", "no audience found with that id"))
@@ -129,10 +129,10 @@ func (h *audienceHandler) handleUpdate(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-// handleDelete removes the audience and its membership rows (DB cascade) —
+// HandleDelete removes the audience and its membership rows (DB cascade) —
 // never the underlying contacts, suppressions, or any delivery history.
-func (h *audienceHandler) handleDelete(w http.ResponseWriter, r *http.Request) {
-	err := h.db.DeleteAudience(r.Context(), httpx.TenantFromContext(r.Context()), r.PathValue("id"))
+func (h *AudienceHandler) HandleDelete(w http.ResponseWriter, r *http.Request) {
+	err := h.DB.DeleteAudience(r.Context(), httpx.TenantFromContext(r.Context()), r.PathValue("id"))
 	switch {
 	case errors.Is(err, database.ErrNotFound):
 		httpx.WriteError(w, r, httpx.NewError(httpx.ErrNotFoundType, "audience_not_found", "no audience found with that id"))
@@ -143,7 +143,7 @@ func (h *audienceHandler) handleDelete(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-func (h *audienceHandler) handleList(w http.ResponseWriter, r *http.Request) {
+func (h *AudienceHandler) HandleList(w http.ResponseWriter, r *http.Request) {
 	limit := httpx.DefaultLimit
 	if raw := r.URL.Query().Get("limit"); raw != "" {
 		n, err := strconv.Atoi(raw)
@@ -162,12 +162,12 @@ func (h *audienceHandler) handleList(w http.ResponseWriter, r *http.Request) {
 		}
 		after = &c
 	}
-	rows, err := h.db.ListAudiences(r.Context(), httpx.TenantFromContext(r.Context()), limit+1, after)
+	rows, err := h.DB.ListAudiences(r.Context(), httpx.TenantFromContext(r.Context()), limit+1, after)
 	if err != nil {
 		httpx.WriteError(w, r, httpx.NewError(httpx.ErrInternal, "internal_error", "failed to list audiences"))
 		return
 	}
-	resp := audienceList{Data: make([]audienceResource, 0, min(len(rows), limit))}
+	resp := AudienceList{Data: make([]AudienceResource, 0, min(len(rows), limit))}
 	for _, row := range rows[:min(len(rows), limit)] {
 		resp.Data = append(resp.Data, audienceFromRow(row))
 	}
@@ -179,10 +179,10 @@ func (h *audienceHandler) handleList(w http.ResponseWriter, r *http.Request) {
 	httpx.WriteJSON(w, http.StatusOK, resp)
 }
 
-// handleAddMember requires BOTH the audience and the contact to belong to the
+// HandleAddMember requires BOTH the audience and the contact to belong to the
 // caller's tenant (enforced in database.AddAudienceMember); a foreign or
 // unknown id is 404 either way, never disclosing which.
-func (h *audienceHandler) handleAddMember(w http.ResponseWriter, r *http.Request) {
+func (h *AudienceHandler) HandleAddMember(w http.ResponseWriter, r *http.Request) {
 	if !httpx.AcceptsJSONContentType(r.Header.Get("Content-Type")) {
 		httpx.WriteError(w, r, httpx.NewError(httpx.ErrUnsupportedMediaType, "unsupported_media_type", "Content-Type must be application/json"))
 		return
@@ -199,7 +199,7 @@ func (h *audienceHandler) handleAddMember(w http.ResponseWriter, r *http.Request
 		return
 	}
 	tenantID := httpx.TenantFromContext(r.Context())
-	err := h.db.AddAudienceMember(r.Context(), tenantID, r.PathValue("id"), req.ContactID)
+	err := h.DB.AddAudienceMember(r.Context(), tenantID, r.PathValue("id"), req.ContactID)
 	if errors.Is(err, database.ErrNotFound) {
 		httpx.WriteError(w, r, httpx.NewError(httpx.ErrNotFoundType, "not_found", "the audience or contact was not found"))
 		return
@@ -211,10 +211,10 @@ func (h *audienceHandler) handleAddMember(w http.ResponseWriter, r *http.Request
 	w.WriteHeader(http.StatusNoContent)
 }
 
-// handleRemoveMember removes ONLY the membership row: the contact, its
+// HandleRemoveMember removes ONLY the membership row: the contact, its
 // suppression state, and all historical data are untouched.
-func (h *audienceHandler) handleRemoveMember(w http.ResponseWriter, r *http.Request) {
-	err := h.db.RemoveAudienceMember(r.Context(), httpx.TenantFromContext(r.Context()), r.PathValue("id"), r.PathValue("contact_id"))
+func (h *AudienceHandler) HandleRemoveMember(w http.ResponseWriter, r *http.Request) {
+	err := h.DB.RemoveAudienceMember(r.Context(), httpx.TenantFromContext(r.Context()), r.PathValue("id"), r.PathValue("contact_id"))
 	switch {
 	case errors.Is(err, database.ErrNotFound):
 		httpx.WriteError(w, r, httpx.NewError(httpx.ErrNotFoundType, "not_found", "the membership was not found"))
@@ -225,7 +225,7 @@ func (h *audienceHandler) handleRemoveMember(w http.ResponseWriter, r *http.Requ
 	}
 }
 
-func (h *audienceHandler) handleListMembers(w http.ResponseWriter, r *http.Request) {
+func (h *AudienceHandler) HandleListMembers(w http.ResponseWriter, r *http.Request) {
 	limit := httpx.DefaultLimit
 	if raw := r.URL.Query().Get("limit"); raw != "" {
 		n, err := strconv.Atoi(raw)
@@ -244,7 +244,7 @@ func (h *audienceHandler) handleListMembers(w http.ResponseWriter, r *http.Reque
 		}
 		after = &c
 	}
-	rows, err := h.db.ListAudienceMembers(r.Context(), httpx.TenantFromContext(r.Context()), r.PathValue("id"), limit+1, after)
+	rows, err := h.DB.ListAudienceMembers(r.Context(), httpx.TenantFromContext(r.Context()), r.PathValue("id"), limit+1, after)
 	if errors.Is(err, database.ErrNotFound) {
 		httpx.WriteError(w, r, httpx.NewError(httpx.ErrNotFoundType, "audience_not_found", "no audience found with that id"))
 		return
@@ -253,7 +253,7 @@ func (h *audienceHandler) handleListMembers(w http.ResponseWriter, r *http.Reque
 		httpx.WriteError(w, r, httpx.NewError(httpx.ErrInternal, "internal_error", "failed to list audience members"))
 		return
 	}
-	resp := contactList{Data: make([]contactResource, 0, min(len(rows), limit))}
+	resp := ContactList{Data: make([]ContactResource, 0, min(len(rows), limit))}
 	for _, row := range rows[:min(len(rows), limit)] {
 		resp.Data = append(resp.Data, contactFromRow(row))
 	}

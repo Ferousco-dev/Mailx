@@ -1,4 +1,4 @@
-package api
+package contactbook
 
 import (
 	"encoding/base64"
@@ -16,11 +16,11 @@ import (
 	"github.com/Ferousco-dev/mailx/internal/database"
 )
 
-// contactHandler manages a tenant's contacts: "this tenant knows this
+// ContactHandler manages a tenant's contacts: "this tenant knows this
 // recipient", independent of suppressions and message recipients. Every
 // query is tenant-scoped; another tenant's contact is indistinguishable
 // from a missing one (404).
-type contactHandler struct{ db *database.DB }
+type ContactHandler struct{ DB *database.DB }
 
 type createContactRequest struct {
 	Email      string            `json:"email"`
@@ -34,7 +34,7 @@ type updateContactRequest struct {
 	Attributes map[string]string `json:"attributes"`
 }
 
-type contactResource struct {
+type ContactResource struct {
 	ID         string            `json:"id"`
 	Email      string            `json:"email"`
 	Name       string            `json:"name"`
@@ -43,20 +43,20 @@ type contactResource struct {
 	UpdatedAt  time.Time         `json:"updated_at"`
 }
 
-type contactList struct {
-	Data       []contactResource `json:"data"`
+type ContactList struct {
+	Data       []ContactResource `json:"data"`
 	NextCursor *string           `json:"next_cursor"`
 }
 
-func contactFromRow(c database.Contact) contactResource {
+func contactFromRow(c database.Contact) ContactResource {
 	attrs := c.Attributes
 	if attrs == nil {
 		attrs = map[string]string{}
 	}
-	return contactResource{ID: c.ID, Email: c.Email, Name: c.Name, Attributes: attrs, CreatedAt: c.CreatedAt, UpdatedAt: c.UpdatedAt}
+	return ContactResource{ID: c.ID, Email: c.Email, Name: c.Name, Attributes: attrs, CreatedAt: c.CreatedAt, UpdatedAt: c.UpdatedAt}
 }
 
-func (h *contactHandler) handleCreate(w http.ResponseWriter, r *http.Request) {
+func (h *ContactHandler) HandleCreate(w http.ResponseWriter, r *http.Request) {
 	if !httpx.AcceptsJSONContentType(r.Header.Get("Content-Type")) {
 		httpx.WriteError(w, r, httpx.NewError(httpx.ErrUnsupportedMediaType, "unsupported_media_type", "Content-Type must be application/json"))
 		return
@@ -72,7 +72,7 @@ func (h *contactHandler) handleCreate(w http.ResponseWriter, r *http.Request) {
 		httpx.WriteError(w, r, aerr)
 		return
 	}
-	c, err := h.db.CreateContact(r.Context(), database.NewContact{
+	c, err := h.DB.CreateContact(r.Context(), database.NewContact{
 		TenantID: httpx.TenantFromContext(r.Context()), Email: req.Email, Name: req.Name, Attributes: req.Attributes,
 	})
 	switch {
@@ -87,8 +87,8 @@ func (h *contactHandler) handleCreate(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-func (h *contactHandler) handleGet(w http.ResponseWriter, r *http.Request) {
-	c, err := h.db.GetContact(r.Context(), httpx.TenantFromContext(r.Context()), r.PathValue("id"))
+func (h *ContactHandler) HandleGet(w http.ResponseWriter, r *http.Request) {
+	c, err := h.DB.GetContact(r.Context(), httpx.TenantFromContext(r.Context()), r.PathValue("id"))
 	if errors.Is(err, database.ErrNotFound) {
 		httpx.WriteError(w, r, httpx.NewError(httpx.ErrNotFoundType, "contact_not_found", "no contact found with that id"))
 		return
@@ -100,7 +100,7 @@ func (h *contactHandler) handleGet(w http.ResponseWriter, r *http.Request) {
 	httpx.WriteJSON(w, http.StatusOK, contactFromRow(c))
 }
 
-func (h *contactHandler) handleUpdate(w http.ResponseWriter, r *http.Request) {
+func (h *ContactHandler) HandleUpdate(w http.ResponseWriter, r *http.Request) {
 	if !httpx.AcceptsJSONContentType(r.Header.Get("Content-Type")) {
 		httpx.WriteError(w, r, httpx.NewError(httpx.ErrUnsupportedMediaType, "unsupported_media_type", "Content-Type must be application/json"))
 		return
@@ -121,7 +121,7 @@ func (h *contactHandler) handleUpdate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	tenantID := httpx.TenantFromContext(r.Context())
-	c, err := h.db.UpdateContact(r.Context(), tenantID, r.PathValue("id"), database.ContactUpdate{
+	c, err := h.DB.UpdateContact(r.Context(), tenantID, r.PathValue("id"), database.ContactUpdate{
 		Email: req.Email, Name: req.Name, Attributes: req.Attributes,
 	})
 	switch {
@@ -138,10 +138,10 @@ func (h *contactHandler) handleUpdate(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-// handleDelete is a hard delete. It touches only the contact row: no
+// HandleDelete is a hard delete. It touches only the contact row: no
 // suppression, no message/delivery/feedback history is affected.
-func (h *contactHandler) handleDelete(w http.ResponseWriter, r *http.Request) {
-	err := h.db.DeleteContact(r.Context(), httpx.TenantFromContext(r.Context()), r.PathValue("id"))
+func (h *ContactHandler) HandleDelete(w http.ResponseWriter, r *http.Request) {
+	err := h.DB.DeleteContact(r.Context(), httpx.TenantFromContext(r.Context()), r.PathValue("id"))
 	switch {
 	case errors.Is(err, database.ErrNotFound):
 		httpx.WriteError(w, r, httpx.NewError(httpx.ErrNotFoundType, "contact_not_found", "no contact found with that id"))
@@ -152,7 +152,7 @@ func (h *contactHandler) handleDelete(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-func (h *contactHandler) handleList(w http.ResponseWriter, r *http.Request) {
+func (h *ContactHandler) HandleList(w http.ResponseWriter, r *http.Request) {
 	limit := httpx.DefaultLimit
 	if raw := r.URL.Query().Get("limit"); raw != "" {
 		n, err := strconv.Atoi(raw)
@@ -171,12 +171,12 @@ func (h *contactHandler) handleList(w http.ResponseWriter, r *http.Request) {
 		}
 		after = &c
 	}
-	rows, err := h.db.ListContacts(r.Context(), httpx.TenantFromContext(r.Context()), limit+1, after)
+	rows, err := h.DB.ListContacts(r.Context(), httpx.TenantFromContext(r.Context()), limit+1, after)
 	if err != nil {
 		httpx.WriteError(w, r, httpx.NewError(httpx.ErrInternal, "internal_error", "failed to list contacts"))
 		return
 	}
-	resp := contactList{Data: make([]contactResource, 0, min(len(rows), limit))}
+	resp := ContactList{Data: make([]ContactResource, 0, min(len(rows), limit))}
 	for _, row := range rows[:min(len(rows), limit)] {
 		resp.Data = append(resp.Data, contactFromRow(row))
 	}

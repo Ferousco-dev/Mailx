@@ -6,14 +6,16 @@ import (
 	"net/http/httptest"
 	"testing"
 
+	"github.com/Ferousco-dev/mailx/internal/api/contactbook"
+
 	"github.com/Ferousco-dev/mailx/internal/auth"
 )
 
 var allAudienceScopes = []auth.Scope{auth.ScopeAudiencesRead, auth.ScopeAudiencesWrite, auth.ScopeContactsRead, auth.ScopeContactsWrite, auth.ScopeSuppressionsRead, auth.ScopeSuppressionsWrite}
 
-func decodeAudience(t *testing.T, rec *httptest.ResponseRecorder) audienceResource {
+func decodeAudience(t *testing.T, rec *httptest.ResponseRecorder) contactbook.AudienceResource {
 	t.Helper()
-	var r audienceResource
+	var r contactbook.AudienceResource
 	if err := json.Unmarshal(rec.Body.Bytes(), &r); err != nil {
 		t.Fatalf("%v: %s", err, rec.Body.String())
 	}
@@ -37,7 +39,7 @@ func TestAudienceCRUD(t *testing.T) {
 		t.Fatalf("%d %s", rec.Code, rec.Body.String())
 	}
 	rec = doJSON(t, ac.h, "GET", "/v1/audiences", nil)
-	var list audienceList
+	var list contactbook.AudienceList
 	_ = json.Unmarshal(rec.Body.Bytes(), &list)
 	if rec.Code != 200 || len(list.Data) != 1 {
 		t.Fatalf("%d %s", rec.Code, rec.Body.String())
@@ -120,7 +122,7 @@ func TestAddListRemoveMember(t *testing.T) {
 	}
 
 	rec = doJSON(t, ac.h, "GET", "/v1/audiences/"+aud.ID+"/contacts", nil)
-	var list contactList
+	var list contactbook.ContactList
 	_ = json.Unmarshal(rec.Body.Bytes(), &list)
 	if rec.Code != 200 || len(list.Data) != 1 || list.Data[0].ID != c.ID {
 		t.Fatalf("%d %s", rec.Code, rec.Body.String())
