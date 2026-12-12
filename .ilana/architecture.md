@@ -472,6 +472,13 @@ Redis queue polling (200ms..2s), not blocking primitives (multi-condition wake-u
 - API: every email resource carries `content_deleted`; `GET /v1/emails/{id}` returns `html`/`text` only while in flight; after forgetting, `subject` is empty and `from` is the bare envelope address.
 - Out of scope: broadcast/template/contact content (customer-saved), retry window length (5 attempts, about 2h35m).
 
+## Developer CLI (stage 1; DEC-256, DEC-257)
+
+- `cmd/mailxcli` (built as `mailx`) is a client of the public v1 API only; it imports no server package except `internal/buildinfo`. `internal/client` is a stdlib HTTP client; `internal/config` stores `{api_url, api_key}` owner-only.
+- Commands: `login` validates the key with `GET /v1/emails?limit=1` (401 refuses and saves nothing; 403 saves with a note), `send` always sets a random `Idempotency-Key`, `logs` lists `/v1/emails`, `logs --follow` polls `/v1/events`, `domains add|list|verify` use `/v1/domains`.
+- The event log is the delivery receipt (DEC-256): `/v1/events` accepts `emails:read` or `webhooks:read` through `requireAnyScope` in `internal/api/authmiddleware.go`.
+- Limits: follow is polling, not streaming; events at the same timestamp as the last one seen but ordered after it can be missed; no browser login yet.
+
 ## Data Retention & GDPR Tooling (v0.46; design decision DEC-205)
 
 - `tenants.retention_days` (nullable INTEGER, migration 000025): per-tenant retention window override. NULL means "use the default window", not "retain forever": the flat `database.DefaultRetentionDays` (30 since v0.48; was 90) when billing is not configured, or the tenant plan's RetentionDays (7/30/90) when plan enforcement is on (DEC-224) — set via `mailx set-retention -tenant <id> -days <n|default>`, read via `mailx show-retention -tenant <id>`.

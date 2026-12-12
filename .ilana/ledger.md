@@ -383,3 +383,7 @@ User set a new product direction (trust-first, developer-first, CLI-first; `docs
 ## 2026-12-12 delivery receipts decided (DEC-256)
 - PR #42 merged (`3134e52`). Dependabot #36 and #38 closed as superseded; #32, #40, #41 left open for the user.
 - User decided against a compulsory per-message receipt callback; the existing email and event log is the receipt, webhooks stay opt-in. Next: developer CLI.
+
+## 2026-12-12 developer CLI stage 1 (DEC-257)
+- Built `cmd/mailxcli` (login, whoami, send, logs, logs --follow, domains). `/v1/events` now accepts `emails:read`. Fixed stale milestones line that still called the stress test v0.48.
+
