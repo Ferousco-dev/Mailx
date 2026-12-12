@@ -5,6 +5,8 @@ import (
 	"net/http"
 	"testing"
 
+	"github.com/Ferousco-dev/mailx/internal/api/tracker"
+
 	"github.com/Ferousco-dev/mailx/internal/auth"
 	"github.com/Ferousco-dev/mailx/internal/database"
 	"github.com/Ferousco-dev/mailx/internal/storage"
@@ -27,7 +29,7 @@ func setupTrackingMux(t *testing.T) (http.Handler, *database.DB, string) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	track := &trackHandler{db: db, secret: h.trackingSecret}
+	track := &tracker.TrackHandler{DB: db, Secret: h.trackingSecret}
 	mux := newMux(h, authSvc, func() error { return nil }, routeServices{track: track})
 	return authInjector{next: mux, token: gen.Raw}, db, tenant.ID
 }

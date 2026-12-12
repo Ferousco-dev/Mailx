@@ -6,6 +6,8 @@ import (
 	"net/http"
 	"time"
 
+	"github.com/Ferousco-dev/mailx/internal/api/tracker"
+
 	"github.com/Ferousco-dev/mailx/internal/api/eventhooks"
 
 	"github.com/Ferousco-dev/mailx/internal/api/mailtemplates"
@@ -39,7 +41,7 @@ type routeServices struct {
 	metrics   *observability.Metrics
 	abuse     *limits.AbuseControls
 	feedback  *feedbackHandler             // nil disables the ingestion route
-	track     *trackHandler                // nil disables /track routes
+	track     *tracker.TrackHandler        // nil disables /track routes
 	humanAuth *humanauth.Service           // nil disables /v1/auth/* and /v1/orgs
 	billing   *subscriptions.BillingConfig // nil disables /v1/billing/*
 	log       *slog.Logger
@@ -263,8 +265,8 @@ func newMux(h *emailHandler, authSvc authService, readiness func() error, extras
 		mux.HandleFunc("POST /internal/feedback", extras[0].feedback.handleIngest)
 	}
 	if len(extras) > 0 && extras[0].track != nil {
-		mux.HandleFunc("GET /track/open/{token}", extras[0].track.handleOpen)
-		mux.HandleFunc("GET /track/click/{token}", extras[0].track.handleClick)
+		mux.HandleFunc("GET /track/open/{token}", extras[0].track.HandleOpen)
+		mux.HandleFunc("GET /track/click/{token}", extras[0].track.HandleClick)
 	}
 	mux.HandleFunc("GET /openapi.json", serveOpenAPI)
 	mux.HandleFunc("GET /docs", serveDocs)

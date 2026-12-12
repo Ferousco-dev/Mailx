@@ -8,6 +8,8 @@ import (
 	"net/http"
 	"time"
 
+	"github.com/Ferousco-dev/mailx/internal/api/tracker"
+
 	"github.com/Ferousco-dev/mailx/internal/api/limits"
 
 	"github.com/Ferousco-dev/mailx/internal/api/subscriptions"
@@ -153,9 +155,9 @@ func NewServer(cfg Config) (*Server, error) {
 	if cfg.Feedback != nil {
 		fbHandler = &feedbackHandler{db: cfg.DB, correlator: cfg.Feedback.Correlator, ingestToken: cfg.Feedback.IngestToken, now: func() time.Time { return time.Now().UTC() }}
 	}
-	var trackH *trackHandler
+	var trackH *tracker.TrackHandler
 	if len(cfg.TrackingSecret) > 0 {
-		trackH = &trackHandler{db: cfg.DB, secret: cfg.TrackingSecret}
+		trackH = &tracker.TrackHandler{DB: cfg.DB, Secret: cfg.TrackingSecret}
 	}
 	mux := newMux(h, cfg.Auth, readiness, routeServices{abuse: cfg.Abuse, domains: domainService, webhooks: cfg.Webhooks, dkim: cfg.DKIM, spf: cfg.SPF, dmarc: cfg.DMARC, bimi: cfg.BIMI, metrics: cfg.Metrics, feedback: fbHandler, track: trackH, humanAuth: cfg.HumanAuth, billing: cfg.Billing, log: cfg.Logger})
 	log := cfg.Logger
