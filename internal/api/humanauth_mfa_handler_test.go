@@ -6,6 +6,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/Ferousco-dev/mailx/internal/api/emails"
+
 	"github.com/Ferousco-dev/mailx/internal/api/limits"
 
 	"github.com/Ferousco-dev/mailx/internal/auth"
@@ -27,7 +29,7 @@ func TestMFAVerifyRateLimitedAndOAuthNotConfigured(t *testing.T) {
 	}
 	p := testPolicy()
 	ac := &limits.AbuseControls{Limiter: rig.limit, Policy: p}
-	mux := newMux(newEmailHandler(rig.db, store), auth.NewService(rig.db, nil), func() error { return nil }, routeServices{abuse: ac, humanAuth: svc})
+	mux := newMux(emails.NewEmailHandler(rig.db, store), auth.NewService(rig.db, nil), func() error { return nil }, routeServices{abuse: ac, humanAuth: svc})
 
 	do := func(method, path, body string) int {
 		req := httptest.NewRequest(method, path, strings.NewReader(body))
@@ -73,7 +75,7 @@ func TestOAuthCallbackRejectsWrongReferer(t *testing.T) {
 		t.Fatal(err)
 	}
 	ac := &limits.AbuseControls{Limiter: rig.limit, Policy: testPolicy()}
-	mux := newMux(newEmailHandler(rig.db, store), auth.NewService(rig.db, nil), func() error { return nil }, routeServices{abuse: ac, humanAuth: svc})
+	mux := newMux(emails.NewEmailHandler(rig.db, store), auth.NewService(rig.db, nil), func() error { return nil }, routeServices{abuse: ac, humanAuth: svc})
 
 	do := func(referer string) int {
 		req := httptest.NewRequest("GET", "/v1/auth/oauth/google/callback?code=x&state=y", nil)

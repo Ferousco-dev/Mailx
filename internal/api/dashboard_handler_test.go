@@ -10,6 +10,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Ferousco-dev/mailx/internal/api/emails"
+
 	"github.com/Ferousco-dev/mailx/internal/auth"
 	"github.com/Ferousco-dev/mailx/internal/database"
 	"github.com/Ferousco-dev/mailx/internal/humanauth"
@@ -33,7 +35,7 @@ func newDashAPI(t *testing.T) dashAPI {
 	if err != nil {
 		t.Fatal(err)
 	}
-	mux := newMux(newEmailHandler(db, store), auth.NewService(db, nil), func() error { return nil }, routeServices{humanAuth: svc})
+	mux := newMux(emails.NewEmailHandler(db, store), auth.NewService(db, nil), func() error { return nil }, routeServices{humanAuth: svc})
 	return dashAPI{mux: mux, db: db, svc: svc}
 }
 

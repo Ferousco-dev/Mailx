@@ -1,4 +1,4 @@
-package api
+package emails
 
 import (
 	"context"
@@ -21,22 +21,22 @@ import (
 // queue cap, the global dispatch backpressure, and only then the recipient bucket,
 // so a refusal by an earlier check never spends recipient tokens. It returns nil to
 // proceed. On any refusal the caller must release the idempotency claim.
-func (h *emailHandler) admitSend(ctx context.Context, tenantID string, deliverable int) *httpx.APIError {
+func (h *EmailHandler) admitSend(ctx context.Context, tenantID string, deliverable int) *httpx.APIError {
 	// Plan daily volume (DEC-222) first: it is independent of abuse
 	// controls and inert unless plan enforcement is enabled (DEC-221).
-	if err := h.db.CheckDailySendLimit(ctx, tenantID, 1); err != nil {
+	if err := h.DB.CheckDailySendLimit(ctx, tenantID, 1); err != nil {
 		if aerr := subscriptions.PlanLimitAPIError(err, true); aerr != nil {
 			return aerr
 		}
 		return httpx.NewError(httpx.ErrInternal, "internal_error", "failed to check the plan's daily limit")
 	}
-	a := h.abuse
+	a := h.Abuse
 	if a == nil {
 		return nil
 	}
 	p := a.Policy
 
-	queued, err := h.db.CountTenantQueued(ctx, tenantID, p.TenantMaxQueuedMessages)
+	queued, err := h.DB.CountTenantQueued(ctx, tenantID, p.TenantMaxQueuedMessages)
 	if err != nil {
 		return httpx.NewError(httpx.ErrInternal, "internal_error", "failed to check the account's queue")
 	}
@@ -48,7 +48,7 @@ func (h *emailHandler) admitSend(ctx context.Context, tenantID string, deliverab
 	}
 	a.Metrics.AbuseDecision("tenant_queue", "allowed")
 
-	pending, err := h.db.CountPendingOutbox(ctx, p.MaxPendingDispatch)
+	pending, err := h.DB.CountPendingOutbox(ctx, p.MaxPendingDispatch)
 	if err != nil {
 		return httpx.NewError(httpx.ErrInternal, "internal_error", "failed to check system capacity")
 	}
@@ -88,13 +88,13 @@ func (h *emailHandler) admitSend(ctx context.Context, tenantID string, deliverab
 // retries the same key after Retry-After. It uses a fresh short context because
 // the request context may already be canceled, and a failure only means the
 // claim expires by its staleness window instead.
-func (h *emailHandler) releaseClaim(tenantID string, c *database.IdempotencyCompletion, claimedAt time.Time) {
+func (h *EmailHandler) releaseClaim(tenantID string, c *database.IdempotencyCompletion, claimedAt time.Time) {
 	if c == nil {
 		return
 	}
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(context.Background()), 2*time.Second)
 	defer cancel()
-	if err := h.db.ReleaseIdempotencyClaim(ctx, tenantID, idempotency.OperationEmailsCreate, c.IdempotencyKey, c.Fingerprint, claimedAt); err != nil {
-		h.abuse.Logger().Warn("idempotency_claim_release_failed")
+	if err := h.DB.ReleaseIdempotencyClaim(ctx, tenantID, idempotency.OperationEmailsCreate, c.IdempotencyKey, c.Fingerprint, claimedAt); err != nil {
+		h.Abuse.Logger().Warn("idempotency_claim_release_failed")
 	}
 }

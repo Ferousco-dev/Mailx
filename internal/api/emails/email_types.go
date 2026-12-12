@@ -1,4 +1,4 @@
-package api
+package emails
 
 import (
 	"encoding/base64"
@@ -15,7 +15,7 @@ import (
 const (
 	defaultMaxRecipients = 50
 	maxSubjectLen        = 500
-	maxBodyLen           = 2 << 20 // 2 MiB per body part
+	MaxBodyLen           = 2 << 20 // 2 MiB per body part
 )
 
 // sendEmailRequest is POST /v1/emails' exact wire schema. Unknown JSON
@@ -66,8 +66,8 @@ func (req sendEmailRequest) validate(now time.Time, maxRecipients int) (schedule
 		if len(req.Subject) > maxSubjectLen {
 			return time.Time{}, httpx.NewError(httpx.ErrValidation, "subject_too_long", fmt.Sprintf("subject must be at most %d characters", maxSubjectLen))
 		}
-		if len(req.HTML) > maxBodyLen || len(req.Text) > maxBodyLen {
-			return time.Time{}, httpx.NewError(httpx.ErrValidation, "body_too_large", fmt.Sprintf("html/text body must each be at most %d bytes", maxBodyLen))
+		if len(req.HTML) > MaxBodyLen || len(req.Text) > MaxBodyLen {
+			return time.Time{}, httpx.NewError(httpx.ErrValidation, "body_too_large", fmt.Sprintf("html/text body must each be at most %d bytes", MaxBodyLen))
 		}
 		if strings.TrimSpace(req.HTML) == "" && strings.TrimSpace(req.Text) == "" {
 			return time.Time{}, httpx.NewError(httpx.ErrValidation, "missing_body", "at least one of html or text is required")
@@ -85,12 +85,12 @@ func (req sendEmailRequest) validate(now time.Time, maxRecipients int) (schedule
 	return *t, nil
 }
 
-// email is the public resource. html/text are populated only by GET
+// Email is the public resource. html/text are populated only by GET
 // /v1/emails/{id} — the list endpoint omits both (see report's
 // "Public Email schema" section) to keep listing cheap, since answering
 // it would otherwise require re-reading and re-parsing raw MIME from
 // FileStore for every row.
-type email struct {
+type Email struct {
 	ID          string     `json:"id"`
 	From        string     `json:"from"`
 	To          []string   `json:"to"`
@@ -115,8 +115,8 @@ type email struct {
 // sorts each address into to/cc/bcc — an address with no header_kind (a
 // hidden envelope-only recipient from the legacy SMTP path) is omitted
 // here, since the public API has no role to report it under.
-func emailFromRow(msg database.Message, recipients []database.Recipient) email {
-	e := email{
+func emailFromRow(msg database.Message, recipients []database.Recipient) Email {
+	e := Email{
 		ID:             msg.ID,
 		From:           msg.FromHeader,
 		Subject:        msg.Subject,
@@ -148,8 +148,8 @@ func emailFromRow(msg database.Message, recipients []database.Recipient) email {
 	return e
 }
 
-type emailList struct {
-	Data       []email `json:"data"`
+type EmailList struct {
+	Data       []Email `json:"data"`
 	NextCursor *string `json:"next_cursor"`
 }
 

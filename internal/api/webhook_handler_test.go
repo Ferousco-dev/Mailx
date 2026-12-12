@@ -11,6 +11,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/Ferousco-dev/mailx/internal/api/emails"
+
 	"github.com/Ferousco-dev/mailx/internal/api/eventhooks"
 
 	"github.com/Ferousco-dev/mailx/internal/auth"
@@ -29,7 +31,7 @@ func setupWebhookAPI(t *testing.T, scopes []string) (http.Handler, *database.DB,
 	}
 	box, _ := webhook.NewSecretBox(bytes.Repeat([]byte{3}, 32))
 	service, _ := webhook.NewService(db, box, webhook.URLPolicy{AllowHTTP: true, AllowPrivate: true})
-	h := newEmailHandler(db, mustStore(t))
+	h := emails.NewEmailHandler(db, mustStore(t))
 	mux := newMux(h, authSvc, func() error { return nil }, routeServices{webhooks: service})
 	return authInjector{next: mux, token: key.Raw}, db, tenant, service
 }
@@ -90,7 +92,7 @@ func TestWebhookScopesAndTenantIsolation(t *testing.T) {
 	tenantB := newTestTenant(t, db)
 	authSvc := auth.NewService(db, nil)
 	keyB, _, _ := authSvc.Create(context.Background(), tenantB.ID, "b", []string{string(auth.ScopeWebhooksRead), string(auth.ScopeWebhooksWrite)}, nil)
-	h := newEmailHandler(db, mustStore(t))
+	h := emails.NewEmailHandler(db, mustStore(t))
 	muxB := authInjector{next: newMux(h, authSvc, func() error { return nil }, routeServices{webhooks: service}), token: keyB.Raw}
 	for _, methodPath := range [][2]string{
 		{"GET", "/v1/webhooks/" + own.ID},
@@ -139,7 +141,7 @@ func TestCreateWebhookDNSFailureIsTemporaryAndDoesNotLeakResolverDetail(t *testi
 	_, db, _, _, raw := setupMuxNoAuth(t)
 	box, _ := webhook.NewSecretBox(make([]byte, 32))
 	svc, _ := webhook.NewService(db, box, webhook.URLPolicy{Resolver: dnsFailResolver{}})
-	router := newMux(newEmailHandler(db, nil), auth.NewService(db, nil), func() error { return nil }, routeServices{webhooks: svc})
+	router := newMux(emails.NewEmailHandler(db, nil), auth.NewService(db, nil), func() error { return nil }, routeServices{webhooks: svc})
 	req := httptest.NewRequest("POST", "/v1/webhooks", strings.NewReader(`{"url":"https://hooks.example.com/x","events":["email.queued"]}`))
 	req.Header.Set("Authorization", "Bearer "+raw)
 	req.Header.Set("Content-Type", "application/json")

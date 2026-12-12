@@ -11,6 +11,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Ferousco-dev/mailx/internal/api/emails"
+
 	"github.com/Ferousco-dev/mailx/internal/api/contactbook"
 
 	"github.com/Ferousco-dev/mailx/internal/api/subscriptions"
@@ -230,7 +232,7 @@ func validateBroadcastRequest(req createBroadcastRequest, now time.Time) (sendAt
 
 func (h *broadcastHandler) resolveIdempotency(ctx context.Context, tenantID, idemKey, fingerprint string, now time.Time) (resp broadcastResource, handled bool, err *httpx.APIError) {
 	claim, owned, dbErr := h.db.ClaimIdempotencyKey(ctx, tenantID, idempotency.OperationBroadcastsCreate, idemKey, fingerprint,
-		now.Add(idempotencyRetention), now.Add(-idempotencyStaleAfter))
+		now.Add(emails.IdempotencyRetention), now.Add(-emails.IdempotencyStaleAfter))
 	if dbErr != nil {
 		return broadcastResource{}, false, httpx.NewError(httpx.ErrInternal, "internal_error", "failed to process idempotency key")
 	}
@@ -274,8 +276,8 @@ func (h *broadcastHandler) loadReplay(ctx context.Context, tenantID string, clai
 }
 
 func (h *broadcastHandler) pollIdempotencyCompletion(ctx context.Context, tenantID, idemKey string) (database.IdempotencyRecord, *httpx.APIError) {
-	deadline := h.now().Add(idempotencyPollTimeout)
-	ticker := time.NewTicker(idempotencyPollInterval)
+	deadline := h.now().Add(emails.IdempotencyPollTimeout)
+	ticker := time.NewTicker(emails.IdempotencyPollInterval)
 	defer ticker.Stop()
 	for {
 		select {

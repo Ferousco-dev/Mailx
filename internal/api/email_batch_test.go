@@ -8,6 +8,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Ferousco-dev/mailx/internal/api/emails"
+
 	"github.com/Ferousco-dev/mailx/internal/auth"
 	"github.com/Ferousco-dev/mailx/internal/storage"
 )
@@ -23,7 +25,7 @@ func TestBatchSendAllAccepted(t *testing.T) {
 	if rec.Code != http.StatusAccepted {
 		t.Fatalf("got %d: %s", rec.Code, rec.Body.String())
 	}
-	var got batchSendResponse
+	var got emails.BatchSendResponse
 	if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
 		t.Fatal(err)
 	}
@@ -53,7 +55,7 @@ func TestBatchSendPartialFailureIndependentItems(t *testing.T) {
 	if rec.Code != http.StatusAccepted {
 		t.Fatalf("got %d: %s", rec.Code, rec.Body.String())
 	}
-	var got batchSendResponse
+	var got emails.BatchSendResponse
 	if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
 		t.Fatal(err)
 	}
@@ -85,7 +87,7 @@ func TestBatchSendEmptyRejected(t *testing.T) {
 
 func TestBatchSendOversizedRejectedBeforeAnyItemProcessed(t *testing.T) {
 	mux, db, tenantID := setupSendMux(t)
-	items := make([]map[string]any, MaxBatchSize+1)
+	items := make([]map[string]any, emails.MaxBatchSize+1)
 	for i := range items {
 		items[i] = map[string]any{"from": "a@example.com", "to": []string{"bob@example.com"}, "subject": "x", "text": "x"}
 	}
@@ -129,7 +131,7 @@ func TestBatchSendItemIdempotencyKeyReplay(t *testing.T) {
 		},
 	}
 	rec1 := doJSON(t, mux, "POST", "/v1/emails/batch", body)
-	var got1 batchSendResponse
+	var got1 emails.BatchSendResponse
 	if err := json.Unmarshal(rec1.Body.Bytes(), &got1); err != nil {
 		t.Fatal(err)
 	}
@@ -137,7 +139,7 @@ func TestBatchSendItemIdempotencyKeyReplay(t *testing.T) {
 		t.Fatalf("first request: %+v", got1)
 	}
 	rec2 := doJSON(t, mux, "POST", "/v1/emails/batch", body)
-	var got2 batchSendResponse
+	var got2 emails.BatchSendResponse
 	if err := json.Unmarshal(rec2.Body.Bytes(), &got2); err != nil {
 		t.Fatal(err)
 	}
@@ -153,7 +155,7 @@ func TestBatchSendItemIdempotencyKeyConflict(t *testing.T) {
 			{"from": "a@example.com", "to": []string{"bob@example.com"}, "subject": "s", "text": "t", "idempotency_key": "dup-key"},
 		},
 	})
-	var got1 batchSendResponse
+	var got1 emails.BatchSendResponse
 	_ = json.Unmarshal(rec1.Body.Bytes(), &got1)
 	if got1.Accepted != 1 {
 		t.Fatalf("first request: %+v", got1)
@@ -163,7 +165,7 @@ func TestBatchSendItemIdempotencyKeyConflict(t *testing.T) {
 			{"from": "a@example.com", "to": []string{"carol@example.com"}, "subject": "different", "text": "t", "idempotency_key": "dup-key"},
 		},
 	})
-	var got2 batchSendResponse
+	var got2 emails.BatchSendResponse
 	if err := json.Unmarshal(rec2.Body.Bytes(), &got2); err != nil {
 		t.Fatal(err)
 	}
@@ -211,7 +213,7 @@ func TestBatchSendAbuseControlsAppliedPerItemIndependently(t *testing.T) {
 	if rec.Code != http.StatusAccepted {
 		t.Fatalf("got %d: %s", rec.Code, rec.Body.String())
 	}
-	var got batchSendResponse
+	var got emails.BatchSendResponse
 	if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
 		t.Fatal(err)
 	}
@@ -248,7 +250,7 @@ func TestBatchSendChargesRequestRateLimitProportionalToSize(t *testing.T) {
 	if rec.Code != http.StatusAccepted {
 		t.Fatalf("first batch: got %d: %s", rec.Code, rec.Body.String())
 	}
-	var got batchSendResponse
+	var got emails.BatchSendResponse
 	if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
 		t.Fatal(err)
 	}
@@ -295,8 +297,8 @@ func TestBatchSendRemainingItemsTimeOutRatherThanHang(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	eh := newEmailHandler(db, store)
-	eh.batchBudget = 1 * time.Nanosecond // expires before the loop's first ctx.Err() check on item 2+
+	eh := emails.NewEmailHandler(db, store)
+	eh.BatchBudget = 1 * time.Nanosecond // expires before the loop's first ctx.Err() check on item 2+
 	authSvc := auth.NewService(db, nil)
 	gen, _, err := authSvc.Create(context.Background(), tenant.ID, "k", []string{string(auth.ScopeEmailsSend)}, nil)
 	if err != nil {
@@ -315,7 +317,7 @@ func TestBatchSendRemainingItemsTimeOutRatherThanHang(t *testing.T) {
 	if rec.Code != http.StatusAccepted {
 		t.Fatalf("got %d: %s", rec.Code, rec.Body.String())
 	}
-	var got batchSendResponse
+	var got emails.BatchSendResponse
 	if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
 		t.Fatal(err)
 	}

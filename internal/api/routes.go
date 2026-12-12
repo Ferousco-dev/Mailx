@@ -6,6 +6,8 @@ import (
 	"net/http"
 	"time"
 
+	"github.com/Ferousco-dev/mailx/internal/api/emails"
+
 	"github.com/Ferousco-dev/mailx/internal/api/contactbook"
 
 	"github.com/Ferousco-dev/mailx/internal/api/senders"
@@ -62,11 +64,11 @@ type routeServices struct {
 // is the only place that decision is made (see authmiddleware.go); each
 // route separately declares the scope it requires via requireScope, since
 // different routes need different permissions.
-func newMux(h *emailHandler, authSvc authService, readiness func() error, extras ...routeServices) *http.ServeMux {
+func newMux(h *emails.EmailHandler, authSvc authService, readiness func() error, extras ...routeServices) *http.ServeMux {
 	mux := http.NewServeMux()
-	domainService := maildomain.NewService(h.db, maildomain.NewNetTXTResolver())
+	domainService := maildomain.NewService(h.DB, maildomain.NewNetTXTResolver())
 	box, _ := webhook.NewSecretBox(make([]byte, 32))
-	webhookService, _ := webhook.NewService(h.db, box, webhook.URLPolicy{})
+	webhookService, _ := webhook.NewService(h.DB, box, webhook.URLPolicy{})
 	if len(extras) > 0 {
 		if extras[0].domains != nil {
 			domainService = extras[0].domains
@@ -76,10 +78,10 @@ func newMux(h *emailHandler, authSvc authService, readiness func() error, extras
 		}
 	}
 	if len(extras) > 0 && extras[0].dkim != nil {
-		h.dkim = extras[0].dkim
+		h.DKIM = extras[0].dkim
 	}
-	dkimHandler := &senders.DKIMHandler{Service: h.dkim}
-	suppressions := &blocklist.SuppressionHandler{DB: h.db}
+	dkimHandler := &senders.DKIMHandler{Service: h.DKIM}
+	suppressions := &blocklist.SuppressionHandler{DB: h.DB}
 	if len(extras) > 0 {
 		suppressions.Metrics = extras[0].metrics
 	}
@@ -92,14 +94,14 @@ func newMux(h *emailHandler, authSvc authService, readiness func() error, extras
 		bimiHandler.Service = extras[0].bimi
 	}
 	domains := senders.NewDomainHandler(domainService)
-	domains.DB = h.db
-	webhooks := &eventhooks.WebhookHandler{Service: webhookService, DB: h.db}
+	domains.DB = h.DB
+	webhooks := &eventhooks.WebhookHandler{Service: webhookService, DB: h.DB}
 
 	v1 := http.NewServeMux()
-	v1.HandleFunc("POST /v1/emails", requireScope(auth.ScopeEmailsSend)(h.handleSend))
-	v1.HandleFunc("POST /v1/emails/batch", requireScope(auth.ScopeEmailsSend)(h.handleSendBatch))
-	v1.HandleFunc("GET /v1/emails/{id}", requireScope(auth.ScopeEmailsRead)(h.handleGet))
-	v1.HandleFunc("GET /v1/emails", requireScope(auth.ScopeEmailsRead)(h.handleList))
+	v1.HandleFunc("POST /v1/emails", requireScope(auth.ScopeEmailsSend)(h.HandleSend))
+	v1.HandleFunc("POST /v1/emails/batch", requireScope(auth.ScopeEmailsSend)(h.HandleSendBatch))
+	v1.HandleFunc("GET /v1/emails/{id}", requireScope(auth.ScopeEmailsRead)(h.HandleGet))
+	v1.HandleFunc("GET /v1/emails", requireScope(auth.ScopeEmailsRead)(h.HandleList))
 	v1.HandleFunc("POST /v1/domains", requireScope(auth.ScopeDomainsWrite)(domains.HandleCreate))
 	v1.HandleFunc("GET /v1/domains/{id}", requireScope(auth.ScopeDomainsRead)(domains.HandleGet))
 	v1.HandleFunc("GET /v1/domains", requireScope(auth.ScopeDomainsRead)(domains.HandleList))
@@ -114,7 +116,7 @@ func newMux(h *emailHandler, authSvc authService, readiness func() error, extras
 	v1.HandleFunc("POST /v1/domains/{id}/dmarc/verify", requireScope(auth.ScopeDomainsWrite)(dmarcHandler.HandleVerify))
 	v1.HandleFunc("GET /v1/domains/{id}/bimi", requireScope(auth.ScopeDomainsRead)(bimiHandler.HandleGet))
 	v1.HandleFunc("POST /v1/domains/{id}/bimi/verify", requireScope(auth.ScopeDomainsWrite)(bimiHandler.HandleVerify))
-	broadcasts := &broadcastHandler{db: h.db, now: func() time.Time { return time.Now().UTC() }}
+	broadcasts := &broadcastHandler{db: h.DB, now: func() time.Time { return time.Now().UTC() }}
 	v1.HandleFunc("POST /v1/broadcasts", requireScope(auth.ScopeBroadcastsWrite)(broadcasts.handleCreate))
 	v1.HandleFunc("GET /v1/broadcasts", requireScope(auth.ScopeBroadcastsRead)(broadcasts.handleList))
 	v1.HandleFunc("GET /v1/broadcasts/{id}", requireScope(auth.ScopeBroadcastsRead)(broadcasts.handleGet))
@@ -122,13 +124,13 @@ func newMux(h *emailHandler, authSvc authService, readiness func() error, extras
 	v1.HandleFunc("POST /v1/broadcasts/{id}/cancel", requireScope(auth.ScopeBroadcastsWrite)(broadcasts.handleCancel))
 	v1.HandleFunc("POST /v1/broadcasts/{id}/reschedule", requireScope(auth.ScopeBroadcastsWrite)(broadcasts.handleReschedule))
 
-	analytics := &insights.AnalyticsHandler{DB: h.db, Now: func() time.Time { return time.Now().UTC() }}
+	analytics := &insights.AnalyticsHandler{DB: h.DB, Now: func() time.Time { return time.Now().UTC() }}
 	v1.HandleFunc("GET /v1/analytics/overview", requireScope(auth.ScopeAnalyticsRead)(analytics.HandleOverview))
 	v1.HandleFunc("GET /v1/analytics/timeseries", requireScope(auth.ScopeAnalyticsRead)(analytics.HandleTimeseries))
 	v1.HandleFunc("GET /v1/analytics/broadcasts/{id}", requireScope(auth.ScopeAnalyticsRead)(analytics.HandleBroadcast))
 	v1.HandleFunc("GET /v1/analytics/domains", requireScope(auth.ScopeAnalyticsRead)(analytics.HandleDomains))
 
-	audiences := &contactbook.AudienceHandler{DB: h.db}
+	audiences := &contactbook.AudienceHandler{DB: h.DB}
 	v1.HandleFunc("POST /v1/audiences", requireScope(auth.ScopeAudiencesWrite)(audiences.HandleCreate))
 	v1.HandleFunc("GET /v1/audiences", requireScope(auth.ScopeAudiencesRead)(audiences.HandleList))
 	v1.HandleFunc("GET /v1/audiences/{id}", requireScope(auth.ScopeAudiencesRead)(audiences.HandleGet))
@@ -138,14 +140,14 @@ func newMux(h *emailHandler, authSvc authService, readiness func() error, extras
 	v1.HandleFunc("GET /v1/audiences/{id}/contacts", requireScope(auth.ScopeAudiencesRead)(audiences.HandleListMembers))
 	v1.HandleFunc("DELETE /v1/audiences/{id}/contacts/{contact_id}", requireScope(auth.ScopeAudiencesWrite)(audiences.HandleRemoveMember))
 
-	contacts := &contactbook.ContactHandler{DB: h.db}
+	contacts := &contactbook.ContactHandler{DB: h.DB}
 	v1.HandleFunc("POST /v1/contacts", requireScope(auth.ScopeContactsWrite)(contacts.HandleCreate))
 	v1.HandleFunc("GET /v1/contacts", requireScope(auth.ScopeContactsRead)(contacts.HandleList))
 	v1.HandleFunc("GET /v1/contacts/{id}", requireScope(auth.ScopeContactsRead)(contacts.HandleGet))
 	v1.HandleFunc("PATCH /v1/contacts/{id}", requireScope(auth.ScopeContactsWrite)(contacts.HandleUpdate))
 	v1.HandleFunc("DELETE /v1/contacts/{id}", requireScope(auth.ScopeContactsWrite)(contacts.HandleDelete))
 
-	templates := &mailtemplates.TemplateHandler{DB: h.db}
+	templates := &mailtemplates.TemplateHandler{DB: h.DB}
 	v1.HandleFunc("POST /v1/templates", requireScope(auth.ScopeTemplatesWrite)(templates.HandleCreate))
 	v1.HandleFunc("GET /v1/templates", requireScope(auth.ScopeTemplatesRead)(templates.HandleList))
 	v1.HandleFunc("GET /v1/templates/{id}", requireScope(auth.ScopeTemplatesRead)(templates.HandleGet))
@@ -231,7 +233,7 @@ func newMux(h *emailHandler, authSvc authService, readiness func() error, extras
 		// Dashboard backend (v0.47 phase 3a, DEC-228..230): profile, org
 		// detail, members, pending invites, and org-scoped analytics that
 		// delegate to the same analyticsHandler the API-key routes use.
-		dh := &dashboardHandler{db: h.db, now: func() time.Time { return time.Now().UTC() }}
+		dh := &dashboardHandler{db: h.DB, now: func() time.Time { return time.Now().UTC() }}
 		mux.Handle("GET /v1/me", orgsAuthenticated(http.HandlerFunc(dh.handleGetMe)))
 		mux.Handle("PATCH /v1/me", orgsAuthenticated(http.HandlerFunc(dh.handlePatchMe)))
 		mux.Handle("GET /v1/orgs/{id}", orgsAuthenticated(http.HandlerFunc(dh.handleGetOrg)))
@@ -257,7 +259,7 @@ func newMux(h *emailHandler, authSvc authService, readiness func() error, extras
 		if lg == nil {
 			lg = observability.Discard()
 		}
-		bh := &subscriptions.BillingHandler{DB: h.db, Cfg: extras[0].billing, Now: func() time.Time { return time.Now().UTC() }, Log: lg}
+		bh := &subscriptions.BillingHandler{DB: h.DB, Cfg: extras[0].billing, Now: func() time.Time { return time.Now().UTC() }, Log: lg}
 		// Public: Paystack calls it directly. Authenticated solely by its
 		// HMAC-SHA512 signature inside the handler (DEC-225).
 		mux.HandleFunc("POST /v1/billing/webhook", bh.HandleWebhook)

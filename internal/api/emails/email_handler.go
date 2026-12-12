@@ -1,4 +1,4 @@
-package api
+package emails
 
 import (
 	"context"
@@ -32,43 +32,43 @@ import (
 // duplicate to finish before giving up with 409 rather than blocking
 // indefinitely.
 const (
-	idempotencyRetention    = 24 * time.Hour
-	idempotencyStaleAfter   = 30 * time.Second
-	idempotencyPollInterval = 100 * time.Millisecond
-	idempotencyPollTimeout  = 5 * time.Second
+	IdempotencyRetention    = 24 * time.Hour
+	IdempotencyStaleAfter   = 30 * time.Second
+	IdempotencyPollInterval = 100 * time.Millisecond
+	IdempotencyPollTimeout  = 5 * time.Second
 )
 
-// emailHandler holds every dependency POST/GET/LIST need. It depends on
+// EmailHandler holds every dependency POST/GET/LIST need. It depends on
 // concrete *database.DB/*storage.FileStore (not narrow interfaces): there
 // is exactly one implementation of each in this codebase and no test seam
 // has needed one yet — an interface here would be speculative.
-type emailHandler struct {
-	db    *database.DB
+type EmailHandler struct {
+	DB    *database.DB
 	store *storage.FileStore
-	// dkim signs accepted messages; nil disables signing (tests only: NewServer
+	// DKIM signs accepted messages; nil disables signing (tests only: NewServer
 	// requires it).
-	dkim *dkim.Service
+	DKIM *dkim.Service
 	now  func() time.Time
-	// abuse holds outbound abuse controls; nil disables them.
-	abuse *limits.AbuseControls
-	// msgDomain is the right-hand side of generated Message-IDs (RFC 5322 3.6.4:
+	// Abuse holds outbound Abuse controls; nil disables them.
+	Abuse *limits.AbuseControls
+	// MsgDomain is the right-hand side of generated Message-IDs (RFC 5322 3.6.4:
 	// a domain of the generating host). It is MailX's infrastructure hostname,
 	// never a tenant domain, and defaults to the local development identity.
-	msgDomain string
-	// batchBudget bounds POST /v1/emails/batch's whole per-item loop; see
+	MsgDomain string
+	// BatchBudget bounds POST /v1/emails/batch's whole per-item loop; see
 	// batchProcessingBudget's doc. A field (defaulted in newEmailHandler,
 	// like now above) rather than a bare constant so tests can exercise
 	// the timeout path deterministically without a real multi-second wait.
-	batchBudget     time.Duration
-	trackingSecret  []byte
-	trackingBaseURL string
+	BatchBudget     time.Duration
+	TrackingSecret  []byte
+	TrackingBaseURL string
 }
 
 // recipientLimit is the per-message recipient cap: the abuse policy's value when
 // configured, otherwise the built-in default.
-func (h *emailHandler) recipientLimit() int {
-	if h.abuse != nil && h.abuse.Policy.MaxRecipientsPerMessage > 0 {
-		return h.abuse.Policy.MaxRecipientsPerMessage
+func (h *EmailHandler) recipientLimit() int {
+	if h.Abuse != nil && h.Abuse.Policy.MaxRecipientsPerMessage > 0 {
+		return h.Abuse.Policy.MaxRecipientsPerMessage
 	}
 	return defaultMaxRecipients
 }
@@ -76,8 +76,8 @@ func (h *emailHandler) recipientLimit() int {
 // renderTemplate loads templateID (tenant-scoped) and substitutes variables.
 // Rendering happens here, once, before outbound.Build/DKIM — never again at
 // delivery or retry time (see docs/design/design-v0.33.md).
-func (h *emailHandler) renderTemplate(ctx context.Context, tenantID, templateID string, variables map[string]string) (emailtemplate.Rendered, *httpx.APIError) {
-	t, err := h.db.GetTemplate(ctx, tenantID, templateID)
+func (h *EmailHandler) renderTemplate(ctx context.Context, tenantID, templateID string, variables map[string]string) (emailtemplate.Rendered, *httpx.APIError) {
+	t, err := h.DB.GetTemplate(ctx, tenantID, templateID)
 	if errors.Is(err, database.ErrNotFound) {
 		return emailtemplate.Rendered{}, httpx.NewError(httpx.ErrNotFoundType, "template_not_found", "no template found with that id")
 	}
@@ -96,20 +96,20 @@ const defaultMessageIDDomain = "mailx.local"
 // messageID is the ONE place a Message-ID is built, used for both the message
 // header and the stored metadata so they can never differ. It is generated before
 // DKIM signing, so the signature covers it and no stored byte changes afterwards.
-func (h *emailHandler) messageID(id string) string {
-	return "<" + id + "@" + h.msgDomain + ">"
+func (h *EmailHandler) messageID(id string) string {
+	return "<" + id + "@" + h.MsgDomain + ">"
 }
 
-func newEmailHandler(db *database.DB, store *storage.FileStore) *emailHandler {
-	return &emailHandler{db: db, store: store, now: func() time.Time { return time.Now().UTC() }, msgDomain: defaultMessageIDDomain, batchBudget: batchProcessingBudget}
+func NewEmailHandler(db *database.DB, store *storage.FileStore) *EmailHandler {
+	return &EmailHandler{DB: db, store: store, now: func() time.Time { return time.Now().UTC() }, MsgDomain: defaultMessageIDDomain, BatchBudget: batchProcessingBudget}
 }
 
-// handleSend implements POST /v1/emails. See the v0.18 report's "Acceptance
+// HandleSend implements POST /v1/emails. See the v0.18 report's "Acceptance
 // contract" section for exactly what the 202 this returns does and does
 // not mean; in short, it means the message is durably recorded and MailX
 // has durable responsibility for eventually attempting it — nothing about
 // SMTP delivery, inbox placement, or Redis having received it yet.
-func (h *emailHandler) handleSend(w http.ResponseWriter, r *http.Request) {
+func (h *EmailHandler) HandleSend(w http.ResponseWriter, r *http.Request) {
 	if !httpx.AcceptsJSONContentType(r.Header.Get("Content-Type")) {
 		httpx.WriteError(w, r, httpx.NewError(httpx.ErrUnsupportedMediaType, "unsupported_media_type", "Content-Type must be application/json"))
 		return
@@ -166,10 +166,10 @@ func (h *emailHandler) handleSend(w http.ResponseWriter, r *http.Request) {
 // inline below (idempotency claim after validation, abuse controls after
 // the claim, FileStore before the DB transaction, etc.) is unchanged from
 // the pre-v0.41 handleSend and applies per item, independently.
-func (h *emailHandler) acceptOne(ctx context.Context, tenantID string, req sendEmailRequest, idemKey string, now, scheduledAt time.Time) (resp email, replayed bool, apiErr *httpx.APIError) {
+func (h *EmailHandler) acceptOne(ctx context.Context, tenantID string, req sendEmailRequest, idemKey string, now, scheduledAt time.Time) (resp Email, replayed bool, apiErr *httpx.APIError) {
 	id, err := storage.NewID()
 	if err != nil {
-		return email{}, false, httpx.NewError(httpx.ErrInternal, "internal_error", "failed to generate message id")
+		return Email{}, false, httpx.NewError(httpx.ErrInternal, "internal_error", "failed to generate message id")
 	}
 
 	// PR review fix: an already-COMPLETED replay is checked here, BEFORE
@@ -184,7 +184,7 @@ func (h *emailHandler) acceptOne(ctx context.Context, tenantID string, req sendE
 	// existing late resolveIdempotency call still claims/polls as usual.
 	if idemKey != "" {
 		if fingerprint, ferr := idempotency.Fingerprint(req); ferr == nil {
-			if r, ok := h.replayIfCompleted(ctx, tenantID, idempotency.OperationEmailsCreate, idemKey, fingerprint); ok {
+			if r, ok := h.ReplayIfCompleted(ctx, tenantID, idempotency.OperationEmailsCreate, idemKey, fingerprint); ok {
 				return r, true, nil
 			}
 		}
@@ -194,7 +194,7 @@ func (h *emailHandler) acceptOne(ctx context.Context, tenantID string, req sendE
 	if req.TemplateID != "" {
 		rendered, terr := h.renderTemplate(ctx, tenantID, req.TemplateID, req.Variables)
 		if terr != nil {
-			return email{}, false, terr
+			return Email{}, false, terr
 		}
 		subject, text, html = rendered.Subject, rendered.Text, rendered.HTML
 	}
@@ -203,9 +203,9 @@ func (h *emailHandler) acceptOne(ctx context.Context, tenantID string, req sendE
 		if len(req.To) > 0 {
 			primary = req.To[0]
 		}
-		tracked, terr := h.injectTracking(tenantID, id, primary, html, req.TrackOpens, req.TrackClicks)
+		tracked, terr := h.InjectTracking(tenantID, id, primary, html, req.TrackOpens, req.TrackClicks)
 		if terr != nil {
-			return email{}, false, httpx.NewError(httpx.ErrInternal, "internal_error", "failed to inject tracking")
+			return Email{}, false, httpx.NewError(httpx.ErrInternal, "internal_error", "failed to inject tracking")
 		}
 		html = tracked
 	}
@@ -222,26 +222,26 @@ func (h *emailHandler) acceptOne(ctx context.Context, tenantID string, req sendE
 		MessageID: h.messageID(id), Date: now,
 	})
 	if err != nil {
-		return email{}, false, httpx.NewError(httpx.ErrValidation, "invalid_message", err.Error())
+		return Email{}, false, httpx.NewError(httpx.ErrValidation, "invalid_message", err.Error())
 	}
 	if !sameDeliveryDomain(built.Envelope) {
-		return email{}, false, httpx.NewError(httpx.ErrValidation, "mixed_recipient_domains", "all recipients must share one domain for this MailX version")
+		return Email{}, false, httpx.NewError(httpx.ErrValidation, "mixed_recipient_domains", "all recipients must share one domain for this MailX version")
 	}
 
 	fromDomain, raw, aerr := h.authorizeAndSign(ctx, tenantID, built.From, built.Raw)
 	if aerr != nil {
-		return email{}, false, aerr
+		return Email{}, false, aerr
 	}
 	deliverable, aerr := h.checkRecipientsForAcceptance(ctx, tenantID, built.Envelope)
 	if aerr != nil {
-		return email{}, false, aerr
+		return Email{}, false, aerr
 	}
 
 	parsed, err := mail.ParseMessage(raw)
 	if err != nil {
 		// Build produced something MailX's own parser rejects — a bug in
 		// the builder, never a client input problem.
-		return email{}, false, httpx.NewError(httpx.ErrInternal, "internal_error", "failed to finalize message")
+		return Email{}, false, httpx.NewError(httpx.ErrInternal, "internal_error", "failed to finalize message")
 	}
 
 	// Idempotency claim happens HERE — after every validation step above
@@ -257,11 +257,11 @@ func (h *emailHandler) acceptOne(ctx context.Context, tenantID string, req sendE
 	if idemKey != "" {
 		fingerprint, ferr := idempotency.Fingerprint(req)
 		if ferr != nil {
-			return email{}, false, httpx.NewError(httpx.ErrInternal, "internal_error", "failed to fingerprint request")
+			return Email{}, false, httpx.NewError(httpx.ErrInternal, "internal_error", "failed to fingerprint request")
 		}
 		r, handled, claimedAt, herr := h.resolveIdempotency(ctx, tenantID, idemKey, fingerprint, now)
 		if herr != nil {
-			return email{}, false, herr
+			return Email{}, false, herr
 		}
 		if handled {
 			return r, true, nil
@@ -275,7 +275,7 @@ func (h *emailHandler) acceptOne(ctx context.Context, tenantID string, req sendE
 	// charged. A refusal releases the idempotency claim it owns.
 	if aerr := h.admitSend(ctx, tenantID, deliverable); aerr != nil {
 		h.releaseClaim(tenantID, idemCompletion, idemClaimedAt)
-		return email{}, false, aerr
+		return Email{}, false, aerr
 	}
 
 	// FileStore write happens BEFORE the durable DB transaction: if this
@@ -291,7 +291,7 @@ func (h *emailHandler) acceptOne(ctx context.Context, tenantID string, req sendE
 		Message:  parsed,
 	}
 	if err := h.store.Save(record); err != nil {
-		return email{}, false, httpx.NewError(httpx.ErrInternal, "internal_error", "failed to persist message")
+		return Email{}, false, httpx.NewError(httpx.ErrInternal, "internal_error", "failed to persist message")
 	}
 
 	recipients := make([]database.RecipientInput, 0, len(built.To)+len(built.Cc)+len(built.Bcc))
@@ -299,14 +299,14 @@ func (h *emailHandler) acceptOne(ctx context.Context, tenantID string, req sendE
 	recipients = appendRoleRecipients(recipients, built.Cc, "cc")
 	recipients = appendRoleRecipients(recipients, built.Bcc, "bcc")
 
-	msg, err := h.db.InsertMessage(ctx, database.NewMessage{
+	msg, err := h.DB.InsertMessage(ctx, database.NewMessage{
 		ID: id, TenantID: tenantID, MailFrom: built.From, FromHeader: req.From,
 		Subject: subject, MessageIDHeader: h.messageID(id),
 		Recipients: recipients, AvailableAt: scheduledAt, IdempotencyCompletion: idemCompletion,
 		SenderDomain: fromDomain,
 	})
 	if errors.Is(err, database.ErrSenderNotAuthorized) { // domain removed after the pre-check
-		return email{}, false, httpx.NewError(httpx.ErrForbidden, "from_domain_not_authorized", "the From domain is not a verified domain of this account")
+		return Email{}, false, httpx.NewError(httpx.ErrForbidden, "from_domain_not_authorized", "the From domain is not a verified domain of this account")
 	}
 	if err != nil {
 		// Lost the completion race for our OWN idempotency claim: someone
@@ -317,7 +317,7 @@ func (h *emailHandler) acceptOne(ctx context.Context, tenantID string, req sendE
 		// feature exists for, so replay THEIR result instead of failing
 		// a request that would otherwise have succeeded.
 		if idemCompletion != nil && errors.Is(err, database.ErrConflict) {
-			if r, ok := h.replayIfCompleted(ctx, tenantID, idemCompletion.Operation, idemCompletion.IdempotencyKey, idemCompletion.Fingerprint); ok {
+			if r, ok := h.ReplayIfCompleted(ctx, tenantID, idemCompletion.Operation, idemCompletion.IdempotencyKey, idemCompletion.Fingerprint); ok {
 				return r, true, nil
 			}
 		}
@@ -325,7 +325,7 @@ func (h *emailHandler) acceptOne(ctx context.Context, tenantID string, req sendE
 		// message/recipients: a failure here durably rolls back
 		// everything, so the "no orphaned DB row" guarantee holds even
 		// though outbox is a separate table.
-		return email{}, false, httpx.NewError(httpx.ErrInternal, "internal_error", "failed to durably record message")
+		return Email{}, false, httpx.NewError(httpx.ErrInternal, "internal_error", "failed to durably record message")
 	}
 
 	return emailFromRow(msg, recipientsFromInputs(id, recipients)), false, nil
@@ -336,20 +336,20 @@ func (h *emailHandler) acceptOne(ctx context.Context, tenantID string, req sendE
 // immediately with resp (a replay) or err (a conflict/timeout) and must
 // NOT proceed to create a message; handled=false means the caller now
 // owns the claim and must complete it via IdempotencyCompletion.
-func (h *emailHandler) resolveIdempotency(ctx context.Context, tenantID, idemKey, fingerprint string, now time.Time) (resp email, handled bool, claimedAt time.Time, err *httpx.APIError) {
-	claim, owned, dbErr := h.db.ClaimIdempotencyKey(ctx, tenantID, idempotency.OperationEmailsCreate, idemKey, fingerprint,
-		now.Add(idempotencyRetention), now.Add(-idempotencyStaleAfter))
+func (h *EmailHandler) resolveIdempotency(ctx context.Context, tenantID, idemKey, fingerprint string, now time.Time) (resp Email, handled bool, claimedAt time.Time, err *httpx.APIError) {
+	claim, owned, dbErr := h.DB.ClaimIdempotencyKey(ctx, tenantID, idempotency.OperationEmailsCreate, idemKey, fingerprint,
+		now.Add(IdempotencyRetention), now.Add(-IdempotencyStaleAfter))
 	if dbErr != nil {
-		return email{}, false, time.Time{}, httpx.NewError(httpx.ErrInternal, "internal_error", "failed to process idempotency key")
+		return Email{}, false, time.Time{}, httpx.NewError(httpx.ErrInternal, "internal_error", "failed to process idempotency key")
 	}
 	if owned {
-		return email{}, false, claim.CreatedAt, nil
+		return Email{}, false, claim.CreatedAt, nil
 	}
 
 	if claim.Fingerprint != fingerprint {
 		// Never echo the original request back — only confirm reuse
 		// happened, not what the original payload contained.
-		return email{}, true, time.Time{}, httpx.NewError(httpx.ErrConflictType, "idempotency_key_conflict",
+		return Email{}, true, time.Time{}, httpx.NewError(httpx.ErrConflictType, "idempotency_key_conflict",
 			"this Idempotency-Key was already used with a different request")
 	}
 
@@ -357,7 +357,7 @@ func (h *emailHandler) resolveIdempotency(ctx context.Context, tenantID, idemKey
 		var perr *httpx.APIError
 		claim, perr = h.pollIdempotencyCompletion(ctx, tenantID, idemKey)
 		if perr != nil {
-			return email{}, true, time.Time{}, perr
+			return Email{}, true, time.Time{}, perr
 		}
 	}
 
@@ -369,36 +369,36 @@ func (h *emailHandler) resolveIdempotency(ctx context.Context, tenantID, idemKey
 	// status code itself are guaranteed stable across replays).
 	resp, ok := h.loadReplay(ctx, tenantID, claim)
 	if !ok {
-		return email{}, true, time.Time{}, httpx.NewError(httpx.ErrInternal, "internal_error", "failed to load the original result for this idempotency key")
+		return Email{}, true, time.Time{}, httpx.NewError(httpx.ErrInternal, "internal_error", "failed to load the original result for this idempotency key")
 	}
 	return resp, true, time.Time{}, nil
 }
 
-// replayIfCompleted is the recovery path for a caller that lost the
+// ReplayIfCompleted is the recovery path for a caller that lost the
 // completion race for its OWN claim (see handleSend's InsertMessage error
 // handling): if the current claim holder finished with the SAME
 // fingerprint, this was a genuinely concurrent identical retry, not a
 // real conflict, so its result is replayed rather than surfacing an error
 // for a request that would otherwise have succeeded.
-func (h *emailHandler) replayIfCompleted(ctx context.Context, tenantID, operation, idemKey, fingerprint string) (email, bool) {
-	claim, err := h.db.GetIdempotencyKey(ctx, tenantID, operation, idemKey)
+func (h *EmailHandler) ReplayIfCompleted(ctx context.Context, tenantID, operation, idemKey, fingerprint string) (Email, bool) {
+	claim, err := h.DB.GetIdempotencyKey(ctx, tenantID, operation, idemKey)
 	if err != nil || claim.Status != database.IdempotencyCompleted || claim.Fingerprint != fingerprint {
-		return email{}, false
+		return Email{}, false
 	}
 	return h.loadReplay(ctx, tenantID, claim)
 }
 
-func (h *emailHandler) loadReplay(ctx context.Context, tenantID string, claim database.IdempotencyRecord) (email, bool) {
+func (h *EmailHandler) loadReplay(ctx context.Context, tenantID string, claim database.IdempotencyRecord) (Email, bool) {
 	if claim.ResourceID == nil {
-		return email{}, false
+		return Email{}, false
 	}
-	msg, err := h.db.GetMessage(ctx, tenantID, *claim.ResourceID)
+	msg, err := h.DB.GetMessage(ctx, tenantID, *claim.ResourceID)
 	if err != nil {
-		return email{}, false
+		return Email{}, false
 	}
-	recipients, err := h.db.ListRecipients(ctx, msg.ID)
+	recipients, err := h.DB.ListRecipients(ctx, msg.ID)
 	if err != nil {
-		return email{}, false
+		return Email{}, false
 	}
 	return emailFromRow(msg, recipients), true
 }
@@ -406,9 +406,9 @@ func (h *emailHandler) loadReplay(ctx context.Context, tenantID string, claim da
 // pollIdempotencyCompletion waits, bounded, for a genuinely concurrent
 // duplicate request to finish — never indefinitely, and it stops early if
 // ctx is canceled (the client gave up, so this request should too).
-func (h *emailHandler) pollIdempotencyCompletion(ctx context.Context, tenantID, idemKey string) (database.IdempotencyRecord, *httpx.APIError) {
-	deadline := h.now().Add(idempotencyPollTimeout)
-	ticker := time.NewTicker(idempotencyPollInterval)
+func (h *EmailHandler) pollIdempotencyCompletion(ctx context.Context, tenantID, idemKey string) (database.IdempotencyRecord, *httpx.APIError) {
+	deadline := h.now().Add(IdempotencyPollTimeout)
+	ticker := time.NewTicker(IdempotencyPollInterval)
 	defer ticker.Stop()
 	for {
 		select {
@@ -416,7 +416,7 @@ func (h *emailHandler) pollIdempotencyCompletion(ctx context.Context, tenantID, 
 			return database.IdempotencyRecord{}, httpx.NewError(httpx.ErrTemporarilyUnavailable, "idempotency_in_progress",
 				"a request with this Idempotency-Key is still being processed")
 		case <-ticker.C:
-			claim, err := h.db.GetIdempotencyKey(ctx, tenantID, idempotency.OperationEmailsCreate, idemKey)
+			claim, err := h.DB.GetIdempotencyKey(ctx, tenantID, idempotency.OperationEmailsCreate, idemKey)
 			if err != nil {
 				return database.IdempotencyRecord{}, httpx.NewError(httpx.ErrInternal, "internal_error", "failed to check idempotency key status")
 			}
@@ -474,16 +474,16 @@ func recipientsFromInputs(messageID string, in []database.RecipientInput) []data
 	return out
 }
 
-// handleGet implements GET /v1/emails/{id}: tenant-scoped lookup, full
+// HandleGet implements GET /v1/emails/{id}: tenant-scoped lookup, full
 // resource including html/text while the message is in flight
 // (re-derived from FileStore's raw MIME; see email.go's doc on why the
 // list endpoint does not do this). After delivery ends only the receipt
 // remains and content_deleted is true.
-func (h *emailHandler) handleGet(w http.ResponseWriter, r *http.Request) {
+func (h *EmailHandler) HandleGet(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
 	tenantID := httpx.TenantFromContext(r.Context())
 
-	msg, err := h.db.GetMessage(r.Context(), tenantID, id)
+	msg, err := h.DB.GetMessage(r.Context(), tenantID, id)
 	if err != nil {
 		if errors.Is(err, database.ErrNotFound) {
 			httpx.WriteError(w, r, httpx.NewError(httpx.ErrNotFoundType, "email_not_found", "no email found with that id"))
@@ -492,7 +492,7 @@ func (h *emailHandler) handleGet(w http.ResponseWriter, r *http.Request) {
 		httpx.WriteError(w, r, httpx.NewError(httpx.ErrInternal, "internal_error", "failed to load email"))
 		return
 	}
-	recipients, err := h.db.ListRecipients(r.Context(), msg.ID)
+	recipients, err := h.DB.ListRecipients(r.Context(), msg.ID)
 	if err != nil {
 		httpx.WriteError(w, r, httpx.NewError(httpx.ErrInternal, "internal_error", "failed to load recipients"))
 		return
@@ -518,9 +518,9 @@ func (h *emailHandler) handleGet(w http.ResponseWriter, r *http.Request) {
 	httpx.WriteJSON(w, http.StatusOK, resource)
 }
 
-// handleList implements GET /v1/emails: tenant-scoped, cursor-paginated,
+// HandleList implements GET /v1/emails: tenant-scoped, cursor-paginated,
 // optionally filtered by status. See email_types.go for cursor encoding.
-func (h *emailHandler) handleList(w http.ResponseWriter, r *http.Request) {
+func (h *EmailHandler) HandleList(w http.ResponseWriter, r *http.Request) {
 	tenantID := httpx.TenantFromContext(r.Context())
 	q := r.URL.Query()
 
@@ -554,13 +554,13 @@ func (h *emailHandler) handleList(w http.ResponseWriter, r *http.Request) {
 		status = &s
 	}
 
-	rows, err := h.db.ListMessages(r.Context(), tenantID, status, limit, after)
+	rows, err := h.DB.ListMessages(r.Context(), tenantID, status, limit, after)
 	if err != nil {
 		httpx.WriteError(w, r, httpx.NewError(httpx.ErrInternal, "internal_error", "failed to list emails"))
 		return
 	}
 
-	resp := emailList{Data: make([]email, 0, len(rows))}
+	resp := EmailList{Data: make([]Email, 0, len(rows))}
 	for _, msg := range rows {
 		resp.Data = append(resp.Data, emailFromRow(msg, nil))
 	}
@@ -584,21 +584,21 @@ func (h *emailHandler) handleList(w http.ResponseWriter, r *http.Request) {
 // is signed here is exactly what is stored, queued and transmitted. A domain
 // with an active DKIM key must sign; any key failure refuses the message rather
 // than sending it unsigned. No key means DKIM is not set up for the domain.
-func (h *emailHandler) authorizeAndSign(ctx context.Context, tenantID, envelopeFrom, raw string) (fromDomain, signed string, apiErr *httpx.APIError) {
+func (h *EmailHandler) authorizeAndSign(ctx context.Context, tenantID, envelopeFrom, raw string) (fromDomain, signed string, apiErr *httpx.APIError) {
 	fromDomain, err := maildomain.FromDomain(envelopeFrom)
 	if err != nil {
 		return "", "", httpx.NewError(httpx.ErrValidation, "invalid_from", "the From address does not have a valid domain")
 	}
-	if _, err := h.db.VerifiedSenderDomain(ctx, tenantID, fromDomain); err != nil {
+	if _, err := h.DB.VerifiedSenderDomain(ctx, tenantID, fromDomain); err != nil {
 		if errors.Is(err, database.ErrNotFound) {
 			return "", "", httpx.NewError(httpx.ErrForbidden, "from_domain_not_authorized", "the From domain is not a verified domain of this account")
 		}
 		return "", "", httpx.NewError(httpx.ErrInternal, "internal_error", "failed to authorize sender")
 	}
-	if h.dkim == nil {
+	if h.DKIM == nil {
 		return fromDomain, raw, nil
 	}
-	out, _, serr := h.dkim.SignMessage(ctx, tenantID, fromDomain, []byte(raw))
+	out, _, serr := h.DKIM.SignMessage(ctx, tenantID, fromDomain, []byte(raw))
 	if serr != nil {
 		return "", "", httpx.NewError(httpx.ErrTemporarilyUnavailable, "dkim_signing_unavailable", "message signing is unavailable for this domain right now; retry later")
 	}

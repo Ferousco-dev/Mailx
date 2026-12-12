@@ -9,6 +9,8 @@ import (
 	"net/http/httptest"
 	"testing"
 
+	"github.com/Ferousco-dev/mailx/internal/api/emails"
+
 	"github.com/Ferousco-dev/mailx/internal/api/feedbackapi"
 
 	"github.com/Ferousco-dev/mailx/internal/auth"
@@ -38,7 +40,7 @@ func TestFeedbackIngestRequiresAuth(t *testing.T) {
 	db := newTestDB(t)
 	corr, _ := feedback.NewCorrelator([]byte("01234567890123456789012345678901"))
 	fh := &feedbackapi.FeedbackHandler{DB: db, Correlator: corr, IngestToken: "secret-token"}
-	mux := newMux(newEmailHandler(db, mustStore(t)), auth.NewService(db, nil), func() error { return nil }, routeServices{feedback: fh})
+	mux := newMux(emails.NewEmailHandler(db, mustStore(t)), auth.NewService(db, nil), func() error { return nil }, routeServices{feedback: fh})
 
 	rec := httptest.NewRecorder()
 	req := httptest.NewRequest("POST", "/internal/feedback", bytes.NewReader([]byte(`{}`)))
@@ -61,7 +63,7 @@ func TestFeedbackIngestBounceProcessesAndSuppresses(t *testing.T) {
 	tn := newTestTenant(t, db)
 	msg := newFeedbackMessage(t, db, tn.ID)
 	fh := &feedbackapi.FeedbackHandler{DB: db, IngestToken: "secret-token"}
-	mux := newMux(newEmailHandler(db, mustStore(t)), auth.NewService(db, nil), func() error { return nil }, routeServices{feedback: fh})
+	mux := newMux(emails.NewEmailHandler(db, mustStore(t)), auth.NewService(db, nil), func() error { return nil }, routeServices{feedback: fh})
 
 	raw := dsnMessageForAPITest("bob@example.com")
 	body, _ := json.Marshal(map[string]any{
@@ -84,7 +86,7 @@ func TestFeedbackIngestBounceProcessesAndSuppresses(t *testing.T) {
 func TestFeedbackIngestUnresolvableCorrelation(t *testing.T) {
 	db := newTestDB(t)
 	fh := &feedbackapi.FeedbackHandler{DB: db, IngestToken: "secret-token"}
-	mux := newMux(newEmailHandler(db, mustStore(t)), auth.NewService(db, nil), func() error { return nil }, routeServices{feedback: fh})
+	mux := newMux(emails.NewEmailHandler(db, mustStore(t)), auth.NewService(db, nil), func() error { return nil }, routeServices{feedback: fh})
 
 	body, _ := json.Marshal(map[string]any{"type": "dsn"})
 	req := httptest.NewRequest("POST", "/internal/feedback", bytes.NewReader(body))
@@ -102,7 +104,7 @@ func TestFeedbackIngestCrossTenantCannotForgeMessageID(t *testing.T) {
 	b := newTestTenant(t, db)
 	msgA := newFeedbackMessage(t, db, a.ID)
 	fh := &feedbackapi.FeedbackHandler{DB: db, IngestToken: "secret-token"}
-	mux := newMux(newEmailHandler(db, mustStore(t)), auth.NewService(db, nil), func() error { return nil }, routeServices{feedback: fh})
+	mux := newMux(emails.NewEmailHandler(db, mustStore(t)), auth.NewService(db, nil), func() error { return nil }, routeServices{feedback: fh})
 
 	raw := dsnMessageForAPITest("bob@example.com")
 	body, _ := json.Marshal(map[string]any{"type": "dsn", "message_id": msgA.ID, "raw": base64.StdEncoding.EncodeToString(raw)})

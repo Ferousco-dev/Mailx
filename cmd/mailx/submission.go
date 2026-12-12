@@ -6,11 +6,12 @@ import (
 	"os"
 	"strings"
 
+	"github.com/Ferousco-dev/mailx/internal/api/emails"
+
 	"github.com/Ferousco-dev/mailx/internal/api/limits"
 
 	stdmail "net/mail"
 
-	"github.com/Ferousco-dev/mailx/internal/api"
 	"github.com/Ferousco-dev/mailx/internal/auth"
 	"github.com/Ferousco-dev/mailx/internal/database"
 	"github.com/Ferousco-dev/mailx/internal/dkim"
@@ -100,7 +101,7 @@ func runSubmissionReceiver(ctx context.Context, db *database.DB, store *storage.
 	}
 	o.Log.Info("submission_listening", "addr", addr)
 
-	acceptor := api.NewSubmissionAcceptor(db, store, dkimSvc, abuse, msgDomain)
+	acceptor := emails.NewSubmissionAcceptor(db, store, dkimSvc, abuse, msgDomain)
 	cfg := o.smtpConfig()
 	cfg.RequireAuth = true
 	cfg.Authenticator = func(_, pass string) (string, bool) {

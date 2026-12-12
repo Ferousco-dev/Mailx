@@ -9,6 +9,8 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/Ferousco-dev/mailx/internal/api/emails"
+
 	"github.com/Ferousco-dev/mailx/internal/api/senders"
 
 	"github.com/Ferousco-dev/mailx/internal/auth"
@@ -46,7 +48,7 @@ func setupDomainAPI(t *testing.T, scopes []string, resolver *domainTXTResolver) 
 	if err != nil {
 		t.Fatal(err)
 	}
-	h := newEmailHandler(db, mustStore(t))
+	h := emails.NewEmailHandler(db, mustStore(t))
 	service := maildomain.NewService(db, resolver)
 	mux := newMux(h, authSvc, func() error { return nil }, routeServices{domains: service})
 	return authInjector{next: mux, token: key.Raw}, db, tenant, key.Raw
@@ -200,7 +202,7 @@ func TestCrossTenantPendingClaimAndIsolation(t *testing.T) {
 	scopes := []string{string(auth.ScopeDomainsRead), string(auth.ScopeDomainsWrite)}
 	keyA, _, _ := authSvc.Create(context.Background(), a.ID, "a", scopes, nil)
 	keyB, _, _ := authSvc.Create(context.Background(), b.ID, "b", scopes, nil)
-	h := newEmailHandler(db, mustStore(t))
+	h := emails.NewEmailHandler(db, mustStore(t))
 	mux := newMux(h, authSvc, func() error { return nil }, routeServices{domains: maildomain.NewService(db, resolver)})
 	aMux := authInjector{next: mux, token: keyA.Raw}
 	bMux := authInjector{next: mux, token: keyB.Raw}

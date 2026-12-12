@@ -1,4 +1,4 @@
-package api
+package emails
 
 import (
 	"context"
@@ -10,14 +10,14 @@ import (
 	"github.com/Ferousco-dev/mailx/internal/storage"
 )
 
-type SubmissionAcceptor struct{ h *emailHandler }
+type SubmissionAcceptor struct{ h *EmailHandler }
 
 func NewSubmissionAcceptor(db *database.DB, store *storage.FileStore, dkimSvc *dkim.Service, abuse *limits.AbuseControls, msgDomain string) *SubmissionAcceptor {
-	h := newEmailHandler(db, store)
-	h.dkim = dkimSvc
-	h.abuse = abuse
+	h := NewEmailHandler(db, store)
+	h.DKIM = dkimSvc
+	h.Abuse = abuse
 	if msgDomain != "" {
-		h.msgDomain = msgDomain
+		h.MsgDomain = msgDomain
 	}
 	return &SubmissionAcceptor{h: h}
 }

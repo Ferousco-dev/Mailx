@@ -1,4 +1,4 @@
-package api
+package emails
 
 import (
 	"context"
@@ -65,17 +65,17 @@ type batchErrorBody struct {
 // submitted. Exactly one of Email/Error is set.
 type batchItemResult struct {
 	Index int             `json:"index"`
-	Email *email          `json:"email,omitempty"`
+	Email *Email          `json:"email,omitempty"`
 	Error *batchErrorBody `json:"error,omitempty"`
 }
 
-type batchSendResponse struct {
+type BatchSendResponse struct {
 	Data     []batchItemResult `json:"data"`
 	Accepted int               `json:"accepted"`
 	Rejected int               `json:"rejected"`
 }
 
-// handleSendBatch implements POST /v1/emails/batch: N independent emails
+// HandleSendBatch implements POST /v1/emails/batch: N independent emails
 // (distinct recipients/content each) accepted in one call. It is NOT
 // v0.36 Broadcasts (one template fanned out to one audience) — every item
 // here goes through the EXACT same per-message acceptance pipeline
@@ -91,7 +91,7 @@ type batchSendResponse struct {
 // its siblings. Every item — good or bad — gets exactly one result in the
 // response, in request order, so a client can correlate index -> outcome
 // without any ambiguity.
-func (h *emailHandler) handleSendBatch(w http.ResponseWriter, r *http.Request) {
+func (h *EmailHandler) HandleSendBatch(w http.ResponseWriter, r *http.Request) {
 	if !httpx.AcceptsJSONContentType(r.Header.Get("Content-Type")) {
 		httpx.WriteError(w, r, httpx.NewError(httpx.ErrUnsupportedMediaType, "unsupported_media_type", "Content-Type must be application/json"))
 		return
@@ -134,26 +134,26 @@ func (h *emailHandler) handleSendBatch(w http.ResponseWriter, r *http.Request) {
 	// runs — a refusal here rejects the whole batch (429) with zero items
 	// processed, exactly like any other abuse-control refusal in this
 	// package.
-	if extra := len(req.Emails) - 1; extra > 0 && h.abuse != nil && h.abuse.Limiter != nil {
+	if extra := len(req.Emails) - 1; extra > 0 && h.Abuse != nil && h.Abuse.Limiter != nil {
 		keyID := httpx.APIKeyIDFromContext(r.Context())
-		p := h.abuse.Policy
-		dec, err := h.abuse.Limiter.Allow(r.Context(),
-			ratelimit.Bucket{Key: h.abuse.Limiter.TenantRequestKey(tenantID), Rate: p.TenantRequestRate, Burst: p.TenantRequestBurst, Cost: extra},
-			ratelimit.Bucket{Key: h.abuse.Limiter.APIKeyGuardKey(tenantID, keyID), Rate: p.KeyRequestRate, Burst: p.KeyRequestBurst, Cost: extra},
+		p := h.Abuse.Policy
+		dec, err := h.Abuse.Limiter.Allow(r.Context(),
+			ratelimit.Bucket{Key: h.Abuse.Limiter.TenantRequestKey(tenantID), Rate: p.TenantRequestRate, Burst: p.TenantRequestBurst, Cost: extra},
+			ratelimit.Bucket{Key: h.Abuse.Limiter.APIKeyGuardKey(tenantID, keyID), Rate: p.KeyRequestRate, Burst: p.KeyRequestBurst, Cost: extra},
 		)
 		switch {
 		case err != nil:
-			h.abuse.Metrics.AbuseDecision("request", "unavailable")
+			h.Abuse.Metrics.AbuseDecision("request", "unavailable")
 			e := httpx.NewError(httpx.ErrTemporarilyUnavailable, "rate_limiter_unavailable", "request limiting is temporarily unavailable; retry later")
 			e.RetryAfter = limits.UnavailableRetryAfter
 			httpx.WriteError(w, r, e)
 			return
 		case dec.Impossible:
-			h.abuse.Metrics.AbuseDecision("request", "impossible")
+			h.Abuse.Metrics.AbuseDecision("request", "impossible")
 			httpx.WriteError(w, r, httpx.NewError(httpx.ErrValidation, "batch_too_large", "this batch is larger than the account's request burst allows"))
 			return
 		case !dec.Allowed:
-			h.abuse.Metrics.AbuseDecision("request", "limited")
+			h.Abuse.Metrics.AbuseDecision("request", "limited")
 			code, msg := "tenant_rate_limited", "this account has sent too many requests; retry after the interval in Retry-After"
 			if dec.Denied == 1 {
 				code, msg = "api_key_rate_limited", "this API key has sent too many requests; retry after the interval in Retry-After"
@@ -163,7 +163,7 @@ func (h *emailHandler) handleSendBatch(w http.ResponseWriter, r *http.Request) {
 			httpx.WriteError(w, r, e)
 			return
 		default:
-			h.abuse.Metrics.AbuseDecision("request", "allowed")
+			h.Abuse.Metrics.AbuseDecision("request", "allowed")
 		}
 	}
 
@@ -176,7 +176,7 @@ func (h *emailHandler) handleSendBatch(w http.ResponseWriter, r *http.Request) {
 	// normal context-cancellation paths already used everywhere else in
 	// this codebase, rather than the request's OWN context (which stays
 	// live until the handler returns) hiding the timeout entirely.
-	budget := h.batchBudget
+	budget := h.BatchBudget
 	if budget <= 0 {
 		budget = batchProcessingBudget
 	}
@@ -210,5 +210,5 @@ func (h *emailHandler) handleSendBatch(w http.ResponseWriter, r *http.Request) {
 		accepted++
 	}
 
-	httpx.WriteJSON(w, http.StatusAccepted, batchSendResponse{Data: results, Accepted: accepted, Rejected: rejected})
+	httpx.WriteJSON(w, http.StatusAccepted, BatchSendResponse{Data: results, Accepted: accepted, Rejected: rejected})
 }

@@ -10,6 +10,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Ferousco-dev/mailx/internal/api/emails"
+
 	"github.com/Ferousco-dev/mailx/internal/api/subscriptions"
 
 	"github.com/Ferousco-dev/mailx/internal/auth"
@@ -163,7 +165,7 @@ func newRenewalFixture(t *testing.T, withBox bool) *renewalFixture {
 		}
 		cfg.AuthBox = box
 	}
-	mux := newMux(newEmailHandler(db, store), auth.NewService(db, nil), func() error { return nil },
+	mux := newMux(emails.NewEmailHandler(db, store), auth.NewService(db, nil), func() error { return nil },
 		routeServices{humanAuth: svc, billing: cfg})
 	mailer := &captureMailer{}
 	f := &renewalFixture{db: db, svc: svc, cfg: cfg, mux: mux, fc: fc, mailer: mailer, renewer: subscriptions.NewRenewer(db, cfg, mailer, nil)}

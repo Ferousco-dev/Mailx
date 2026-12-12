@@ -13,6 +13,8 @@ import (
 	"sync"
 	"time"
 
+	"github.com/Ferousco-dev/mailx/internal/api/emails"
+
 	"github.com/Ferousco-dev/mailx/internal/api/subscriptions"
 
 	"github.com/Ferousco-dev/mailx/cmd/mailx/internal/config"
@@ -126,7 +128,7 @@ func runFull() error {
 		return err
 	}
 	humanAuthOpts := []humanauth.Option{humanauth.WithDashboardBaseURL(dashboardBaseURL())}
-	mailer := buildSystemMailer(api.NewSubmissionAcceptor(db, store, dkimSvc, abuse.APIControls(o.Obs), ident.Name()))
+	mailer := buildSystemMailer(emails.NewSubmissionAcceptor(db, store, dkimSvc, abuse.APIControls(o.Obs), ident.Name()))
 	if mailer != nil {
 		humanAuthOpts = append(humanAuthOpts, humanauth.WithMailer(mailer))
 	} else {

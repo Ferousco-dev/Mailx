@@ -1,4 +1,4 @@
-package api
+package emails
 
 import (
 	"regexp"
@@ -12,8 +12,8 @@ import (
 // silently leave single-quoted links untracked.
 var hrefPattern = regexp.MustCompile(`(?i)href\s*=\s*(?:"(https?://[^"]+)"|'(https?://[^']+)')`)
 
-func (h *emailHandler) injectTracking(tenantID, messageID, recipient, html string, trackOpens, trackClicks bool) (string, error) {
-	if html == "" || h.trackingSecret == nil || h.trackingBaseURL == "" {
+func (h *EmailHandler) InjectTracking(tenantID, messageID, recipient, html string, trackOpens, trackClicks bool) (string, error) {
+	if html == "" || h.TrackingSecret == nil || h.TrackingBaseURL == "" {
 		return html, nil
 	}
 	out := html
@@ -31,23 +31,23 @@ func (h *emailHandler) injectTracking(tenantID, messageID, recipient, html strin
 			if strings.Contains(strings.ToLower(url), "unsubscribe") {
 				return m
 			}
-			token, err := tracking.Sign(h.trackingSecret, tracking.Payload{TenantID: tenantID, MessageID: messageID, Recipient: recipient, URL: url})
+			token, err := tracking.Sign(h.TrackingSecret, tracking.Payload{TenantID: tenantID, MessageID: messageID, Recipient: recipient, URL: url})
 			if err != nil {
 				rewriteErr = err
 				return m
 			}
-			return `href="` + h.trackingBaseURL + "/track/click/" + token + `"`
+			return `href="` + h.TrackingBaseURL + "/track/click/" + token + `"`
 		})
 		if rewriteErr != nil {
 			return "", rewriteErr
 		}
 	}
 	if trackOpens {
-		token, err := tracking.Sign(h.trackingSecret, tracking.Payload{TenantID: tenantID, MessageID: messageID, Recipient: recipient})
+		token, err := tracking.Sign(h.TrackingSecret, tracking.Payload{TenantID: tenantID, MessageID: messageID, Recipient: recipient})
 		if err != nil {
 			return "", err
 		}
-		pixel := `<img src="` + h.trackingBaseURL + "/track/open/" + token + `" width="1" height="1" alt="" style="display:none">`
+		pixel := `<img src="` + h.TrackingBaseURL + "/track/open/" + token + `" width="1" height="1" alt="" style="display:none">`
 		if idx := strings.LastIndex(strings.ToLower(out), "</body>"); idx >= 0 {
 			out = out[:idx] + pixel + out[idx:]
 		} else {

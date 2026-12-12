@@ -11,6 +11,8 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/Ferousco-dev/mailx/internal/api/emails"
+
 	"github.com/Ferousco-dev/mailx/internal/api/httpx"
 
 	"github.com/Ferousco-dev/mailx/internal/auth"
@@ -68,7 +70,7 @@ func newObservedAPI(t *testing.T, readiness func() error) observedAPI {
 	if err != nil {
 		t.Fatal(err)
 	}
-	mux := newMux(newEmailHandler(db, store), authSvc, readiness)
+	mux := newMux(emails.NewEmailHandler(db, store), authSvc, readiness)
 	h := httpx.Chain(mux, httpx.WithRequestIDMiddleware(logger, metrics), httpx.WithRecoverMiddleware(logger), httpx.LimitBody)
 	return observedAPI{h, logs, metrics, gen.Raw, tenant}
 }

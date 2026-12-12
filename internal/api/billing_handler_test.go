@@ -13,6 +13,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Ferousco-dev/mailx/internal/api/emails"
+
 	"github.com/Ferousco-dev/mailx/internal/api/subscriptions"
 
 	"github.com/Ferousco-dev/mailx/internal/api/httpx"
@@ -74,7 +76,7 @@ func newBillingAPI(t *testing.T) billingAPI {
 		t.Fatal(err)
 	}
 	db.EnablePlanEnforcement()
-	mux := newMux(newEmailHandler(db, store), auth.NewService(db, nil), func() error { return nil },
+	mux := newMux(emails.NewEmailHandler(db, store), auth.NewService(db, nil), func() error { return nil },
 		routeServices{humanAuth: svc, billing: &subscriptions.BillingConfig{Paystack: ps}})
 	return billingAPI{mux: mux, db: db, svc: svc, ps: ps, fp: fp}
 }

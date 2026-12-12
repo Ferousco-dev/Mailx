@@ -8,6 +8,8 @@ import (
 	"net/http"
 	"time"
 
+	"github.com/Ferousco-dev/mailx/internal/api/emails"
+
 	"github.com/Ferousco-dev/mailx/internal/api/feedbackapi"
 
 	"github.com/Ferousco-dev/mailx/internal/api/tracker"
@@ -136,9 +138,9 @@ func NewServer(cfg Config) (*Server, error) {
 	if err := cfg.validate(); err != nil {
 		return nil, err
 	}
-	h := newEmailHandler(cfg.DB, cfg.Store)
+	h := emails.NewEmailHandler(cfg.DB, cfg.Store)
 	if cfg.MessageIDDomain != "" {
-		h.msgDomain = cfg.MessageIDDomain
+		h.MsgDomain = cfg.MessageIDDomain
 	}
 	resolver := cfg.DomainResolver
 	if resolver == nil {
@@ -150,9 +152,9 @@ func NewServer(cfg Config) (*Server, error) {
 		defer cancel()
 		return cfg.Ready(ctx)
 	}
-	h.abuse = cfg.Abuse
-	h.trackingSecret = cfg.TrackingSecret
-	h.trackingBaseURL = cfg.TrackingBaseURL
+	h.Abuse = cfg.Abuse
+	h.TrackingSecret = cfg.TrackingSecret
+	h.TrackingBaseURL = cfg.TrackingBaseURL
 	var fbHandler *feedbackapi.FeedbackHandler
 	if cfg.Feedback != nil {
 		fbHandler = &feedbackapi.FeedbackHandler{DB: cfg.DB, Correlator: cfg.Feedback.Correlator, IngestToken: cfg.Feedback.IngestToken, Now: func() time.Time { return time.Now().UTC() }}

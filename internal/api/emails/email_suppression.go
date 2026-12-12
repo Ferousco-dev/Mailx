@@ -1,4 +1,4 @@
-package api
+package emails
 
 import (
 	"context"
@@ -20,7 +20,7 @@ import (
 // It returns the number of recipients that will actually be delivered (not
 // suppressed): the recipient rate limit charges exactly that number, so a
 // suppressed address costs the sender nothing.
-func (h *emailHandler) checkRecipientsForAcceptance(ctx context.Context, tenantID string, envelope []string) (deliverable int, apiErr *httpx.APIError) {
+func (h *EmailHandler) checkRecipientsForAcceptance(ctx context.Context, tenantID string, envelope []string) (deliverable int, apiErr *httpx.APIError) {
 	keys := make([]string, 0, len(envelope))
 	for _, rcpt := range envelope {
 		k, err := suppression.Normalize(rcpt)
@@ -29,7 +29,7 @@ func (h *emailHandler) checkRecipientsForAcceptance(ctx context.Context, tenantI
 		}
 		keys = append(keys, k)
 	}
-	suppressed, err := h.db.SuppressedForTenant(ctx, tenantID, keys)
+	suppressed, err := h.DB.SuppressedForTenant(ctx, tenantID, keys)
 	if err != nil {
 		return 0, httpx.NewError(httpx.ErrInternal, "internal_error", "failed to check recipient suppression")
 	}

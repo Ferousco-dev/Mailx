@@ -17,6 +17,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Ferousco-dev/mailx/internal/api/emails"
+
 	"github.com/Ferousco-dev/mailx/internal/api/limits"
 
 	"github.com/Ferousco-dev/mailx/internal/api/httpx"
@@ -101,9 +103,9 @@ func newAbuseRig(t *testing.T, p ratelimit.Policy) *abuseRig {
 		t.Fatal(err)
 	}
 	authSvc := auth.NewService(db, nil)
-	eh := newEmailHandler(db, store)
+	eh := emails.NewEmailHandler(db, store)
 	ac := &limits.AbuseControls{Limiter: lim, Policy: p}
-	eh.abuse = ac
+	eh.Abuse = ac
 	mux := newMux(eh, authSvc, func() error { return nil }, routeServices{abuse: ac})
 	return &abuseRig{t: t, db: db, mux: mux, auth: authSvc, limit: lim, now: &now, domains: map[string]string{}}
 }

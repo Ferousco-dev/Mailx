@@ -7,6 +7,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Ferousco-dev/mailx/internal/api/emails"
+
 	"github.com/Ferousco-dev/mailx/internal/api/senders"
 
 	"github.com/Ferousco-dev/mailx/internal/auth"
@@ -54,7 +56,7 @@ func newBIMITestAPI(t *testing.T, dnsAnswer func(name string) ([]string, error),
 		t.Fatal(err)
 	}
 	authSvc := auth.NewService(db, nil)
-	eh := newEmailHandler(db, store)
+	eh := emails.NewEmailHandler(db, store)
 	mux := newMux(eh, authSvc, func() error { return nil }, routeServices{bimi: svc})
 	return &bimiTestAPI{t: t, db: db, authSvc: authSvc, mux: mux}
 }
