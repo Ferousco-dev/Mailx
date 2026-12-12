@@ -245,7 +245,7 @@ func (c *Client) ListDomains(ctx context.Context) ([]Domain, error) {
 		}
 		cursor = *p.NextCursor
 	}
-	return all, nil
+	return nil, fmt.Errorf("more than %d domains; the CLI stops listing there", len(all))
 }
 
 // VerifyDomain asks the server to check the domain's DNS now.

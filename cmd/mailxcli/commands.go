@@ -11,6 +11,7 @@ import (
 	"net/url"
 	"os"
 	"os/exec"
+	"sort"
 	"strings"
 	"text/tabwriter"
 	"time"
@@ -72,7 +73,7 @@ func (a app) login(ctx context.Context, args []string) error {
 		}
 		cfg.APIURL = strings.TrimRight(*apiURL, "/")
 	}
-	key, err := a.readSecret("Paste your MailX API key: ")
+	key, err := a.readSecret(ctx, "Paste your MailX API key: ")
 	if err != nil {
 		return err
 	}
@@ -170,6 +171,9 @@ func (a app) send(ctx context.Context, args []string) error {
 	if help, err := parse(fs, args); help || err != nil {
 		return err
 	}
+	if fs.NArg() > 0 {
+		return usageError(fmt.Sprintf("unexpected %q: put quotes around values with spaces, like --text \"hello world\"", fs.Arg(0)))
+	}
 	if *htmlFile != "" {
 		if req.HTML != "" {
 			return usageError("use --html or --html-file, not both")
@@ -212,6 +216,9 @@ func (a app) logs(ctx context.Context, args []string) error {
 	if help, err := parse(fs, args); help || err != nil {
 		return err
 	}
+	if fs.NArg() > 0 {
+		return usageError(fmt.Sprintf("unexpected %q", fs.Arg(0)))
+	}
 	if *limit < 1 || *limit > 100 {
 		return usageError("--limit must be between 1 and 100")
 	}
@@ -250,16 +257,24 @@ func (a app) logs(ctx context.Context, args []string) error {
 // the CLI page through the whole log.
 const followPages = 5
 
+// followOverlap is how far behind the newest event each check looks again.
+// An event's time is set when its database transaction starts, so one that
+// commits a little late can appear behind events already shown; re-reading
+// this window and skipping ids already printed catches it.
+const followOverlap = 30 * time.Second
+
+// follower remembers which recent events were already printed.
+type follower struct {
+	c      *client.Client
+	seen   map[string]time.Time
+	newest time.Time
+}
+
 func (a app) follow(ctx context.Context, c *client.Client, interval time.Duration) error {
-	// Start from now: remember the newest event and print only what comes after.
-	first, err := c.ListEvents(ctx, 1, "")
-	if err != nil {
+	f := &follower{c: c, seen: map[string]time.Time{}}
+	// Start from now: remember what is already in the window, print nothing.
+	if _, _, err := f.check(ctx); err != nil {
 		return err
-	}
-	var markID string
-	var markAt time.Time
-	if len(first.Data) > 0 {
-		markID, markAt = first.Data[0].ID, first.Data[0].CreatedAt
 	}
 	fmt.Fprintln(a.stdout, "Watching for delivery results. Press Ctrl+C to stop.")
 	t := time.NewTicker(interval)
@@ -270,7 +285,7 @@ func (a app) follow(ctx context.Context, c *client.Client, interval time.Duratio
 			return nil
 		case <-t.C:
 		}
-		fresh, complete, err := newEvents(ctx, c, markID, markAt)
+		fresh, complete, err := f.check(ctx)
 		switch {
 		case ctx.Err() != nil:
 			return nil
@@ -283,38 +298,67 @@ func (a app) follow(ctx context.Context, c *client.Client, interval time.Duratio
 		if !complete {
 			fmt.Fprintln(a.stdout, "Many results arrived at once; some are not shown. Run `mailx logs` to see them.")
 		}
-		for i := len(fresh) - 1; i >= 0; i-- { // oldest first
-			e := fresh[i]
+		for _, e := range fresh {
 			fmt.Fprintf(a.stdout, "%s  %-10s  %s\n", e.CreatedAt.Local().Format("15:04:05"), strings.TrimPrefix(e.Type, "email."), e.Data.EmailID)
-		}
-		if len(fresh) > 0 {
-			markID, markAt = fresh[0].ID, fresh[0].CreatedAt
 		}
 	}
 }
 
-// newEvents returns events newer than the mark, newest first. complete is
-// false when it stopped at the page cap before reaching the mark.
-func newEvents(ctx context.Context, c *client.Client, markID string, markAt time.Time) ([]client.Event, bool, error) {
-	var out []client.Event
+// check reads events back to followOverlap before the newest one seen and
+// returns those not printed before, oldest first. complete is false when
+// the page cap stopped it while unseen events were still coming.
+func (f *follower) check(ctx context.Context) ([]client.Event, bool, error) {
+	var cutoff time.Time
+	if !f.newest.IsZero() {
+		cutoff = f.newest.Add(-followOverlap)
+	}
+	var fresh []client.Event
 	cursor := ""
+	complete := false
 	for range followPages {
-		page, err := c.ListEvents(ctx, 100, cursor)
+		page, err := f.c.ListEvents(ctx, 100, cursor)
 		if err != nil {
 			return nil, false, err
 		}
-		for _, e := range page.Data {
-			if markID != "" && (e.ID == markID || e.CreatedAt.Before(markAt)) {
-				return out, true, nil
-			}
-			out = append(out, e)
+		if cutoff.IsZero() && len(page.Data) > 0 {
+			// First look: the window is measured from the newest event now.
+			cutoff = page.Data[0].CreatedAt.Add(-followOverlap)
 		}
-		if page.NextCursor == nil || *page.NextCursor == "" {
-			return out, true, nil
+		reachedCutoff := false
+		for _, e := range page.Data {
+			if e.CreatedAt.Before(cutoff) {
+				reachedCutoff = true
+				break
+			}
+			if _, ok := f.seen[e.ID]; !ok {
+				fresh = append(fresh, e)
+			}
+		}
+		if reachedCutoff || page.NextCursor == nil || *page.NextCursor == "" {
+			complete = true
+			break
 		}
 		cursor = *page.NextCursor
 	}
-	return out, false, nil
+	for _, e := range fresh {
+		f.seen[e.ID] = e.CreatedAt
+		if e.CreatedAt.After(f.newest) {
+			f.newest = e.CreatedAt
+		}
+	}
+	prune := f.newest.Add(-2 * followOverlap)
+	for id, at := range f.seen {
+		if at.Before(prune) {
+			delete(f.seen, id)
+		}
+	}
+	sort.SliceStable(fresh, func(i, j int) bool {
+		if !fresh[i].CreatedAt.Equal(fresh[j].CreatedAt) {
+			return fresh[i].CreatedAt.Before(fresh[j].CreatedAt)
+		}
+		return fresh[i].ID < fresh[j].ID
+	})
+	return fresh, complete, nil
 }
 
 func shorten(s string, n int) string {
@@ -421,15 +465,15 @@ func (a app) printRecords(rs []client.DNSRecord) {
 
 // readSecretTerminal turns off echo with stty while the key is typed, so it
 // does not stay on screen. Without a terminal (a pipe) it just reads a line.
-func readSecretTerminal(prompt string, in *os.File, out io.Writer) (string, error) {
+func readSecretTerminal(ctx context.Context, prompt string, in *os.File, out io.Writer) (string, error) {
 	fmt.Fprint(out, prompt)
-	isTTY := false
 	if fi, err := in.Stat(); err == nil && fi.Mode()&os.ModeCharDevice != 0 {
 		cmd := exec.Command("stty", "-echo")
 		cmd.Stdin = in
-		isTTY = cmd.Run() == nil
-	}
-	if isTTY {
+		if err := cmd.Run(); err != nil {
+			fmt.Fprintln(out)
+			return "", errors.New("could not hide your typing, so the key was not read. Set MAILX_API_KEY instead")
+		}
 		defer func() {
 			cmd := exec.Command("stty", "echo")
 			cmd.Stdin = in
@@ -437,12 +481,27 @@ func readSecretTerminal(prompt string, in *os.File, out io.Writer) (string, erro
 			fmt.Fprintln(out)
 		}()
 	}
-	line, err := bufio.NewReader(in).ReadString('\n')
-	if err != nil && !(errors.Is(err, io.EOF) && line != "") {
-		if errors.Is(err, io.EOF) {
-			return "", errors.New("no key entered")
-		}
-		return "", err
+	type result struct {
+		line string
+		err  error
 	}
-	return line, nil
+	got := make(chan result, 1)
+	go func() {
+		line, err := bufio.NewReader(in).ReadString('\n')
+		got <- result{line, err}
+	}()
+	select {
+	case <-ctx.Done():
+		// The read stays blocked, but the deferred stty restores echo now
+		// and the process exits right after.
+		return "", ctx.Err()
+	case r := <-got:
+		if r.err != nil && !(errors.Is(r.err, io.EOF) && r.line != "") {
+			if errors.Is(r.err, io.EOF) {
+				return "", errors.New("no key entered")
+			}
+			return "", r.err
+		}
+		return r.line, nil
+	}
 }

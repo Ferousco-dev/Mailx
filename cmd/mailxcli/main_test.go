@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -123,7 +124,7 @@ func (r *rig) signedIn() *rig { r.env["MAILX_API_KEY"] = r.srv.key; return r }
 func (r *rig) run(ctx context.Context, args ...string) int {
 	a := app{
 		env: func(k string) string { return r.env[k] }, stdin: strings.NewReader(""), stdout: r.out, stderr: r.errOut,
-		readSecret: func(string) (string, error) { return r.secret + "\n", nil },
+		readSecret: func(context.Context, string) (string, error) { return r.secret + "\n", nil },
 	}
 	return a.run(ctx, args)
 }
@@ -203,6 +204,8 @@ func TestSendNeedsFromToAndBody(t *testing.T) {
 		{"send", "--to", "b@example.com", "--text", "x"},
 		{"send", "--from", "a@example.com", "--text", "x"},
 		{"send", "--from", "a@example.com", "--to", "b@example.com"},
+		// unquoted body: Go stops at "world", which would drop --subject
+		{"send", "--from", "a@example.com", "--to", "b@example.com", "--text", "hello", "world", "--subject", "Important"},
 	} {
 		r := newRig(t).signedIn()
 		if code := r.run(context.Background(), args...); code != 2 {
@@ -256,6 +259,33 @@ func TestFollowPrintsOnlyNewEventsOnceOldestFirst(t *testing.T) {
 	}
 }
 
+// An event whose transaction started earlier but committed later shows up
+// behind one already printed; follow must still print it, once.
+func TestFollowPrintsEventThatCommitsLate(t *testing.T) {
+	r := newRig(t).signedIn()
+	base := time.Date(2026, 12, 12, 10, 0, 0, 0, time.UTC)
+	r.srv.addEvent("ev_old", "email.queued", "em_old", base)
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	done := make(chan int)
+	go func() { done <- r.run(ctx, "logs", "--follow", "--interval", "500ms") }()
+
+	waitFor(t, func() bool { return strings.Contains(r.out.String(), "Watching") })
+	r.srv.addEvent("ev_b", "email.delivered", "em_b", base.Add(2*time.Second))
+	waitFor(t, func() bool { return strings.Contains(r.out.String(), "em_b") })
+	// committed after ev_b was shown, but with an earlier time
+	r.srv.addEvent("ev_a", "email.bounced", "em_a", base.Add(1*time.Second))
+	waitFor(t, func() bool { return strings.Contains(r.out.String(), "em_a") })
+	time.Sleep(1200 * time.Millisecond)
+	cancel()
+	<-done
+	out := r.out.String()
+	if strings.Count(out, "em_a") != 1 || strings.Count(out, "em_b") != 1 || strings.Contains(out, "em_old") {
+		t.Errorf("want em_a and em_b once each and no em_old:\n%s", out)
+	}
+}
+
 func TestDomainsAddPrintsRecordsAndVerifyFindsByName(t *testing.T) {
 	r := newRig(t).signedIn()
 	if code := r.run(context.Background(), "domains", "add", "new.example"); code != 0 {
@@ -299,5 +329,43 @@ func waitFor(t *testing.T, ok func() bool) {
 			t.Fatal("timed out waiting")
 		}
 		time.Sleep(20 * time.Millisecond)
+	}
+}
+
+func TestSecretReadStopsOnCancel(t *testing.T) {
+	pr, pw, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pw.Close()
+	defer pr.Close()
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() {
+		_, err := readSecretTerminal(ctx, "key: ", pr, &bytes.Buffer{})
+		done <- err
+	}()
+	cancel()
+	select {
+	case err := <-done:
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("err = %v, want context.Canceled", err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("secret read did not stop when cancelled")
+	}
+}
+
+func TestSecretReadFromPipe(t *testing.T) {
+	pr, pw, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pr.Close()
+	fmt.Fprint(pw, "mx_key\n")
+	pw.Close()
+	got, err := readSecretTerminal(context.Background(), "key: ", pr, &bytes.Buffer{})
+	if err != nil || got != "mx_key\n" {
+		t.Fatalf("got %q, %v", got, err)
 	}
 }

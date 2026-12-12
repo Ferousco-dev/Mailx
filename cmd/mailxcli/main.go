@@ -7,6 +7,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -23,7 +24,7 @@ type app struct {
 	stdout io.Writer
 	stderr io.Writer
 	// readSecret reads a line without echoing it when stdin is a terminal.
-	readSecret func(prompt string) (string, error)
+	readSecret func(ctx context.Context, prompt string) (string, error)
 }
 
 const usage = `MailX: deliver your email, then forget it.
@@ -45,7 +46,9 @@ Settings: MAILX_API_KEY and MAILX_API_URL override the saved values.
 
 func main() {
 	a := app{env: os.Getenv, stdin: os.Stdin, stdout: os.Stdout, stderr: os.Stderr}
-	a.readSecret = func(prompt string) (string, error) { return readSecretTerminal(prompt, os.Stdin, os.Stderr) }
+	a.readSecret = func(ctx context.Context, prompt string) (string, error) {
+		return readSecretTerminal(ctx, prompt, os.Stdin, os.Stderr)
+	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	code := a.run(ctx, os.Args[1:])
 	stop()
@@ -84,6 +87,10 @@ func (a app) run(ctx context.Context, args []string) int {
 	}
 	if err == nil {
 		return 0
+	}
+	if errors.Is(err, context.Canceled) {
+		fmt.Fprintln(a.stderr, "mailx: stopped")
+		return 130
 	}
 	if ue, ok := err.(usageError); ok {
 		fmt.Fprintf(a.stderr, "mailx: %s\n", string(ue))
