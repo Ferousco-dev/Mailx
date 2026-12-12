@@ -377,3 +377,5 @@ User set a new product direction (trust-first, developer-first, CLI-first; `docs
 - `internal/database` left as one package (DEC-255).
 - README: About rewritten for deliver and forget, REST and SMTP named as equal ways to send, architecture diagram gained the content-deletion step, repository map updated. Broadcast state diagram checked against `MarkBroadcastFailed` and left unchanged.
 - Found: `TestMFAVerifyRateLimitedAndOAuthNotConfigured` fails on the pre-refactor code too when run alone (see DEF-031).
+
+- Dependency upgrade (user approved): Go 1.27.2 -> 1.27.5, x/net 0.60.0 -> 0.64.0, x/crypto 0.57.0 -> 0.60.0, x/sync, x/sys, x/text bumped with them. govulncheck: no vulnerabilities found. RSK-050 closed.
