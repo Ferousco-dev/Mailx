@@ -6,6 +6,8 @@ import (
 	"net/http"
 	"time"
 
+	"github.com/Ferousco-dev/mailx/internal/api/blocklist"
+
 	"github.com/Ferousco-dev/mailx/internal/api/docs"
 
 	"github.com/Ferousco-dev/mailx/internal/api/feedbackapi"
@@ -73,9 +75,9 @@ func newMux(h *emailHandler, authSvc authService, readiness func() error, extras
 		h.dkim = extras[0].dkim
 	}
 	dkimHandler := &dkimHandler{service: h.dkim}
-	suppressions := &suppressionHandler{db: h.db}
+	suppressions := &blocklist.SuppressionHandler{DB: h.db}
 	if len(extras) > 0 {
-		suppressions.metrics = extras[0].metrics
+		suppressions.Metrics = extras[0].metrics
 	}
 	spfHandler := &spfHandler{}
 	dmarcHandler := &dmarcHandler{}
@@ -145,10 +147,10 @@ func newMux(h *emailHandler, authSvc authService, readiness func() error, extras
 	v1.HandleFunc("GET /v1/templates/{id}", requireScope(auth.ScopeTemplatesRead)(templates.HandleGet))
 	v1.HandleFunc("PATCH /v1/templates/{id}", requireScope(auth.ScopeTemplatesWrite)(templates.HandleUpdate))
 	v1.HandleFunc("DELETE /v1/templates/{id}", requireScope(auth.ScopeTemplatesWrite)(templates.HandleDelete))
-	v1.HandleFunc("POST /v1/suppressions", requireScope(auth.ScopeSuppressionsWrite)(suppressions.handleCreate))
-	v1.HandleFunc("GET /v1/suppressions", requireScope(auth.ScopeSuppressionsRead)(suppressions.handleList))
-	v1.HandleFunc("GET /v1/suppressions/{id}", requireScope(auth.ScopeSuppressionsRead)(suppressions.handleGet))
-	v1.HandleFunc("DELETE /v1/suppressions/{id}", requireScope(auth.ScopeSuppressionsWrite)(suppressions.handleDelete))
+	v1.HandleFunc("POST /v1/suppressions", requireScope(auth.ScopeSuppressionsWrite)(suppressions.HandleCreate))
+	v1.HandleFunc("GET /v1/suppressions", requireScope(auth.ScopeSuppressionsRead)(suppressions.HandleList))
+	v1.HandleFunc("GET /v1/suppressions/{id}", requireScope(auth.ScopeSuppressionsRead)(suppressions.HandleGet))
+	v1.HandleFunc("DELETE /v1/suppressions/{id}", requireScope(auth.ScopeSuppressionsWrite)(suppressions.HandleDelete))
 	v1.HandleFunc("POST /v1/webhooks", requireScope(auth.ScopeWebhooksWrite)(webhooks.HandleCreate))
 	v1.HandleFunc("GET /v1/webhooks", requireScope(auth.ScopeWebhooksRead)(webhooks.HandleList))
 	v1.HandleFunc("GET /v1/webhooks/{id}", requireScope(auth.ScopeWebhooksRead)(webhooks.HandleGet))

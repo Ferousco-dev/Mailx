@@ -1,4 +1,4 @@
-package api
+package blocklist
 
 import (
 	"encoding/base64"
@@ -17,13 +17,13 @@ import (
 	"github.com/Ferousco-dev/mailx/internal/suppression"
 )
 
-// suppressionHandler manages a tenant's recipient suppression list. Everything is
+// SuppressionHandler manages a tenant's recipient suppression list. Everything is
 // tenant-scoped in the query itself, so another tenant's entries are
 // indistinguishable from missing ones (404), and no response carries tenant ids,
 // SQL text or other internal state.
-type suppressionHandler struct {
-	db      *database.DB
-	metrics *observability.Metrics
+type SuppressionHandler struct {
+	DB      *database.DB
+	Metrics *observability.Metrics
 }
 
 type createSuppressionRequest struct {
@@ -31,7 +31,7 @@ type createSuppressionRequest struct {
 	Reason string `json:"reason"`
 }
 
-type suppressionResource struct {
+type SuppressionResource struct {
 	ID             string    `json:"id"`
 	Email          string    `json:"email"`
 	Reason         string    `json:"reason"`
@@ -42,21 +42,21 @@ type suppressionResource struct {
 	CreatedAt      time.Time `json:"created_at"`
 }
 
-type suppressionList struct {
-	Data       []suppressionResource `json:"data"`
+type SuppressionList struct {
+	Data       []SuppressionResource `json:"data"`
 	NextCursor *string               `json:"next_cursor"`
 }
 
-func suppressionFromRow(s database.Suppression) suppressionResource {
-	return suppressionResource{ID: s.ID, Email: s.Email, Reason: string(s.Reason), Source: string(s.Source),
+func suppressionFromRow(s database.Suppression) SuppressionResource {
+	return SuppressionResource{ID: s.ID, Email: s.Email, Reason: string(s.Reason), Source: string(s.Source),
 		MessageID: s.MessageID, SMTPCode: s.SMTPCode, EnhancedStatus: s.EnhancedStatus, CreatedAt: s.CreatedAt}
 }
 
-// handleCreate is idempotent by construction: suppressing an address that is
+// HandleCreate is idempotent by construction: suppressing an address that is
 // already suppressed returns the EXISTING entry unchanged (200), never an error and
 // never a second row, so client retries and concurrent requests are safe. A new
 // entry is 201.
-func (h *suppressionHandler) handleCreate(w http.ResponseWriter, r *http.Request) {
+func (h *SuppressionHandler) HandleCreate(w http.ResponseWriter, r *http.Request) {
 	if !httpx.AcceptsJSONContentType(r.Header.Get("Content-Type")) {
 		httpx.WriteError(w, r, httpx.NewError(httpx.ErrUnsupportedMediaType, "unsupported_media_type", "Content-Type must be application/json"))
 		return
@@ -73,7 +73,7 @@ func (h *suppressionHandler) handleCreate(w http.ResponseWriter, r *http.Request
 		httpx.WriteError(w, r, httpx.NewError(httpx.ErrValidation, "invalid_reason", "reason must be \"manual\""))
 		return
 	}
-	created, wasCreated, err := h.db.CreateSuppression(r.Context(), database.NewSuppression{
+	created, wasCreated, err := h.DB.CreateSuppression(r.Context(), database.NewSuppression{
 		TenantID: httpx.TenantFromContext(r.Context()), Email: req.Email, Reason: reason, Source: suppression.SourceAPI,
 	})
 	switch {
@@ -82,15 +82,15 @@ func (h *suppressionHandler) handleCreate(w http.ResponseWriter, r *http.Request
 	case err != nil:
 		httpx.WriteError(w, r, httpx.NewError(httpx.ErrInternal, "internal_error", "failed to create suppression"))
 	case wasCreated:
-		h.metrics.SuppressionWrite(string(reason), string(suppression.SourceAPI))
+		h.Metrics.SuppressionWrite(string(reason), string(suppression.SourceAPI))
 		httpx.WriteJSON(w, http.StatusCreated, suppressionFromRow(created))
 	default:
 		httpx.WriteJSON(w, http.StatusOK, suppressionFromRow(created))
 	}
 }
 
-func (h *suppressionHandler) handleGet(w http.ResponseWriter, r *http.Request) {
-	s, err := h.db.GetSuppression(r.Context(), httpx.TenantFromContext(r.Context()), r.PathValue("id"))
+func (h *SuppressionHandler) HandleGet(w http.ResponseWriter, r *http.Request) {
+	s, err := h.DB.GetSuppression(r.Context(), httpx.TenantFromContext(r.Context()), r.PathValue("id"))
 	if errors.Is(err, database.ErrNotFound) {
 		httpx.WriteError(w, r, httpx.NewError(httpx.ErrNotFoundType, "suppression_not_found", "no suppression found with that id"))
 		return
@@ -102,11 +102,11 @@ func (h *suppressionHandler) handleGet(w http.ResponseWriter, r *http.Request) {
 	httpx.WriteJSON(w, http.StatusOK, suppressionFromRow(s))
 }
 
-// handleDelete removes the entry (hard delete) so future sends may be attempted.
+// HandleDelete removes the entry (hard delete) so future sends may be attempted.
 // It changes no history: past messages, attempts and events are untouched and
 // nothing is re-queued.
-func (h *suppressionHandler) handleDelete(w http.ResponseWriter, r *http.Request) {
-	err := h.db.DeleteSuppression(r.Context(), httpx.TenantFromContext(r.Context()), r.PathValue("id"))
+func (h *SuppressionHandler) HandleDelete(w http.ResponseWriter, r *http.Request) {
+	err := h.DB.DeleteSuppression(r.Context(), httpx.TenantFromContext(r.Context()), r.PathValue("id"))
 	switch {
 	case errors.Is(err, database.ErrNotFound):
 		httpx.WriteError(w, r, httpx.NewError(httpx.ErrNotFoundType, "suppression_not_found", "no suppression found with that id"))
@@ -117,7 +117,7 @@ func (h *suppressionHandler) handleDelete(w http.ResponseWriter, r *http.Request
 	}
 }
 
-func (h *suppressionHandler) handleList(w http.ResponseWriter, r *http.Request) {
+func (h *SuppressionHandler) HandleList(w http.ResponseWriter, r *http.Request) {
 	limit := httpx.DefaultLimit
 	if raw := r.URL.Query().Get("limit"); raw != "" {
 		n, err := strconv.Atoi(raw)
@@ -129,14 +129,14 @@ func (h *suppressionHandler) handleList(w http.ResponseWriter, r *http.Request) 
 	}
 	var after *database.SuppressionCursor
 	if raw := r.URL.Query().Get("cursor"); raw != "" {
-		c, err := decodeSuppressionCursor(raw)
+		c, err := DecodeSuppressionCursor(raw)
 		if err != nil {
 			httpx.WriteError(w, r, httpx.NewError(httpx.ErrInvalidRequest, "invalid_cursor", "cursor is not valid"))
 			return
 		}
 		after = &c
 	}
-	rows, err := h.db.ListSuppressions(r.Context(), httpx.TenantFromContext(r.Context()), limit+1, after, r.URL.Query().Get("email"))
+	rows, err := h.DB.ListSuppressions(r.Context(), httpx.TenantFromContext(r.Context()), limit+1, after, r.URL.Query().Get("email"))
 	if errors.Is(err, database.ErrInvalidSuppression) {
 		httpx.WriteError(w, r, httpx.NewError(httpx.ErrValidation, "invalid_email", "email must be a plain ASCII address such as person@example.com"))
 		return
@@ -145,24 +145,24 @@ func (h *suppressionHandler) handleList(w http.ResponseWriter, r *http.Request) 
 		httpx.WriteError(w, r, httpx.NewError(httpx.ErrInternal, "internal_error", "failed to list suppressions"))
 		return
 	}
-	resp := suppressionList{Data: make([]suppressionResource, 0, min(len(rows), limit))}
+	resp := SuppressionList{Data: make([]SuppressionResource, 0, min(len(rows), limit))}
 	for _, row := range rows[:min(len(rows), limit)] {
 		resp.Data = append(resp.Data, suppressionFromRow(row))
 	}
 	if len(rows) > limit {
 		last := rows[limit-1]
-		token := encodeSuppressionCursor(database.SuppressionCursor{CreatedAt: last.CreatedAt, ID: last.ID})
+		token := EncodeSuppressionCursor(database.SuppressionCursor{CreatedAt: last.CreatedAt, ID: last.ID})
 		resp.NextCursor = &token
 	}
 	httpx.WriteJSON(w, http.StatusOK, resp)
 }
 
-func encodeSuppressionCursor(c database.SuppressionCursor) string {
+func EncodeSuppressionCursor(c database.SuppressionCursor) string {
 	raw := c.CreatedAt.UTC().Format(time.RFC3339Nano) + "|" + c.ID
 	return base64.RawURLEncoding.EncodeToString([]byte(raw))
 }
 
-func decodeSuppressionCursor(token string) (database.SuppressionCursor, error) {
+func DecodeSuppressionCursor(token string) (database.SuppressionCursor, error) {
 	raw, err := base64.RawURLEncoding.DecodeString(token)
 	if err != nil {
 		return database.SuppressionCursor{}, err
