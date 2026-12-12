@@ -11,6 +11,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/Ferousco-dev/mailx/internal/api/eventhooks"
+
 	"github.com/Ferousco-dev/mailx/internal/auth"
 	"github.com/Ferousco-dev/mailx/internal/database"
 	"github.com/Ferousco-dev/mailx/internal/webhook"
@@ -40,7 +42,7 @@ func TestWebhookSecretVisibleOnlyOnCreateAndRotation(t *testing.T) {
 	if created.Code != http.StatusCreated {
 		t.Fatalf("create got %d: %s", created.Code, created.Body.String())
 	}
-	var resource webhookResource
+	var resource eventhooks.WebhookResource
 	if err := json.Unmarshal(created.Body.Bytes(), &resource); err != nil {
 		t.Fatal(err)
 	}
@@ -58,7 +60,7 @@ func TestWebhookSecretVisibleOnlyOnCreateAndRotation(t *testing.T) {
 	if rotated.Code != http.StatusOK {
 		t.Fatalf("rotate got %d: %s", rotated.Code, rotated.Body.String())
 	}
-	var replacement webhookResource
+	var replacement eventhooks.WebhookResource
 	_ = json.Unmarshal(rotated.Body.Bytes(), &replacement)
 	if replacement.SigningSecret == "" || replacement.SigningSecret == firstSecret {
 		t.Fatal("rotation did not return a new one-time secret")
@@ -71,7 +73,7 @@ func TestWebhookScopesAndTenantIsolation(t *testing.T) {
 	if created.Code != http.StatusCreated {
 		t.Fatalf("write scope rejected: %s", created.Body.String())
 	}
-	var own webhookResource
+	var own eventhooks.WebhookResource
 	_ = json.Unmarshal(created.Body.Bytes(), &own)
 	if rec := doJSON(t, writeOnly, "GET", "/v1/webhooks", nil); rec.Code != http.StatusForbidden {
 		t.Fatalf("write-only key read = %d", rec.Code)
@@ -117,7 +119,7 @@ func TestWebhookValidationAndDelete(t *testing.T) {
 		}
 	}
 	created := doJSON(t, mux, "POST", "/v1/webhooks", map[string]any{"url": "http://127.0.0.1/h", "events": []string{"email.failed"}})
-	var resource webhookResource
+	var resource eventhooks.WebhookResource
 	_ = json.Unmarshal(created.Body.Bytes(), &resource)
 	if rec := doJSON(t, mux, "DELETE", "/v1/webhooks/"+resource.ID, nil); rec.Code != http.StatusNoContent {
 		t.Fatalf("delete = %d", rec.Code)
