@@ -21,6 +21,7 @@ import (
 	"github.com/Ferousco-dev/mailx/internal/delivery"
 	"github.com/Ferousco-dev/mailx/internal/dispatch"
 	"github.com/Ferousco-dev/mailx/internal/dns"
+	"github.com/Ferousco-dev/mailx/internal/forget"
 	"github.com/Ferousco-dev/mailx/internal/humanauth"
 	"github.com/Ferousco-dev/mailx/internal/observability"
 	"github.com/Ferousco-dev/mailx/internal/queue"
@@ -178,6 +179,7 @@ func runFull() error {
 		o.logged("api", apiServer.Run),
 		o.logged("idempotency-cleanup", func(ctx context.Context) error { return runIdempotencyCleanup(ctx, db, o) }),
 		o.logged("retention-purge", func(ctx context.Context) error { return runRetentionPurge(ctx, db, store, o) }),
+		o.logged("content-forget-sweep", func(ctx context.Context) error { return runForgetSweep(ctx, db, store, o) }),
 	}
 	if billingCfg != nil {
 		var renewer *api.Renewer
@@ -257,6 +259,40 @@ func runIdempotencyCleanup(ctx context.Context, db *database.DB, o obs) error {
 			if n > 0 {
 				o.log.Info("idempotency_cleanup", "removed", n)
 			}
+		}
+	}
+}
+
+// forgetSweepInterval paces the deliver-and-forget safety sweep. The worker
+// forgets content the moment an outcome is terminal; the sweep only catches
+// what a crash or failed delete left behind, and runs once at startup so
+// content from before v0.48 is forgotten on the first boot.
+const forgetSweepInterval = 5 * time.Minute
+
+func runForgetSweep(ctx context.Context, db *database.DB, store *storage.FileStore, o obs) error {
+	forgetter, err := forget.New(store, db)
+	if err != nil {
+		return err
+	}
+	sweep := func() {
+		n, err := forgetter.Sweep(ctx)
+		if err != nil && ctx.Err() == nil {
+			o.log.Warn("content_forget_sweep_failed", "forgotten", n, "error", err.Error())
+			return
+		}
+		if n > 0 {
+			o.log.Info("content_forget_sweep", "forgotten", n)
+		}
+	}
+	sweep()
+	ticker := time.NewTicker(forgetSweepInterval)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return nil
+		case <-ticker.C:
+			sweep()
 		}
 	}
 }
@@ -464,7 +500,11 @@ func buildWorkerPool(q queue.Queue, store *storage.FileStore, db *database.DB, o
 	}
 
 	workers := envInt("MAILX_WORKERS", 4)
-	opts := append([]worker.Option{worker.WithOnError(o.errLogger("worker")), worker.WithLogger(o.log), worker.WithMetrics(o.metrics)}, abuse.workerOptions()...)
+	forgetter, err := forget.New(store, db)
+	if err != nil {
+		return nil, err
+	}
+	opts := append([]worker.Option{worker.WithOnError(o.errLogger("worker")), worker.WithLogger(o.log), worker.WithMetrics(o.metrics), worker.WithForgetter(forgetter)}, abuse.workerOptions()...)
 	pool, err := worker.NewPool(q, store, coordinator, databaseOutcomeStore{db: db, metrics: o.metrics, router: router}, worker.Config{Workers: workers, ReportingMTA: ident.Name()}, opts...)
 	if err != nil {
 		return nil, err

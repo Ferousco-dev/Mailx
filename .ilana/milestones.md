@@ -137,3 +137,9 @@ explicitly deferred to a later phase — v0.47 as a whole is NOT complete.
 - Implemented: tenant-scoped `POST /v1/broadcasts/{id}/cancel` and `POST /v1/broadcasts/{id}/reschedule` (`broadcasts:write`). Cancellation changes accepted/expanding to cancelled; rescheduling accepts a future RFC3339 `send_at` only while accepted. Already queued messages continue.
 - Migration 000035 adds cancelled to the broadcast status constraint. Rollback changes cancelled broadcasts to failed with `failure_reason = 'cancelled'` before restoring the previous constraint; rollback/reapply does not restart them.
 - Verified: endpoint workflow, authorization/isolation, input validation, expanding-state conflicts, OpenAPI/runtime route agreement and migration rollback/reapply against real PostgreSQL. Upgrade all participating processes before enabling controls. Pending PR review; no new numbered milestone declared.
+
+## v0.48 — Deliver and forget — COMPLETE (DEC-251..254, CR-025)
+
+- Content (raw MIME, attachments, subject, From header) deleted at every terminal outcome; receipt kept; `messages.content_purged_at` (migration 000036); startup + 5-minute sweep; API `content_deleted`; self-hosted receipt default 30 days.
+- Verified: gofmt, go vet, `go test -race ./...` against real PostgreSQL and Redis with no skipped tests in database/api/worker/forget; the in-flight safety test was shown failing with the terminal check removed.
+- Not done: Docker image build not run (Docker unavailable locally); broadcast/template/contact content unchanged; Free/Pro plan restructure not implemented.

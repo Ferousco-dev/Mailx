@@ -4145,7 +4145,8 @@
             "type": "string"
           },
           "from": {
-            "type": "string"
+            "type": "string",
+            "description": "The From header while the message is in flight. Once content_deleted is true it falls back to the envelope sender address."
           },
           "to": {
             "type": "array",
@@ -4170,12 +4171,13 @@
             "type": "string"
           },
           "subject": {
-            "type": "string"
+            "type": "string",
+            "description": "Empty once content_deleted is true."
           },
           "html": {
             "type": "string",
             "nullable": true,
-            "description": "Only populated by GET /v1/emails/{id}, never by the list endpoint."
+            "description": "Only populated by GET /v1/emails/{id}, never by the list endpoint, and only while the message is in flight (content_deleted false)."
           },
           "text": {
             "type": "string",
@@ -4206,6 +4208,10 @@
             "type": "string",
             "format": "date-time",
             "nullable": true
+          },
+          "content_deleted": {
+            "type": "boolean",
+            "description": "True once the message reached a terminal status (delivered, failed, bounced, suppressed) and MailX deleted its content: body, attachments, subject and From header. Only the delivery receipt remains."
           }
         }
       },

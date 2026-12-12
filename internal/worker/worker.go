@@ -36,6 +36,12 @@ type Loader interface {
 	Load(id string) (storage.StoredMessage, error)
 }
 
+// Forgetter deletes a terminal message's content; *forget.Forgetter
+// satisfies it.
+type Forgetter interface {
+	Forget(ctx context.Context, messageID string) error
+}
+
 type Coordinator interface {
 	Attempt(ctx context.Context, state *retry.State, req delivery.Request, now time.Time) (retry.Outcome, error)
 }
@@ -56,6 +62,13 @@ func WithClock(now func() time.Time) Option {
 // the pool. Unset means errors are silently discarded.
 func WithOnError(fn func(error)) Option {
 	return func(p *Pool) { p.onError = fn }
+}
+
+// WithForgetter makes the pool delete each message's content as soon as its
+// outcome is terminal. Without it content stays until something else
+// removes it.
+func WithForgetter(f Forgetter) Option {
+	return func(p *Pool) { p.forgetter = f }
 }
 
 // WithLogger installs a structured logger. Records carry job/message IDs and
@@ -89,6 +102,9 @@ type Pool struct {
 	// permits (optional) bounds concurrent SMTP work per tenant and destination.
 	permits      Permits
 	permitPolicy PermitPolicy
+	// forgetter (optional) deletes a message's content once its outcome is
+	// terminal (v0.48 deliver and forget). Production always sets it.
+	forgetter Forgetter
 }
 
 func NewPool(q queue.Queue, loader Loader, coordinator Coordinator, outcomes OutcomeStore, cfg Config, opts ...Option) (*Pool, error) {

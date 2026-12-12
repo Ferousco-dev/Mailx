@@ -89,9 +89,7 @@ func (p *Pool) enforceSuppression(ctx context.Context, c queue.Claim, recipients
 	err = gate.RecordSuppressed(ctx, c.Job.MessageID, suppressed, all)
 	if errors.Is(err, ErrOutcomeAlreadyTerminal) {
 		// Another process already finished this message; never SMTP again.
-		if p.ack(c) {
-			p.states.delete(c.Job.ID)
-		}
+		p.finishTerminal(c)
 		return nil, true
 	}
 	if err != nil {
@@ -105,9 +103,7 @@ func (p *Pool) enforceSuppression(ctx context.Context, c queue.Claim, recipients
 		p.metrics.SuppressionCheck(checkAll)
 		p.log.Info("suppressed_terminal", "job_id", c.Job.ID, "message_id", c.Job.MessageID)
 		// Durable terminal state is committed; only now is the queue job finalized.
-		if p.ack(c) {
-			p.states.delete(c.Job.ID)
-		}
+		p.finishTerminal(c)
 		return nil, true
 	}
 	p.metrics.SuppressionCheck(checkPartial)

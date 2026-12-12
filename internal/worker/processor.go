@@ -26,9 +26,7 @@ func (p *Pool) processOne(ctx context.Context, c queue.Claim) {
 	}
 	if durable.Terminal {
 		p.log.Info("terminal_reclaim", "job_id", c.Job.ID, "message_id", c.Job.MessageID)
-		if p.ack(c) {
-			p.states.delete(c.Job.ID)
-		}
+		p.finishTerminal(c)
 		return
 	}
 	if durable.NextRetryAt != nil && p.now().Before(*durable.NextRetryAt) {
@@ -100,15 +98,11 @@ func (p *Pool) processOne(ctx context.Context, c queue.Claim) {
 
 	switch outcome.Status {
 	case retry.StatusSucceeded:
-		if p.ack(c) {
-			p.states.delete(c.Job.ID)
-		}
+		p.finishTerminal(c)
 
 	case retry.StatusFailed, retry.StatusExhausted:
 		p.handleTerminalFailure(loaded, state, outcome.Status, c.Job.ID)
-		if p.ack(c) {
-			p.states.delete(c.Job.ID)
-		}
+		p.finishTerminal(c)
 
 	case retry.StatusRetryable:
 		if outcome.Schedule == nil {
@@ -166,9 +160,7 @@ func (p *Pool) persistOutcome(ctx context.Context, c queue.Claim, attempt retry.
 			return true
 		}
 		if errors.Is(err, ErrOutcomeAlreadyTerminal) {
-			if p.ack(c) {
-				p.states.delete(c.Job.ID)
-			}
+			p.finishTerminal(c)
 			return false
 		}
 		p.onError(fmt.Errorf("worker: persist outcome for job %s: %w", c.Job.ID, err))
@@ -190,9 +182,7 @@ func (p *Pool) handleAttemptError(c queue.Claim, err error) {
 	case errors.Is(err, retry.ErrNotRetryable), errors.Is(err, retry.ErrRetryExhausted):
 		// State was already terminal; ack defensively to stop reprocessing.
 		p.onError(fmt.Errorf("worker: job %s: reprocessed an already-terminal retry state: %w", c.Job.ID, err))
-		if p.ack(c) {
-			p.states.delete(c.Job.ID)
-		}
+		p.finishTerminal(c)
 	default:
 		p.onError(fmt.Errorf("worker: job %s: coordinator attempt error: %w", c.Job.ID, err))
 		p.release(c, p.now())
@@ -284,4 +274,23 @@ func (p *Pool) observeOutcome(c queue.Claim, a retry.DeliveryAttempt) {
 		}
 	}
 	p.log.Info("delivery_outcome", attrs...)
+}
+
+// finishTerminal runs once a job's terminal outcome is durable: it acks the
+// queue job and then forgets the message's content. The forget runs even if
+// the ack fails, because the terminal outcome is already committed; a
+// failed forget is left to the sweep (see internal/forget).
+func (p *Pool) finishTerminal(c queue.Claim) {
+	if p.ack(c) {
+		p.states.delete(c.Job.ID)
+	}
+	if p.forgetter == nil {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), bookkeepingTimeout)
+	defer cancel()
+	if err := p.forgetter.Forget(ctx, c.Job.MessageID); err != nil {
+		p.onError(fmt.Errorf("worker: forget content for job %s: %w", c.Job.ID, err))
+		p.log.Warn("content_forget_failed", "job_id", c.Job.ID, "message_id", c.Job.MessageID)
+	}
 }

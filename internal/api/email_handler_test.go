@@ -350,6 +350,45 @@ func TestGetExistingEmail(t *testing.T) {
 	}
 }
 
+// v0.48 deliver and forget: once a message is terminal and its content is
+// forgotten, GET returns only the receipt. The raw MIME is still on disk in
+// this test, so this also proves the handler does not read it back.
+func TestGetForgottenEmailReturnsReceiptOnly(t *testing.T) {
+	mux, db, _ := setupSendMux(t)
+	sendRec := doJSON(t, mux, "POST", "/v1/emails", map[string]any{
+		"from": "Alice <a@example.com>", "to": []string{"b@example.com"}, "subject": "secret plans", "text": "hello body", "html": "<p>hello</p>",
+	})
+	var sent email
+	_ = json.Unmarshal(sendRec.Body.Bytes(), &sent)
+	if sent.ContentDeleted {
+		t.Fatal("a just-sent email reported content_deleted")
+	}
+
+	ctx := context.Background()
+	if err := db.UpdateMessageStatus(ctx, sent.ID, database.StatusDelivered, nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.MarkContentForgotten(ctx, sent.ID); err != nil {
+		t.Fatal(err)
+	}
+
+	rec := doJSON(t, mux, "GET", "/v1/emails/"+sent.ID, nil)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("got %d: %s", rec.Code, rec.Body.String())
+	}
+	var got email
+	_ = json.Unmarshal(rec.Body.Bytes(), &got)
+	if !got.ContentDeleted || got.Text != nil || got.HTML != nil || got.Subject != "" {
+		t.Fatalf("forgotten email leaked content: %s", rec.Body.String())
+	}
+	if got.Status != "delivered" || len(got.To) != 1 || got.From != "a@example.com" {
+		t.Fatalf("receipt fields missing: %s", rec.Body.String())
+	}
+	if strings.Contains(rec.Body.String(), "secret plans") || strings.Contains(rec.Body.String(), "Alice") {
+		t.Fatalf("response still carries content: %s", rec.Body.String())
+	}
+}
+
 func TestGetNonexistentEmail(t *testing.T) {
 	mux, _, _ := setupSendMux(t)
 	rec := doJSON(t, mux, "GET", "/v1/emails/does-not-exist", nil)

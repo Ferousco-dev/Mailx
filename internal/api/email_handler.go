@@ -471,8 +471,10 @@ func recipientsFromInputs(messageID string, in []database.RecipientInput) []data
 }
 
 // handleGet implements GET /v1/emails/{id}: tenant-scoped lookup, full
-// resource including html/text (re-derived from FileStore's raw MIME —
-// see email.go's doc on why the list endpoint does not do this).
+// resource including html/text while the message is in flight
+// (re-derived from FileStore's raw MIME; see email.go's doc on why the
+// list endpoint does not do this). After delivery ends only the receipt
+// remains and content_deleted is true.
 func (h *emailHandler) handleGet(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
 	tenantID := tenantFromContext(r.Context())
@@ -493,6 +495,12 @@ func (h *emailHandler) handleGet(w http.ResponseWriter, r *http.Request) {
 	}
 
 	resource := emailFromRow(msg, recipients)
+	// Body is only available while the message is in flight: once its
+	// content is forgotten there is nothing to load (v0.48).
+	if resource.ContentDeleted {
+		writeJSON(w, http.StatusOK, resource)
+		return
+	}
 	if loaded, err := h.store.Load(msg.ID); err == nil {
 		if parsed, err := mail.ParseMessage(string(loaded.Raw)); err == nil {
 			if parsed.TextBody != "" {

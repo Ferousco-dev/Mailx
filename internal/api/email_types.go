@@ -104,6 +104,10 @@ type email struct {
 	CreatedAt   time.Time  `json:"created_at"`
 	QueuedAt    *time.Time `json:"queued_at,omitempty"`
 	DeliveredAt *time.Time `json:"delivered_at,omitempty"`
+	// ContentDeleted is true once the message reached a terminal status and
+	// its content (body, subject, From header) was deleted (v0.48). What is
+	// left is the delivery receipt.
+	ContentDeleted bool `json:"content_deleted"`
 }
 
 // emailFromRow builds the public resource from a database.Message plus its
@@ -113,16 +117,19 @@ type email struct {
 // here, since the public API has no role to report it under.
 func emailFromRow(msg database.Message, recipients []database.Recipient) email {
 	e := email{
-		ID:          msg.ID,
-		From:        msg.FromHeader,
-		Subject:     msg.Subject,
-		Status:      string(msg.Status),
-		CreatedAt:   msg.CreatedAt,
-		QueuedAt:    msg.QueuedAt,
-		DeliveredAt: msg.DeliveredAt,
+		ID:             msg.ID,
+		From:           msg.FromHeader,
+		Subject:        msg.Subject,
+		Status:         string(msg.Status),
+		CreatedAt:      msg.CreatedAt,
+		QueuedAt:       msg.QueuedAt,
+		DeliveredAt:    msg.DeliveredAt,
+		ContentDeleted: msg.ContentPurgedAt != nil,
 	}
 	if e.From == "" {
-		e.From = msg.MailFrom
+		// The envelope sender is stored as "<addr>"; show the bare address,
+		// the same shape as to/cc/bcc below.
+		e.From = strings.TrimPrefix(strings.TrimSuffix(msg.MailFrom, ">"), "<")
 	}
 	for _, r := range recipients {
 		if r.HeaderKind == nil {

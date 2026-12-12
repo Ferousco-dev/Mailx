@@ -259,6 +259,8 @@ Redis queue polling (200ms..2s), not blocking primitives (multi-condition wake-u
 
 ## Superseded (do not treat as current)
 
+- Pre-v0.48: message content (raw MIME on disk, subject, From header) was kept until the retention purge (default 90 days) and `GET /v1/emails/{id}` always returned the body. Superseded by deliver and forget: content is deleted at the terminal outcome and receipts default to 30 days.
+
 - Pre-v0.31: the dispatcher read the outbox in global `available_at` order under `FOR UPDATE SKIP LOCKED` on `idx_outbox_pending`, so one tenant's backlog could delay every other tenant's messages; there were no request, recipient, queue-depth or concurrency limits and retry times were exactly `Base*2^n`. Superseded by round-robin dispatch (migration 000014), abuse controls and jittered retries.
 
 - Pre-v0.30: every accepted recipient could be sent to regardless of history; a permanent RCPT rejection only failed that one message and the same dead address would be tried again by the next message. Superseded by tenant suppression (auto hard-bounce + manual).
@@ -460,9 +462,18 @@ Redis queue polling (200ms..2s), not blocking primitives (multi-condition wake-u
 - Attribution uses `req.To[0]` only — MailX's regular send path shares one rendered body across all RCPT, so true per-recipient attribution isn't resolvable without per-recipient rendering (DEC-188).
 - Deferred: webhook subscription-side `email.opened`/`email.clicked` support (DEC-189), template-level tracking defaults, HTML-parser-based (vs regexp) link rewriting.
 
+## Deliver and forget (v0.48; design: `docs/design/design-v0.48.md`; DEC-251..254)
+
+- Message content exists only while in flight. On any terminal status (delivered, failed, bounced, suppressed) `internal/forget` deletes the raw MIME/attachments from `storage.FileStore`, then `database.MarkContentForgotten` clears `messages.subject`/`from_header` and sets `messages.content_purged_at` (migration 000036). What remains is the receipt: status, timestamps, envelope sender, Message-ID, recipients, delivery attempts, events.
+- Invariant: `forget.Forgetter.Forget` checks `database.MessageIsTerminal` first and refuses in-flight messages (`forget.ErrNotTerminal`); disk delete happens before the database mark.
+- Every worker terminal path ends in `Pool.finishTerminal` (ack, then forget). A forget failure is reported via onError and never undoes the ack. Production wires `worker.WithForgetter` in `cmd/mailx/serve.go`.
+- `content-forget-sweep` component: runs at startup and every 5 min, forgets terminal rows with `content_purged_at IS NULL` (partial index `idx_messages_content_unforgotten`). Covers crashes, failed deletes and pre-v0.48 messages.
+- API: every email resource carries `content_deleted`; `GET /v1/emails/{id}` returns `html`/`text` only while in flight; after forgetting, `subject` is empty and `from` is the bare envelope address.
+- Out of scope: broadcast/template/contact content (customer-saved), retry window length (5 attempts, about 2h35m).
+
 ## Data Retention & GDPR Tooling (v0.46; design decision DEC-205)
 
-- `tenants.retention_days` (nullable INTEGER, migration 000025): per-tenant retention window override. NULL means "use the default window", not "retain forever": the flat `database.DefaultRetentionDays` (90) when billing is not configured, or the tenant plan's RetentionDays (7/30/90) when plan enforcement is on (DEC-224) — set via `mailx set-retention -tenant <id> -days <n|default>`, read via `mailx show-retention -tenant <id>`.
+- `tenants.retention_days` (nullable INTEGER, migration 000025): per-tenant retention window override. NULL means "use the default window", not "retain forever": the flat `database.DefaultRetentionDays` (30 since v0.48; was 90) when billing is not configured, or the tenant plan's RetentionDays (7/30/90) when plan enforcement is on (DEC-224) — set via `mailx set-retention -tenant <id> -days <n|default>`, read via `mailx show-retention -tenant <id>`.
 - `database.PurgeExpiredMessages`: one tenant-joined query finds every message older than `COALESCE(tenants.retention_days, <default above>)` days, then hard-deletes them in a transaction — recipients/delivery_attempts/events cascade via existing FKs; `broadcast_recipients.message_id` (which has no FK) is explicitly nulled first. Runs as the `retention-purge` component (hourly ticker, same shape as `idempotency-cleanup`) and via `mailx purge-expired` for manual/cron use. Callers must also call `storage.FileStore.Delete(id)` for each purged id — the database function only owns the DB side.
 - GDPR subject requests are operator-only CLI, not an API endpoint (matches v0.19's tenant/key-management precedent): `mailx gdpr-export -tenant -email` (read-only: contact record, audience memberships, recipient history) and `mailx gdpr-delete -tenant -email -confirm` (deletes the contact row + matching recipient rows only — never the parent message, other recipients on it, or suppressions).
 - Recipient-address matching (both retention-adjacent GDPR lookups) decodes bracket/bare/display-name forms via `net/mail.ParseAddress` before running the result through `contact.Normalize` — `contact.Normalize` alone rejects display-name input, so it can't be called directly on a raw stored recipient address.

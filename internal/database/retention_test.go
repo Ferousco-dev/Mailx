@@ -96,7 +96,7 @@ func TestPurgeExpiredMessagesRespectsPerTenantRetention(t *testing.T) {
 	ctx := context.Background()
 
 	strict := newTestTenant(t, db)  // 1-day retention: old message purged
-	lenient := newTestTenant(t, db) // default (90-day) retention: old-but-within-90-days survives
+	lenient := newTestTenant(t, db) // default (30-day) retention: old-but-within-30-days survives
 
 	one := 1
 	if err := db.SetTenantRetention(ctx, strict.ID, &one); err != nil {
@@ -114,7 +114,7 @@ func TestPurgeExpiredMessagesRespectsPerTenantRetention(t *testing.T) {
 
 	tenDaysAgo := time.Now().UTC().Add(-10 * 24 * time.Hour)
 	backdateMessage(t, db, strictMsg.ID, tenDaysAgo)  // 10 days old, past the tenant's 1-day window
-	backdateMessage(t, db, lenientMsg.ID, tenDaysAgo) // 10 days old, well within the 90-day default
+	backdateMessage(t, db, lenientMsg.ID, tenDaysAgo) // 10 days old, well within the 30-day default
 	markMessageTerminal(t, db, strictMsg.ID, "delivered")
 	markMessageTerminal(t, db, lenientMsg.ID, "delivered")
 
