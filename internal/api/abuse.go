@@ -8,6 +8,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Ferousco-dev/mailx/internal/api/subscriptions"
+
 	"github.com/Ferousco-dev/mailx/internal/api/httpx"
 
 	"github.com/Ferousco-dev/mailx/internal/database"
@@ -388,7 +390,7 @@ func (h *emailHandler) admitSend(ctx context.Context, tenantID string, deliverab
 	// Plan daily volume (DEC-222) first: it is independent of abuse
 	// controls and inert unless plan enforcement is enabled (DEC-221).
 	if err := h.db.CheckDailySendLimit(ctx, tenantID, 1); err != nil {
-		if aerr := planLimitAPIError(err, true); aerr != nil {
+		if aerr := subscriptions.PlanLimitAPIError(err, true); aerr != nil {
 			return aerr
 		}
 		return httpx.NewError(httpx.ErrInternal, "internal_error", "failed to check the plan's daily limit")

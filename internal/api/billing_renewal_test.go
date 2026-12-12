@@ -10,6 +10,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Ferousco-dev/mailx/internal/api/subscriptions"
+
 	"github.com/Ferousco-dev/mailx/internal/auth"
 	"github.com/Ferousco-dev/mailx/internal/billing"
 	"github.com/Ferousco-dev/mailx/internal/database"
@@ -122,11 +124,11 @@ func (m *captureMailer) matching(sub string) []sentMail {
 type renewalFixture struct {
 	db      *database.DB
 	svc     *humanauth.Service
-	cfg     *BillingConfig
+	cfg     *subscriptions.BillingConfig
 	mux     http.Handler
 	fc      *fakeChargeServer
 	mailer  *captureMailer
-	renewer *Renewer
+	renewer *subscriptions.Renewer
 	orgID   string
 	owner   humanauth.Session
 	end     time.Time // current period end after the initial checkout
@@ -153,7 +155,7 @@ func newRenewalFixture(t *testing.T, withBox bool) *renewalFixture {
 	if err != nil {
 		t.Fatal(err)
 	}
-	cfg := &BillingConfig{Paystack: ps}
+	cfg := &subscriptions.BillingConfig{Paystack: ps}
 	if withBox {
 		box, err := secretbox.New([]byte("0123456789abcdef0123456789abcdef"))
 		if err != nil {
@@ -164,7 +166,7 @@ func newRenewalFixture(t *testing.T, withBox bool) *renewalFixture {
 	mux := newMux(newEmailHandler(db, store), auth.NewService(db, nil), func() error { return nil },
 		routeServices{humanAuth: svc, billing: cfg})
 	mailer := &captureMailer{}
-	f := &renewalFixture{db: db, svc: svc, cfg: cfg, mux: mux, fc: fc, mailer: mailer, renewer: NewRenewer(db, cfg, mailer, nil)}
+	f := &renewalFixture{db: db, svc: svc, cfg: cfg, mux: mux, fc: fc, mailer: mailer, renewer: subscriptions.NewRenewer(db, cfg, mailer, nil)}
 	ctx := context.Background()
 	f.owner, err = svc.SignUp(ctx, "Ada", "ada@example.com", "hunter22hunter")
 	if err != nil {
@@ -317,8 +319,8 @@ func TestAutoRenewSuccessExtendsFromPeriodEnd(t *testing.T) {
 		t.Fatalf("unexpected charge body %+v", c)
 	}
 	// Same-plan renewal extends from E (DEC-227), not from "now".
-	if got := f.periodEnd(t); !got.Equal(E.Add(planPeriod)) {
-		t.Fatalf("period end %v, want %v", got, E.Add(planPeriod))
+	if got := f.periodEnd(t); !got.Equal(E.Add(subscriptions.PlanPeriod)) {
+		t.Fatalf("period end %v, want %v", got, E.Add(subscriptions.PlanPeriod))
 	}
 	if len(f.mailer.matching("was renewed")) != 1 {
 		t.Fatalf("missing success email: %+v", f.mailer.sent)
@@ -332,7 +334,7 @@ func TestAutoRenewSuccessExtendsFromPeriodEnd(t *testing.T) {
 	for _, h := range []int{46, 30, 20, 1} {
 		f.renewer.RunOnce(ctx, E.Add(-time.Duration(h)*time.Hour))
 	}
-	if f.fc.count() != 1 || !f.periodEnd(t).Equal(E.Add(planPeriod)) {
+	if f.fc.count() != 1 || !f.periodEnd(t).Equal(E.Add(subscriptions.PlanPeriod)) {
 		t.Fatalf("extra charges/extensions: charges=%d end=%v", f.fc.count(), f.periodEnd(t))
 	}
 }
@@ -417,11 +419,11 @@ func TestAutoRenewUnknownOutcomeIsReconciledNeverRecharged(t *testing.T) {
 	if f.fc.count() != 1 {
 		t.Fatalf("ambiguous charge was retried: %d", f.fc.count())
 	}
-	if got := f.periodEnd(t); !got.Equal(E.Add(planPeriod)) {
-		t.Fatalf("reconciled renewal: end %v want %v", got, E.Add(planPeriod))
+	if got := f.periodEnd(t); !got.Equal(E.Add(subscriptions.PlanPeriod)) {
+		t.Fatalf("reconciled renewal: end %v want %v", got, E.Add(subscriptions.PlanPeriod))
 	}
 	f.renewer.RunOnce(ctx, E.Add(-20*time.Hour))
-	if f.fc.count() != 1 || !f.periodEnd(t).Equal(E.Add(planPeriod)) {
+	if f.fc.count() != 1 || !f.periodEnd(t).Equal(E.Add(subscriptions.PlanPeriod)) {
 		t.Fatal("reconciled payment applied twice or re-charged")
 	}
 }
@@ -475,7 +477,7 @@ func TestAutoRenewConcurrentPassesChargeOnce(t *testing.T) {
 		go func() {
 			defer wg.Done()
 			<-start
-			NewRenewer(f.db, f.cfg, f.mailer, nil).RunOnce(ctx, E.Add(-47*time.Hour))
+			subscriptions.NewRenewer(f.db, f.cfg, f.mailer, nil).RunOnce(ctx, E.Add(-47*time.Hour))
 		}()
 	}
 	close(start)
@@ -488,8 +490,8 @@ func TestAutoRenewConcurrentPassesChargeOnce(t *testing.T) {
 			t.Fatalf("reference %s submitted %d times", ref, n)
 		}
 	}
-	if got := f.periodEnd(t); !got.Equal(E.Add(planPeriod)) {
-		t.Fatalf("period end %v, want exactly one extension to %v", got, E.Add(planPeriod))
+	if got := f.periodEnd(t); !got.Equal(E.Add(subscriptions.PlanPeriod)) {
+		t.Fatalf("period end %v, want exactly one extension to %v", got, E.Add(subscriptions.PlanPeriod))
 	}
 	if len(f.mailer.matching("was renewed")) != 1 {
 		t.Fatalf("success emails: %d", len(f.mailer.matching("was renewed")))

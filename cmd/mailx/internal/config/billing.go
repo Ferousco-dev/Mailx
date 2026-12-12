@@ -3,7 +3,8 @@ package config
 import (
 	"os"
 
-	"github.com/Ferousco-dev/mailx/internal/api"
+	"github.com/Ferousco-dev/mailx/internal/api/subscriptions"
+
 	"github.com/Ferousco-dev/mailx/internal/billing"
 	"github.com/Ferousco-dev/mailx/internal/database"
 	"github.com/Ferousco-dev/mailx/internal/secretbox"
@@ -19,7 +20,7 @@ import (
 // needs it server-side. MAILX_PAYSTACK_CALLBACK_URL (optional) is where
 // Paystack returns the customer after checkout. MAILX_PAYSTACK_BASE_URL
 // (optional) overrides the API root for testing.
-func BuildBillingConfig(db *database.DB) (*api.BillingConfig, error) {
+func BuildBillingConfig(db *database.DB) (*subscriptions.BillingConfig, error) {
 	secret := os.Getenv("MAILX_PAYSTACK_SECRET_KEY")
 	if secret == "" {
 		return nil, nil
@@ -28,7 +29,7 @@ func BuildBillingConfig(db *database.DB) (*api.BillingConfig, error) {
 	if err != nil {
 		return nil, err
 	}
-	cfg := &api.BillingConfig{Paystack: ps, CallbackURL: os.Getenv("MAILX_PAYSTACK_CALLBACK_URL")}
+	cfg := &subscriptions.BillingConfig{Paystack: ps, CallbackURL: os.Getenv("MAILX_PAYSTACK_CALLBACK_URL")}
 	// MAILX_BILLING_MASTER_KEY (base64, 32 bytes; its own key, never shared
 	// with the DKIM/webhook keys) encrypts saved card authorizations. Unset:
 	// auto-renewal is unavailable (reminders still go out); set but invalid:

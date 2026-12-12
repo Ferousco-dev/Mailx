@@ -10,6 +10,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Ferousco-dev/mailx/internal/api/subscriptions"
+
 	"github.com/Ferousco-dev/mailx/internal/api/httpx"
 
 	"github.com/Ferousco-dev/mailx/internal/database"
@@ -75,7 +77,7 @@ func (h *webhookHandler) handleCreate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := h.db.CheckFeature(r.Context(), httpx.TenantFromContext(r.Context()), "webhooks"); err != nil {
-		if aerr := planLimitAPIError(err, false); aerr != nil {
+		if aerr := subscriptions.PlanLimitAPIError(err, false); aerr != nil {
 			httpx.WriteError(w, r, aerr)
 			return
 		}

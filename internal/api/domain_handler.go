@@ -10,6 +10,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Ferousco-dev/mailx/internal/api/subscriptions"
+
 	"github.com/Ferousco-dev/mailx/internal/api/httpx"
 
 	"github.com/Ferousco-dev/mailx/internal/database"
@@ -72,7 +74,7 @@ func (h *domainHandler) handleCreate(w http.ResponseWriter, r *http.Request) {
 	}
 	if h.db != nil {
 		if err := h.db.CheckDomainLimit(r.Context(), httpx.TenantFromContext(r.Context())); err != nil {
-			if aerr := planLimitAPIError(err, false); aerr != nil {
+			if aerr := subscriptions.PlanLimitAPIError(err, false); aerr != nil {
 				httpx.WriteError(w, r, aerr)
 				return
 			}

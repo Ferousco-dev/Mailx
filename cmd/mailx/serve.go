@@ -13,6 +13,8 @@ import (
 	"sync"
 	"time"
 
+	"github.com/Ferousco-dev/mailx/internal/api/subscriptions"
+
 	"github.com/Ferousco-dev/mailx/cmd/mailx/internal/config"
 	"github.com/Ferousco-dev/mailx/cmd/mailx/internal/env"
 
@@ -185,9 +187,9 @@ func runFull() error {
 		o.logged("content-forget-sweep", func(ctx context.Context) error { return runForgetSweep(ctx, db, store, o) }),
 	}
 	if billingCfg != nil {
-		var renewer *api.Renewer
+		var renewer *subscriptions.Renewer
 		if mailer != nil { // never pass a typed-nil *systemMailer as humanauth.Mailer
-			renewer = api.NewRenewer(db, billingCfg, mailer, o.Log)
+			renewer = subscriptions.NewRenewer(db, billingCfg, mailer, o.Log)
 		} else {
 			o.Log.Warn("billing_renewal_disabled", "hint", "no system mailer: plan reminders and auto-renewal charges are off (a charge always requires a prior reminder)")
 		}

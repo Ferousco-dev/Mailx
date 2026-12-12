@@ -6,6 +6,8 @@ import (
 	"net/http"
 	"time"
 
+	"github.com/Ferousco-dev/mailx/internal/api/subscriptions"
+
 	"github.com/Ferousco-dev/mailx/internal/api/httpx"
 
 	"github.com/Ferousco-dev/mailx/internal/auth"
@@ -28,10 +30,10 @@ type routeServices struct {
 	bimi      *bimi.Service
 	metrics   *observability.Metrics
 	abuse     *AbuseControls
-	feedback  *feedbackHandler   // nil disables the ingestion route
-	track     *trackHandler      // nil disables /track routes
-	humanAuth *humanauth.Service // nil disables /v1/auth/* and /v1/orgs
-	billing   *BillingConfig     // nil disables /v1/billing/*
+	feedback  *feedbackHandler             // nil disables the ingestion route
+	track     *trackHandler                // nil disables /track routes
+	humanAuth *humanauth.Service           // nil disables /v1/auth/* and /v1/orgs
+	billing   *subscriptions.BillingConfig // nil disables /v1/billing/*
 	log       *slog.Logger
 }
 
@@ -235,15 +237,15 @@ func newMux(h *emailHandler, authSvc authService, readiness func() error, extras
 		if lg == nil {
 			lg = observability.Discard()
 		}
-		bh := &billingHandler{db: h.db, cfg: extras[0].billing, now: func() time.Time { return time.Now().UTC() }, log: lg}
+		bh := &subscriptions.BillingHandler{DB: h.db, Cfg: extras[0].billing, Now: func() time.Time { return time.Now().UTC() }, Log: lg}
 		// Public: Paystack calls it directly. Authenticated solely by its
 		// HMAC-SHA512 signature inside the handler (DEC-225).
-		mux.HandleFunc("POST /v1/billing/webhook", bh.handleWebhook)
+		mux.HandleFunc("POST /v1/billing/webhook", bh.HandleWebhook)
 		if extras[0].humanAuth != nil {
 			billingAuthenticated := humanAuthMiddleware(extras[0].humanAuth)
-			mux.Handle("POST /v1/billing/checkout", billingAuthenticated(http.HandlerFunc(bh.handleCheckout)))
-			mux.Handle("GET /v1/billing/subscription", billingAuthenticated(http.HandlerFunc(bh.handleSubscription)))
-			mux.Handle("PATCH /v1/billing/auto-renew", billingAuthenticated(http.HandlerFunc(bh.handleAutoRenew)))
+			mux.Handle("POST /v1/billing/checkout", billingAuthenticated(http.HandlerFunc(bh.HandleCheckout)))
+			mux.Handle("GET /v1/billing/subscription", billingAuthenticated(http.HandlerFunc(bh.HandleSubscription)))
+			mux.Handle("PATCH /v1/billing/auto-renew", billingAuthenticated(http.HandlerFunc(bh.HandleAutoRenew)))
 		}
 	}
 	if len(extras) > 0 && extras[0].feedback != nil {

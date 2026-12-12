@@ -9,6 +9,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Ferousco-dev/mailx/internal/api/subscriptions"
+
 	"github.com/Ferousco-dev/mailx/internal/api/httpx"
 
 	"github.com/Ferousco-dev/mailx/internal/database"
@@ -351,7 +353,7 @@ func (h *humanAuthHandler) handleCreateInvite(w http.ResponseWriter, r *http.Req
 			httpx.WriteError(w, r, httpx.NewError(httpx.ErrForbidden, "not_org_owner", "only an organization owner can send invitations"))
 			return
 		}
-		if aerr := planLimitAPIError(err, false); aerr != nil {
+		if aerr := subscriptions.PlanLimitAPIError(err, false); aerr != nil {
 			httpx.WriteError(w, r, aerr)
 			return
 		}
@@ -400,7 +402,7 @@ func (h *humanAuthHandler) handleAcceptInvite(w http.ResponseWriter, r *http.Req
 	if err != nil {
 		switch {
 		case errors.Is(err, database.ErrPlanLimit):
-			httpx.WriteError(w, r, planLimitAPIError(err, false))
+			httpx.WriteError(w, r, subscriptions.PlanLimitAPIError(err, false))
 		case errors.Is(err, humanauth.ErrOrgInvitationInvalid):
 			httpx.WriteError(w, r, httpx.NewError(httpx.ErrValidation, "invalid_invitation_token", "this invitation is invalid or has expired"))
 		case errors.Is(err, humanauth.ErrOrgInvitationEmailMismatch):

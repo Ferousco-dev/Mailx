@@ -11,6 +11,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Ferousco-dev/mailx/internal/api/subscriptions"
+
 	"github.com/Ferousco-dev/mailx/internal/api/httpx"
 
 	"github.com/Ferousco-dev/mailx/internal/database"
@@ -111,7 +113,7 @@ func (h *broadcastHandler) handleCreate(w http.ResponseWriter, r *http.Request) 
 
 	tenantID := httpx.TenantFromContext(r.Context())
 	if err := h.db.CheckFeature(r.Context(), tenantID, "broadcasts"); err != nil {
-		if aerr := planLimitAPIError(err, false); aerr != nil {
+		if aerr := subscriptions.PlanLimitAPIError(err, false); aerr != nil {
 			httpx.WriteError(w, r, aerr)
 			return
 		}

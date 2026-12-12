@@ -8,6 +8,8 @@ import (
 	"net/http"
 	"time"
 
+	"github.com/Ferousco-dev/mailx/internal/api/subscriptions"
+
 	"github.com/Ferousco-dev/mailx/internal/api/httpx"
 
 	"github.com/Ferousco-dev/mailx/internal/bimi"
@@ -76,7 +78,7 @@ type Config struct {
 	HumanAuth *humanauth.Service
 	// Billing enables /v1/billing/* (v0.47 phase 2). Nil (self-hosted, no
 	// MAILX_PAYSTACK_SECRET_KEY) leaves those routes unregistered.
-	Billing *BillingConfig
+	Billing *subscriptions.BillingConfig
 	// Logger and Metrics are optional; nil disables the corresponding
 	// observation without changing request handling.
 	Logger  *slog.Logger

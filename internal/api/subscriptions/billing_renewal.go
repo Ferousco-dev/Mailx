@@ -1,4 +1,4 @@
-package api
+package subscriptions
 
 import (
 	"context"
@@ -187,7 +187,7 @@ func (r *Renewer) settle(ctx context.Context, c *database.RenewalClaim, res bill
 		}
 		err := r.db.ApplyPlanPayment(ctx, database.Payment{
 			Reference: c.Reference, TenantID: c.TenantID, Plan: c.Plan, Amount: res.Amount, Currency: billing.Currency,
-		}, planPeriod)
+		}, PlanPeriod)
 		if err != nil && !errors.Is(err, database.ErrPaymentAlreadyApplied) {
 			// Leave pending: reconcile re-verifies and re-applies (idempotent).
 			r.log.Error("billing_renewal_apply_failed", append(logAttempt, "error", err.Error())...)
