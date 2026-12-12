@@ -1,7 +1,6 @@
 package api
 
 import (
-	"context"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -174,41 +173,4 @@ func decodeSuppressionCursor(token string) (database.SuppressionCursor, error) {
 	}
 	t, err := time.Parse(time.RFC3339Nano, parts[0])
 	return database.SuppressionCursor{CreatedAt: t, ID: parts[1]}, err
-}
-
-// checkRecipientsForAcceptance runs at POST /v1/emails, before signing and before
-// anything is stored. It gives fast feedback and guarantees every accepted
-// recipient has a suppression key: an address MailX cannot key could never be
-// suppressed, so it is refused (422 invalid_recipient). If every recipient is
-// suppressed nothing is stored (422 all_recipients_suppressed). Partially
-// suppressed requests ARE accepted: the worker skips the suppressed recipients at
-// delivery time and records that truthfully, and it re-checks anyway because a
-// suppression can appear after acceptance. A failing lookup refuses the request
-// (never "assume not suppressed").
-//
-// It returns the number of recipients that will actually be delivered (not
-// suppressed): the recipient rate limit charges exactly that number, so a
-// suppressed address costs the sender nothing.
-func (h *emailHandler) checkRecipientsForAcceptance(ctx context.Context, tenantID string, envelope []string) (deliverable int, apiErr *httpx.APIError) {
-	keys := make([]string, 0, len(envelope))
-	for _, rcpt := range envelope {
-		k, err := suppression.Normalize(rcpt)
-		if err != nil {
-			return 0, httpx.NewError(httpx.ErrValidation, "invalid_recipient", "every recipient must be a plain ASCII address such as person@example.com")
-		}
-		keys = append(keys, k)
-	}
-	suppressed, err := h.db.SuppressedForTenant(ctx, tenantID, keys)
-	if err != nil {
-		return 0, httpx.NewError(httpx.ErrInternal, "internal_error", "failed to check recipient suppression")
-	}
-	for _, k := range keys {
-		if !suppressed[k] {
-			deliverable++
-		}
-	}
-	if deliverable > 0 {
-		return deliverable, nil
-	}
-	return 0, httpx.NewError(httpx.ErrValidation, "all_recipients_suppressed", "every recipient is on this account's suppression list; nothing was sent")
 }

@@ -6,14 +6,9 @@ import (
 	"net"
 	"net/http"
 	"strings"
-	"time"
-
-	"github.com/Ferousco-dev/mailx/internal/api/subscriptions"
 
 	"github.com/Ferousco-dev/mailx/internal/api/httpx"
 
-	"github.com/Ferousco-dev/mailx/internal/database"
-	"github.com/Ferousco-dev/mailx/internal/idempotency"
 	"github.com/Ferousco-dev/mailx/internal/observability"
 	"github.com/Ferousco-dev/mailx/internal/ratelimit"
 )
@@ -58,7 +53,7 @@ const (
 	capacityRetryAfter    = 30
 )
 
-func (a *AbuseControls) log() *slog.Logger {
+func (a *AbuseControls) Logger() *slog.Logger {
 	if a == nil || a.Log == nil {
 		return observability.Discard()
 	}
@@ -86,7 +81,7 @@ func requestLimitMiddleware(a *AbuseControls) func(http.Handler) http.Handler {
 			switch {
 			case err != nil:
 				a.Metrics.AbuseDecision("request", "unavailable")
-				a.log().Error("rate_limiter_unavailable", "route_class", routeClass(r))
+				a.Logger().Error("rate_limiter_unavailable", "route_class", routeClass(r))
 				if r.Method == http.MethodGet || r.Method == http.MethodHead {
 					next.ServeHTTP(w, r) // fail open for reads
 					return
@@ -146,7 +141,7 @@ func authIPLimitMiddleware(a *AbuseControls) func(http.Handler) http.Handler {
 			switch {
 			case err != nil:
 				a.Metrics.AbuseDecision("auth", "unavailable")
-				a.log().Error("rate_limiter_unavailable", "route_class", "auth")
+				a.Logger().Error("rate_limiter_unavailable", "route_class", "auth")
 				e := httpx.NewError(httpx.ErrTemporarilyUnavailable, "rate_limiter_unavailable", "request limiting is temporarily unavailable; retry later")
 				e.RetryAfter = unavailableRetryAfter
 				httpx.WriteError(w, r, e)
@@ -187,7 +182,7 @@ func passwordResetIPLimitMiddleware(a *AbuseControls) func(http.Handler) http.Ha
 			switch {
 			case err != nil:
 				a.Metrics.AbuseDecision("password_reset", "unavailable")
-				a.log().Error("rate_limiter_unavailable", "route_class", "password_reset")
+				a.Logger().Error("rate_limiter_unavailable", "route_class", "password_reset")
 				e := httpx.NewError(httpx.ErrTemporarilyUnavailable, "rate_limiter_unavailable", "request limiting is temporarily unavailable; retry later")
 				e.RetryAfter = unavailableRetryAfter
 				httpx.WriteError(w, r, e)
@@ -224,7 +219,7 @@ func emailVerificationResendIPLimitMiddleware(a *AbuseControls) func(http.Handle
 			switch {
 			case err != nil:
 				a.Metrics.AbuseDecision("email_verification_resend", "unavailable")
-				a.log().Error("rate_limiter_unavailable", "route_class", "email_verification_resend")
+				a.Logger().Error("rate_limiter_unavailable", "route_class", "email_verification_resend")
 				e := httpx.NewError(httpx.ErrTemporarilyUnavailable, "rate_limiter_unavailable", "request limiting is temporarily unavailable; retry later")
 				e.RetryAfter = unavailableRetryAfter
 				httpx.WriteError(w, r, e)
@@ -265,7 +260,7 @@ func orgInviteLimitMiddleware(a *AbuseControls) func(http.Handler) http.Handler 
 			switch {
 			case err != nil:
 				a.Metrics.AbuseDecision("org_invite", "unavailable")
-				a.log().Error("rate_limiter_unavailable", "route_class", "org_invite")
+				a.Logger().Error("rate_limiter_unavailable", "route_class", "org_invite")
 				e := httpx.NewError(httpx.ErrTemporarilyUnavailable, "rate_limiter_unavailable", "request limiting is temporarily unavailable; retry later")
 				e.RetryAfter = unavailableRetryAfter
 				httpx.WriteError(w, r, e)
@@ -310,7 +305,7 @@ func orgInviteAcceptIPLimitMiddleware(a *AbuseControls) func(http.Handler) http.
 			switch {
 			case err != nil:
 				a.Metrics.AbuseDecision("org_invite_accept", "unavailable")
-				a.log().Error("rate_limiter_unavailable", "route_class", "org_invite_accept")
+				a.Logger().Error("rate_limiter_unavailable", "route_class", "org_invite_accept")
 				e := httpx.NewError(httpx.ErrTemporarilyUnavailable, "rate_limiter_unavailable", "request limiting is temporarily unavailable; retry later")
 				e.RetryAfter = unavailableRetryAfter
 				httpx.WriteError(w, r, e)
@@ -380,90 +375,6 @@ func routeClass(r *http.Request) string {
 	return "write"
 }
 
-// admitSend applies the send-only controls after the request has passed every
-// validation and (when an Idempotency-Key was supplied) owns its idempotency
-// claim. Order is cheapest and least side-effecting first: the durable per-tenant
-// queue cap, the global dispatch backpressure, and only then the recipient bucket,
-// so a refusal by an earlier check never spends recipient tokens. It returns nil to
-// proceed. On any refusal the caller must release the idempotency claim.
-func (h *emailHandler) admitSend(ctx context.Context, tenantID string, deliverable int) *httpx.APIError {
-	// Plan daily volume (DEC-222) first: it is independent of abuse
-	// controls and inert unless plan enforcement is enabled (DEC-221).
-	if err := h.db.CheckDailySendLimit(ctx, tenantID, 1); err != nil {
-		if aerr := subscriptions.PlanLimitAPIError(err, true); aerr != nil {
-			return aerr
-		}
-		return httpx.NewError(httpx.ErrInternal, "internal_error", "failed to check the plan's daily limit")
-	}
-	a := h.abuse
-	if a == nil {
-		return nil
-	}
-	p := a.Policy
-
-	queued, err := h.db.CountTenantQueued(ctx, tenantID, p.TenantMaxQueuedMessages)
-	if err != nil {
-		return httpx.NewError(httpx.ErrInternal, "internal_error", "failed to check the account's queue")
-	}
-	if queued >= p.TenantMaxQueuedMessages {
-		a.Metrics.AbuseDecision("tenant_queue", "limited")
-		e := httpx.NewError(httpx.ErrRateLimited, "tenant_queue_full", "this account has too many undelivered messages; retry after they drain")
-		e.RetryAfter = capacityRetryAfter
-		return e
-	}
-	a.Metrics.AbuseDecision("tenant_queue", "allowed")
-
-	pending, err := h.db.CountPendingOutbox(ctx, p.MaxPendingDispatch)
-	if err != nil {
-		return httpx.NewError(httpx.ErrInternal, "internal_error", "failed to check system capacity")
-	}
-	if pending >= p.MaxPendingDispatch {
-		a.Metrics.AbuseDecision("backpressure", "limited")
-		e := httpx.NewError(httpx.ErrTemporarilyUnavailable, "system_busy", "MailX is temporarily at capacity; retry later")
-		e.RetryAfter = capacityRetryAfter
-		return e
-	}
-	a.Metrics.AbuseDecision("backpressure", "allowed")
-
-	dec, err := a.Limiter.Allow(ctx, ratelimit.Bucket{
-		Key: a.Limiter.TenantRecipientKey(tenantID), Rate: p.TenantRecipientRate, Burst: p.TenantRecipientBurst, Cost: deliverable,
-	})
-	switch {
-	case err != nil:
-		a.Metrics.AbuseDecision("recipient", "unavailable")
-		a.log().Error("rate_limiter_unavailable", "route_class", "send")
-		e := httpx.NewError(httpx.ErrTemporarilyUnavailable, "rate_limiter_unavailable", "sending limits are temporarily unavailable; retry later")
-		e.RetryAfter = unavailableRetryAfter
-		return e
-	case dec.Impossible:
-		a.Metrics.AbuseDecision("recipient", "impossible")
-		return httpx.NewError(httpx.ErrValidation, "too_many_recipients", "this message has more deliverable recipients than the account's sending burst allows")
-	case !dec.Allowed:
-		a.Metrics.AbuseDecision("recipient", "limited")
-		e := httpx.NewError(httpx.ErrRateLimited, "recipient_rate_limited", "this account is sending to recipients faster than its limit; retry after the interval in Retry-After")
-		e.RetryAfter = ratelimit.RetryAfterSeconds(dec.RetryAfter)
-		return e
-	}
-	a.Metrics.AbuseDecision("recipient", "allowed")
-	return nil
-}
-
-// releaseClaim gives back an idempotency claim this request took but did not use,
-// so a request refused by an abuse control does not consume its key: the client
-// retries the same key after Retry-After. It uses a fresh short context because
-// the request context may already be canceled, and a failure only means the
-// claim expires by its staleness window instead.
-func (h *emailHandler) releaseClaim(tenantID string, c *database.IdempotencyCompletion, claimedAt time.Time) {
-	if c == nil {
-		return
-	}
-	ctx, cancel := context.WithTimeout(context.WithoutCancel(context.Background()), 2*time.Second)
-	defer cancel()
-	if err := h.db.ReleaseIdempotencyClaim(ctx, tenantID, idempotency.OperationEmailsCreate, c.IdempotencyKey, c.Fingerprint, claimedAt); err != nil {
-		h.abuse.log().Warn("idempotency_claim_release_failed")
-	}
-}
-
 // mfaVerifyIPLimitMiddleware protects /v1/auth/mfa/verify and
 // /v1/auth/mfa/confirm with their own tight per-IP bucket
 // (Policy.MFAVerifyIPRate): a 6-digit code is brute-forceable, so neither the
@@ -482,7 +393,7 @@ func mfaVerifyIPLimitMiddleware(a *AbuseControls) func(http.Handler) http.Handle
 			switch {
 			case err != nil:
 				a.Metrics.AbuseDecision("mfa_verify", "unavailable")
-				a.log().Error("rate_limiter_unavailable", "route_class", "mfa_verify")
+				a.Logger().Error("rate_limiter_unavailable", "route_class", "mfa_verify")
 				e := httpx.NewError(httpx.ErrTemporarilyUnavailable, "rate_limiter_unavailable", "request limiting is temporarily unavailable; retry later")
 				e.RetryAfter = unavailableRetryAfter
 				httpx.WriteError(w, r, e)

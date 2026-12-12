@@ -236,7 +236,7 @@ func apiKeyMintLimitMiddleware(a *AbuseControls) func(http.Handler) http.Handler
 			switch {
 			case err != nil:
 				a.Metrics.AbuseDecision("api_key_mint", "unavailable")
-				a.log().Error("rate_limiter_unavailable", "route_class", "api_key_mint")
+				a.Logger().Error("rate_limiter_unavailable", "route_class", "api_key_mint")
 				e := httpx.NewError(httpx.ErrTemporarilyUnavailable, "rate_limiter_unavailable", "request limiting is temporarily unavailable; retry later")
 				e.RetryAfter = unavailableRetryAfter
 				httpx.WriteError(w, r, e)
