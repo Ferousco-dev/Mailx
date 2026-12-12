@@ -8,6 +8,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Ferousco-dev/mailx/internal/api/campaigns"
+
 	"github.com/Ferousco-dev/mailx/internal/api/docs"
 
 	"github.com/Ferousco-dev/mailx/internal/api/httpx"
@@ -17,9 +19,9 @@ import (
 
 var allBroadcastScopes = []auth.Scope{auth.ScopeBroadcastsRead, auth.ScopeBroadcastsWrite, auth.ScopeAudiencesRead, auth.ScopeAudiencesWrite, auth.ScopeContactsRead, auth.ScopeContactsWrite, auth.ScopeTemplatesRead, auth.ScopeTemplatesWrite}
 
-func decodeBroadcast(t *testing.T, rec *httptest.ResponseRecorder) broadcastResource {
+func decodeBroadcast(t *testing.T, rec *httptest.ResponseRecorder) campaigns.BroadcastResource {
 	t.Helper()
-	var r broadcastResource
+	var r campaigns.BroadcastResource
 	if err := json.Unmarshal(rec.Body.Bytes(), &r); err != nil {
 		t.Fatalf("%v: %s", err, rec.Body.String())
 	}
@@ -80,7 +82,7 @@ func TestBroadcastListsRecipientsBounded(t *testing.T) {
 	if rec.Code != 200 {
 		t.Fatalf("%d %s", rec.Code, rec.Body.String())
 	}
-	var list broadcastRecipientList
+	var list campaigns.BroadcastRecipientList
 	_ = json.Unmarshal(rec.Body.Bytes(), &list)
 	// Expansion is async: the list may be empty right after acceptance — the
 	// important thing is the endpoint responds correctly and is bounded, not

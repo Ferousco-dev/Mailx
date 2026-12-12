@@ -1,4 +1,4 @@
-package api
+package campaigns
 
 import (
 	"context"
@@ -25,13 +25,13 @@ import (
 	"github.com/Ferousco-dev/mailx/internal/idempotency"
 )
 
-// broadcastHandler accepts bulk-send requests. It durably records the
+// BroadcastHandler accepts bulk-send requests. It durably records the
 // broadcast and returns 202 quickly; it NEVER expands the audience, renders,
 // signs, or sends anything itself — internal/broadcast.Expander does that
 // asynchronously and in bounded steps. See docs/design/design-v0.36.md.
-type broadcastHandler struct {
-	db  *database.DB
-	now func() time.Time
+type BroadcastHandler struct {
+	DB  *database.DB
+	Now func() time.Time
 }
 
 type createBroadcastRequest struct {
@@ -49,11 +49,11 @@ type createBroadcastRequest struct {
 	SendAt *string `json:"send_at"`
 }
 
-// broadcastResource never claims delivery: status values are orchestration
+// BroadcastResource never claims delivery: status values are orchestration
 // states (accepted/expanding/completed/failed/cancelled), and "completed" means every
 // recipient was handed to the existing send pipeline or suppressed — never
 // that mail reached an inbox.
-type broadcastResource struct {
+type BroadcastResource struct {
 	ID         string     `json:"id"`
 	Name       string     `json:"name"`
 	AudienceID string     `json:"audience_id"`
@@ -67,7 +67,7 @@ type broadcastResource struct {
 }
 
 type broadcastList struct {
-	Data       []broadcastResource `json:"data"`
+	Data       []BroadcastResource `json:"data"`
 	NextCursor *string             `json:"next_cursor"`
 }
 
@@ -79,17 +79,17 @@ type broadcastRecipientResource struct {
 	MessageID *string `json:"message_id,omitempty"`
 }
 
-type broadcastRecipientList struct {
+type BroadcastRecipientList struct {
 	Data       []broadcastRecipientResource `json:"data"`
 	NextCursor *string                      `json:"next_cursor"`
 }
 
-func broadcastFromRow(b database.Broadcast) broadcastResource {
-	return broadcastResource{ID: b.ID, Name: b.Name, AudienceID: b.AudienceID, TemplateID: b.TemplateID,
+func broadcastFromRow(b database.Broadcast) BroadcastResource {
+	return BroadcastResource{ID: b.ID, Name: b.Name, AudienceID: b.AudienceID, TemplateID: b.TemplateID,
 		From: b.FromAddress, ReplyTo: b.ReplyTo, Status: b.Status, SendAt: b.SendAt, CreatedAt: b.CreatedAt, UpdatedAt: b.UpdatedAt}
 }
 
-func (h *broadcastHandler) handleCreate(w http.ResponseWriter, r *http.Request) {
+func (h *BroadcastHandler) HandleCreate(w http.ResponseWriter, r *http.Request) {
 	if !httpx.AcceptsJSONContentType(r.Header.Get("Content-Type")) {
 		httpx.WriteError(w, r, httpx.NewError(httpx.ErrUnsupportedMediaType, "unsupported_media_type", "Content-Type must be application/json"))
 		return
@@ -108,7 +108,7 @@ func (h *broadcastHandler) handleCreate(w http.ResponseWriter, r *http.Request) 
 		httpx.WriteError(w, r, httpx.NewError(httpx.ErrInvalidRequest, "malformed_json", "request body is not valid JSON"))
 		return
 	}
-	now := h.now()
+	now := h.Now()
 	sendAt, aerr := validateBroadcastRequest(req, now)
 	if aerr != nil {
 		httpx.WriteError(w, r, aerr)
@@ -116,7 +116,7 @@ func (h *broadcastHandler) handleCreate(w http.ResponseWriter, r *http.Request) 
 	}
 
 	tenantID := httpx.TenantFromContext(r.Context())
-	if err := h.db.CheckFeature(r.Context(), tenantID, "broadcasts"); err != nil {
+	if err := h.DB.CheckFeature(r.Context(), tenantID, "broadcasts"); err != nil {
 		if aerr := subscriptions.PlanLimitAPIError(err, false); aerr != nil {
 			httpx.WriteError(w, r, aerr)
 			return
@@ -134,7 +134,7 @@ func (h *broadcastHandler) handleCreate(w http.ResponseWriter, r *http.Request) 
 	// it), so an immediate retry with the same key polled or got
 	// idempotency_in_progress instead of a clean retry — same ordering
 	// handleSend already uses for exactly this reason.
-	aud, err := h.db.GetAudience(r.Context(), tenantID, req.AudienceID)
+	aud, err := h.DB.GetAudience(r.Context(), tenantID, req.AudienceID)
 	if errors.Is(err, database.ErrNotFound) {
 		httpx.WriteError(w, r, httpx.NewError(httpx.ErrNotFoundType, "audience_not_found", "no audience found with that id"))
 		return
@@ -143,7 +143,7 @@ func (h *broadcastHandler) handleCreate(w http.ResponseWriter, r *http.Request) 
 		httpx.WriteError(w, r, httpx.NewError(httpx.ErrInternal, "internal_error", "failed to load audience"))
 		return
 	}
-	tmpl, err := h.db.GetTemplate(r.Context(), tenantID, req.TemplateID)
+	tmpl, err := h.DB.GetTemplate(r.Context(), tenantID, req.TemplateID)
 	if errors.Is(err, database.ErrNotFound) {
 		httpx.WriteError(w, r, httpx.NewError(httpx.ErrNotFoundType, "template_not_found", "no template found with that id"))
 		return
@@ -157,7 +157,7 @@ func (h *broadcastHandler) handleCreate(w http.ResponseWriter, r *http.Request) 
 		httpx.WriteError(w, r, httpx.NewError(httpx.ErrValidation, "invalid_from", "the From address does not have a valid domain"))
 		return
 	}
-	if _, err := h.db.VerifiedSenderDomain(r.Context(), tenantID, fromDomain); err != nil {
+	if _, err := h.DB.VerifiedSenderDomain(r.Context(), tenantID, fromDomain); err != nil {
 		if errors.Is(err, database.ErrNotFound) {
 			httpx.WriteError(w, r, httpx.NewError(httpx.ErrForbidden, "from_domain_not_authorized", "the From domain is not a verified domain of this account"))
 			return
@@ -186,7 +186,7 @@ func (h *broadcastHandler) handleCreate(w http.ResponseWriter, r *http.Request) 
 		completion = &database.IdempotencyCompletion{Operation: idempotency.OperationBroadcastsCreate, IdempotencyKey: idemKey, Fingerprint: fingerprint}
 	}
 
-	b, err := h.db.CreateBroadcast(r.Context(), database.NewBroadcast{
+	b, err := h.DB.CreateBroadcast(r.Context(), database.NewBroadcast{
 		TenantID: tenantID, AudienceID: aud.ID, TemplateID: tmpl.ID, Name: req.Name,
 		FromAddress: req.From, ReplyTo: req.ReplyTo,
 		SubjectTemplate: tmpl.Subject, TextTemplate: tmpl.Text, HTMLTemplate: tmpl.HTML,
@@ -230,53 +230,53 @@ func validateBroadcastRequest(req createBroadcastRequest, now time.Time) (sendAt
 	return httpx.ParseSendAt(req.SendAt, now)
 }
 
-func (h *broadcastHandler) resolveIdempotency(ctx context.Context, tenantID, idemKey, fingerprint string, now time.Time) (resp broadcastResource, handled bool, err *httpx.APIError) {
-	claim, owned, dbErr := h.db.ClaimIdempotencyKey(ctx, tenantID, idempotency.OperationBroadcastsCreate, idemKey, fingerprint,
+func (h *BroadcastHandler) resolveIdempotency(ctx context.Context, tenantID, idemKey, fingerprint string, now time.Time) (resp BroadcastResource, handled bool, err *httpx.APIError) {
+	claim, owned, dbErr := h.DB.ClaimIdempotencyKey(ctx, tenantID, idempotency.OperationBroadcastsCreate, idemKey, fingerprint,
 		now.Add(emails.IdempotencyRetention), now.Add(-emails.IdempotencyStaleAfter))
 	if dbErr != nil {
-		return broadcastResource{}, false, httpx.NewError(httpx.ErrInternal, "internal_error", "failed to process idempotency key")
+		return BroadcastResource{}, false, httpx.NewError(httpx.ErrInternal, "internal_error", "failed to process idempotency key")
 	}
 	if owned {
-		return broadcastResource{}, false, nil
+		return BroadcastResource{}, false, nil
 	}
 	if claim.Fingerprint != fingerprint {
-		return broadcastResource{}, true, httpx.NewError(httpx.ErrConflictType, "idempotency_key_conflict", "this Idempotency-Key was already used with a different request")
+		return BroadcastResource{}, true, httpx.NewError(httpx.ErrConflictType, "idempotency_key_conflict", "this Idempotency-Key was already used with a different request")
 	}
 	if claim.Status == database.IdempotencyInProgress {
 		var perr *httpx.APIError
 		claim, perr = h.pollIdempotencyCompletion(ctx, tenantID, idemKey)
 		if perr != nil {
-			return broadcastResource{}, true, perr
+			return BroadcastResource{}, true, perr
 		}
 	}
 	resp, ok := h.loadReplay(ctx, tenantID, claim)
 	if !ok {
-		return broadcastResource{}, true, httpx.NewError(httpx.ErrInternal, "internal_error", "failed to load the original result for this idempotency key")
+		return BroadcastResource{}, true, httpx.NewError(httpx.ErrInternal, "internal_error", "failed to load the original result for this idempotency key")
 	}
 	return resp, true, nil
 }
 
-func (h *broadcastHandler) replayIfCompleted(ctx context.Context, tenantID, operation, idemKey, fingerprint string) (broadcastResource, bool) {
-	claim, err := h.db.GetIdempotencyKey(ctx, tenantID, operation, idemKey)
+func (h *BroadcastHandler) replayIfCompleted(ctx context.Context, tenantID, operation, idemKey, fingerprint string) (BroadcastResource, bool) {
+	claim, err := h.DB.GetIdempotencyKey(ctx, tenantID, operation, idemKey)
 	if err != nil || claim.Status != database.IdempotencyCompleted || claim.Fingerprint != fingerprint {
-		return broadcastResource{}, false
+		return BroadcastResource{}, false
 	}
 	return h.loadReplay(ctx, tenantID, claim)
 }
 
-func (h *broadcastHandler) loadReplay(ctx context.Context, tenantID string, claim database.IdempotencyRecord) (broadcastResource, bool) {
+func (h *BroadcastHandler) loadReplay(ctx context.Context, tenantID string, claim database.IdempotencyRecord) (BroadcastResource, bool) {
 	if claim.ResourceID == nil {
-		return broadcastResource{}, false
+		return BroadcastResource{}, false
 	}
-	b, err := h.db.GetBroadcast(ctx, tenantID, *claim.ResourceID)
+	b, err := h.DB.GetBroadcast(ctx, tenantID, *claim.ResourceID)
 	if err != nil {
-		return broadcastResource{}, false
+		return BroadcastResource{}, false
 	}
 	return broadcastFromRow(b), true
 }
 
-func (h *broadcastHandler) pollIdempotencyCompletion(ctx context.Context, tenantID, idemKey string) (database.IdempotencyRecord, *httpx.APIError) {
-	deadline := h.now().Add(emails.IdempotencyPollTimeout)
+func (h *BroadcastHandler) pollIdempotencyCompletion(ctx context.Context, tenantID, idemKey string) (database.IdempotencyRecord, *httpx.APIError) {
+	deadline := h.Now().Add(emails.IdempotencyPollTimeout)
 	ticker := time.NewTicker(emails.IdempotencyPollInterval)
 	defer ticker.Stop()
 	for {
@@ -284,22 +284,22 @@ func (h *broadcastHandler) pollIdempotencyCompletion(ctx context.Context, tenant
 		case <-ctx.Done():
 			return database.IdempotencyRecord{}, httpx.NewError(httpx.ErrTemporarilyUnavailable, "idempotency_in_progress", "a request with this Idempotency-Key is still being processed")
 		case <-ticker.C:
-			claim, err := h.db.GetIdempotencyKey(ctx, tenantID, idempotency.OperationBroadcastsCreate, idemKey)
+			claim, err := h.DB.GetIdempotencyKey(ctx, tenantID, idempotency.OperationBroadcastsCreate, idemKey)
 			if err != nil {
 				return database.IdempotencyRecord{}, httpx.NewError(httpx.ErrInternal, "internal_error", "failed to check idempotency key status")
 			}
 			if claim.Status == database.IdempotencyCompleted {
 				return claim, nil
 			}
-			if h.now().After(deadline) {
+			if h.Now().After(deadline) {
 				return database.IdempotencyRecord{}, httpx.NewError(httpx.ErrTemporarilyUnavailable, "idempotency_in_progress", "a request with this Idempotency-Key is still being processed")
 			}
 		}
 	}
 }
 
-func (h *broadcastHandler) handleGet(w http.ResponseWriter, r *http.Request) {
-	b, err := h.db.GetBroadcast(r.Context(), httpx.TenantFromContext(r.Context()), r.PathValue("id"))
+func (h *BroadcastHandler) HandleGet(w http.ResponseWriter, r *http.Request) {
+	b, err := h.DB.GetBroadcast(r.Context(), httpx.TenantFromContext(r.Context()), r.PathValue("id"))
 	if errors.Is(err, database.ErrNotFound) {
 		httpx.WriteError(w, r, httpx.NewError(httpx.ErrNotFoundType, "broadcast_not_found", "no broadcast found with that id"))
 		return
@@ -311,7 +311,7 @@ func (h *broadcastHandler) handleGet(w http.ResponseWriter, r *http.Request) {
 	httpx.WriteJSON(w, http.StatusOK, broadcastFromRow(b))
 }
 
-func (h *broadcastHandler) handleList(w http.ResponseWriter, r *http.Request) {
+func (h *BroadcastHandler) HandleList(w http.ResponseWriter, r *http.Request) {
 	limit := httpx.DefaultLimit
 	if raw := r.URL.Query().Get("limit"); raw != "" {
 		n, err := strconv.Atoi(raw)
@@ -330,12 +330,12 @@ func (h *broadcastHandler) handleList(w http.ResponseWriter, r *http.Request) {
 		}
 		after = &c
 	}
-	rows, err := h.db.ListBroadcasts(r.Context(), httpx.TenantFromContext(r.Context()), limit+1, after)
+	rows, err := h.DB.ListBroadcasts(r.Context(), httpx.TenantFromContext(r.Context()), limit+1, after)
 	if err != nil {
 		httpx.WriteError(w, r, httpx.NewError(httpx.ErrInternal, "internal_error", "failed to list broadcasts"))
 		return
 	}
-	resp := broadcastList{Data: make([]broadcastResource, 0, min(len(rows), limit))}
+	resp := broadcastList{Data: make([]BroadcastResource, 0, min(len(rows), limit))}
 	for _, row := range rows[:min(len(rows), limit)] {
 		resp.Data = append(resp.Data, broadcastFromRow(row))
 	}
@@ -347,8 +347,8 @@ func (h *broadcastHandler) handleList(w http.ResponseWriter, r *http.Request) {
 	httpx.WriteJSON(w, http.StatusOK, resp)
 }
 
-// handleListRecipients is bounded/keyset-paginated — never the whole set.
-func (h *broadcastHandler) handleListRecipients(w http.ResponseWriter, r *http.Request) {
+// HandleListRecipients is bounded/keyset-paginated — never the whole set.
+func (h *BroadcastHandler) HandleListRecipients(w http.ResponseWriter, r *http.Request) {
 	limit := httpx.DefaultLimit
 	if raw := r.URL.Query().Get("limit"); raw != "" {
 		n, err := strconv.Atoi(raw)
@@ -367,7 +367,7 @@ func (h *broadcastHandler) handleListRecipients(w http.ResponseWriter, r *http.R
 		}
 		after = &c
 	}
-	rows, err := h.db.ListBroadcastRecipients(r.Context(), httpx.TenantFromContext(r.Context()), r.PathValue("id"), limit+1, after)
+	rows, err := h.DB.ListBroadcastRecipients(r.Context(), httpx.TenantFromContext(r.Context()), r.PathValue("id"), limit+1, after)
 	if errors.Is(err, database.ErrNotFound) {
 		httpx.WriteError(w, r, httpx.NewError(httpx.ErrNotFoundType, "broadcast_not_found", "no broadcast found with that id"))
 		return
@@ -376,7 +376,7 @@ func (h *broadcastHandler) handleListRecipients(w http.ResponseWriter, r *http.R
 		httpx.WriteError(w, r, httpx.NewError(httpx.ErrInternal, "internal_error", "failed to list broadcast recipients"))
 		return
 	}
-	resp := broadcastRecipientList{Data: make([]broadcastRecipientResource, 0, min(len(rows), limit))}
+	resp := BroadcastRecipientList{Data: make([]broadcastRecipientResource, 0, min(len(rows), limit))}
 	for _, row := range rows[:min(len(rows), limit)] {
 		resp.Data = append(resp.Data, broadcastRecipientResource{ID: row.ID, ContactID: row.ContactID, Email: row.Email, Status: row.Status, MessageID: row.MessageID})
 	}

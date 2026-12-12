@@ -1,4 +1,4 @@
-package api
+package campaigns
 
 import (
 	"encoding/json"
@@ -11,8 +11,8 @@ import (
 	"github.com/Ferousco-dev/mailx/internal/database"
 )
 
-func (h *broadcastHandler) handleCancel(w http.ResponseWriter, r *http.Request) {
-	b, err := h.db.CancelBroadcast(r.Context(), httpx.TenantFromContext(r.Context()), r.PathValue("id"))
+func (h *BroadcastHandler) HandleCancel(w http.ResponseWriter, r *http.Request) {
+	b, err := h.DB.CancelBroadcast(r.Context(), httpx.TenantFromContext(r.Context()), r.PathValue("id"))
 	if err != nil {
 		httpx.WriteError(w, r, broadcastControlError(err))
 		return
@@ -20,7 +20,7 @@ func (h *broadcastHandler) handleCancel(w http.ResponseWriter, r *http.Request) 
 	httpx.WriteJSON(w, http.StatusOK, broadcastFromRow(b))
 }
 
-func (h *broadcastHandler) handleReschedule(w http.ResponseWriter, r *http.Request) {
+func (h *BroadcastHandler) HandleReschedule(w http.ResponseWriter, r *http.Request) {
 	if !httpx.AcceptsJSONContentType(r.Header.Get("Content-Type")) {
 		httpx.WriteError(w, r, httpx.NewError(httpx.ErrUnsupportedMediaType, "unsupported_media_type", "Content-Type must be application/json"))
 		return
@@ -42,12 +42,12 @@ func (h *broadcastHandler) handleReschedule(w http.ResponseWriter, r *http.Reque
 		httpx.WriteError(w, r, httpx.NewError(httpx.ErrValidation, "missing_send_at", "send_at is required"))
 		return
 	}
-	sendAt, aerr := httpx.ParseSendAt(req.SendAt, h.now())
+	sendAt, aerr := httpx.ParseSendAt(req.SendAt, h.Now())
 	if aerr != nil {
 		httpx.WriteError(w, r, aerr)
 		return
 	}
-	b, err := h.db.RescheduleBroadcast(r.Context(), httpx.TenantFromContext(r.Context()), r.PathValue("id"), *sendAt)
+	b, err := h.DB.RescheduleBroadcast(r.Context(), httpx.TenantFromContext(r.Context()), r.PathValue("id"), *sendAt)
 	if err != nil {
 		httpx.WriteError(w, r, broadcastControlError(err))
 		return
