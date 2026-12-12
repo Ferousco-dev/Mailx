@@ -10,6 +10,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Ferousco-dev/mailx/internal/api/httpx"
+
 	"github.com/Ferousco-dev/mailx/internal/database"
 	"github.com/Ferousco-dev/mailx/internal/emailtemplate"
 )
@@ -52,83 +54,83 @@ func templateFromRow(t database.Template) templateResource {
 	return templateResource{ID: t.ID, Name: t.Name, Subject: t.Subject, Text: t.Text, HTML: t.HTML, CreatedAt: t.CreatedAt, UpdatedAt: t.UpdatedAt}
 }
 
-func templateValidationError(err error) *apiError {
+func templateValidationError(err error) *httpx.APIError {
 	switch {
 	case errors.Is(err, emailtemplate.ErrEmptyName):
-		return newError(ErrValidation, "invalid_name", "name is required")
+		return httpx.NewError(httpx.ErrValidation, "invalid_name", "name is required")
 	case errors.Is(err, emailtemplate.ErrNameTooLong):
-		return newError(ErrValidation, "invalid_name", fmt.Sprintf("name must be at most %d characters", emailtemplate.MaxNameLen))
+		return httpx.NewError(httpx.ErrValidation, "invalid_name", fmt.Sprintf("name must be at most %d characters", emailtemplate.MaxNameLen))
 	case errors.Is(err, emailtemplate.ErrEmptyBody):
-		return newError(ErrValidation, "missing_body", "at least one of text or html is required")
+		return httpx.NewError(httpx.ErrValidation, "missing_body", "at least one of text or html is required")
 	case errors.Is(err, emailtemplate.ErrTooLarge):
-		return newError(ErrValidation, "body_too_large", "subject/text/html exceed the maximum size")
+		return httpx.NewError(httpx.ErrValidation, "body_too_large", "subject/text/html exceed the maximum size")
 	default:
-		return newError(ErrValidation, "invalid_template", err.Error())
+		return httpx.NewError(httpx.ErrValidation, "invalid_template", err.Error())
 	}
 }
 
 func (h *templateHandler) handleCreate(w http.ResponseWriter, r *http.Request) {
-	if !acceptsJSONContentType(r.Header.Get("Content-Type")) {
-		writeError(w, r, newError(ErrUnsupportedMediaType, "unsupported_media_type", "Content-Type must be application/json"))
+	if !httpx.AcceptsJSONContentType(r.Header.Get("Content-Type")) {
+		httpx.WriteError(w, r, httpx.NewError(httpx.ErrUnsupportedMediaType, "unsupported_media_type", "Content-Type must be application/json"))
 		return
 	}
 	var req createTemplateRequest
 	dec := json.NewDecoder(r.Body)
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(&req); err != nil {
-		writeError(w, r, newError(ErrInvalidRequest, "malformed_json", "request body is not valid JSON"))
+		httpx.WriteError(w, r, httpx.NewError(httpx.ErrInvalidRequest, "malformed_json", "request body is not valid JSON"))
 		return
 	}
 	if err := emailtemplate.Validate(req.Name, req.Subject, req.Text, req.HTML); err != nil {
-		writeError(w, r, templateValidationError(err))
+		httpx.WriteError(w, r, templateValidationError(err))
 		return
 	}
 	t, err := h.db.CreateTemplate(r.Context(), database.NewTemplate{
-		TenantID: tenantFromContext(r.Context()), Name: req.Name, Subject: req.Subject, Text: req.Text, HTML: req.HTML,
+		TenantID: httpx.TenantFromContext(r.Context()), Name: req.Name, Subject: req.Subject, Text: req.Text, HTML: req.HTML,
 	})
 	switch {
 	case errors.Is(err, database.ErrConflict):
-		writeError(w, r, newError(ErrConflictType, "template_name_taken", "a template with this name already exists"))
+		httpx.WriteError(w, r, httpx.NewError(httpx.ErrConflictType, "template_name_taken", "a template with this name already exists"))
 	case err != nil:
-		writeError(w, r, newError(ErrInternal, "internal_error", "failed to create template"))
+		httpx.WriteError(w, r, httpx.NewError(httpx.ErrInternal, "internal_error", "failed to create template"))
 	default:
-		writeJSON(w, http.StatusCreated, templateFromRow(t))
+		httpx.WriteJSON(w, http.StatusCreated, templateFromRow(t))
 	}
 }
 
 func (h *templateHandler) handleGet(w http.ResponseWriter, r *http.Request) {
-	t, err := h.db.GetTemplate(r.Context(), tenantFromContext(r.Context()), r.PathValue("id"))
+	t, err := h.db.GetTemplate(r.Context(), httpx.TenantFromContext(r.Context()), r.PathValue("id"))
 	if errors.Is(err, database.ErrNotFound) {
-		writeError(w, r, newError(ErrNotFoundType, "template_not_found", "no template found with that id"))
+		httpx.WriteError(w, r, httpx.NewError(httpx.ErrNotFoundType, "template_not_found", "no template found with that id"))
 		return
 	}
 	if err != nil {
-		writeError(w, r, newError(ErrInternal, "internal_error", "failed to load template"))
+		httpx.WriteError(w, r, httpx.NewError(httpx.ErrInternal, "internal_error", "failed to load template"))
 		return
 	}
-	writeJSON(w, http.StatusOK, templateFromRow(t))
+	httpx.WriteJSON(w, http.StatusOK, templateFromRow(t))
 }
 
 func (h *templateHandler) handleUpdate(w http.ResponseWriter, r *http.Request) {
-	if !acceptsJSONContentType(r.Header.Get("Content-Type")) {
-		writeError(w, r, newError(ErrUnsupportedMediaType, "unsupported_media_type", "Content-Type must be application/json"))
+	if !httpx.AcceptsJSONContentType(r.Header.Get("Content-Type")) {
+		httpx.WriteError(w, r, httpx.NewError(httpx.ErrUnsupportedMediaType, "unsupported_media_type", "Content-Type must be application/json"))
 		return
 	}
 	var req updateTemplateRequest
 	dec := json.NewDecoder(r.Body)
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(&req); err != nil {
-		writeError(w, r, newError(ErrInvalidRequest, "malformed_json", "request body is not valid JSON"))
+		httpx.WriteError(w, r, httpx.NewError(httpx.ErrInvalidRequest, "malformed_json", "request body is not valid JSON"))
 		return
 	}
-	tenantID := tenantFromContext(r.Context())
+	tenantID := httpx.TenantFromContext(r.Context())
 	current, err := h.db.GetTemplate(r.Context(), tenantID, r.PathValue("id"))
 	if errors.Is(err, database.ErrNotFound) {
-		writeError(w, r, newError(ErrNotFoundType, "template_not_found", "no template found with that id"))
+		httpx.WriteError(w, r, httpx.NewError(httpx.ErrNotFoundType, "template_not_found", "no template found with that id"))
 		return
 	}
 	if err != nil {
-		writeError(w, r, newError(ErrInternal, "internal_error", "failed to load template"))
+		httpx.WriteError(w, r, httpx.NewError(httpx.ErrInternal, "internal_error", "failed to load template"))
 		return
 	}
 	name, subject, text, html := current.Name, current.Subject, current.Text, current.HTML
@@ -145,7 +147,7 @@ func (h *templateHandler) handleUpdate(w http.ResponseWriter, r *http.Request) {
 		html = *req.HTML
 	}
 	if err := emailtemplate.Validate(name, subject, text, html); err != nil {
-		writeError(w, r, templateValidationError(err))
+		httpx.WriteError(w, r, templateValidationError(err))
 		return
 	}
 	updated, err := h.db.UpdateTemplate(r.Context(), tenantID, current.ID, database.TemplateUpdate{
@@ -153,36 +155,36 @@ func (h *templateHandler) handleUpdate(w http.ResponseWriter, r *http.Request) {
 	})
 	switch {
 	case errors.Is(err, database.ErrNotFound): // deleted concurrently between the load and the update
-		writeError(w, r, newError(ErrNotFoundType, "template_not_found", "no template found with that id"))
+		httpx.WriteError(w, r, httpx.NewError(httpx.ErrNotFoundType, "template_not_found", "no template found with that id"))
 	case errors.Is(err, database.ErrConflict):
-		writeError(w, r, newError(ErrConflictType, "template_name_taken", "a template with this name already exists"))
+		httpx.WriteError(w, r, httpx.NewError(httpx.ErrConflictType, "template_name_taken", "a template with this name already exists"))
 	case err != nil:
-		writeError(w, r, newError(ErrInternal, "internal_error", "failed to update template"))
+		httpx.WriteError(w, r, httpx.NewError(httpx.ErrInternal, "internal_error", "failed to update template"))
 	default:
-		writeJSON(w, http.StatusOK, templateFromRow(updated))
+		httpx.WriteJSON(w, http.StatusOK, templateFromRow(updated))
 	}
 }
 
 // handleDelete is a hard delete (v0.33: no versioning/soft-delete). Messages
 // already accepted from this template are unaffected — see database.DeleteTemplate.
 func (h *templateHandler) handleDelete(w http.ResponseWriter, r *http.Request) {
-	err := h.db.DeleteTemplate(r.Context(), tenantFromContext(r.Context()), r.PathValue("id"))
+	err := h.db.DeleteTemplate(r.Context(), httpx.TenantFromContext(r.Context()), r.PathValue("id"))
 	switch {
 	case errors.Is(err, database.ErrNotFound):
-		writeError(w, r, newError(ErrNotFoundType, "template_not_found", "no template found with that id"))
+		httpx.WriteError(w, r, httpx.NewError(httpx.ErrNotFoundType, "template_not_found", "no template found with that id"))
 	case err != nil:
-		writeError(w, r, newError(ErrInternal, "internal_error", "failed to delete template"))
+		httpx.WriteError(w, r, httpx.NewError(httpx.ErrInternal, "internal_error", "failed to delete template"))
 	default:
 		w.WriteHeader(http.StatusNoContent)
 	}
 }
 
 func (h *templateHandler) handleList(w http.ResponseWriter, r *http.Request) {
-	limit := defaultLimit
+	limit := httpx.DefaultLimit
 	if raw := r.URL.Query().Get("limit"); raw != "" {
 		n, err := strconv.Atoi(raw)
-		if err != nil || n < 1 || n > maxLimit {
-			writeError(w, r, newError(ErrValidation, "invalid_limit", fmt.Sprintf("limit must be an integer between 1 and %d", maxLimit)))
+		if err != nil || n < 1 || n > httpx.MaxLimit {
+			httpx.WriteError(w, r, httpx.NewError(httpx.ErrValidation, "invalid_limit", fmt.Sprintf("limit must be an integer between 1 and %d", httpx.MaxLimit)))
 			return
 		}
 		limit = n
@@ -191,14 +193,14 @@ func (h *templateHandler) handleList(w http.ResponseWriter, r *http.Request) {
 	if raw := r.URL.Query().Get("cursor"); raw != "" {
 		c, err := decodeTemplateCursor(raw)
 		if err != nil {
-			writeError(w, r, newError(ErrInvalidRequest, "invalid_cursor", "cursor is not valid"))
+			httpx.WriteError(w, r, httpx.NewError(httpx.ErrInvalidRequest, "invalid_cursor", "cursor is not valid"))
 			return
 		}
 		after = &c
 	}
-	rows, err := h.db.ListTemplates(r.Context(), tenantFromContext(r.Context()), limit+1, after)
+	rows, err := h.db.ListTemplates(r.Context(), httpx.TenantFromContext(r.Context()), limit+1, after)
 	if err != nil {
-		writeError(w, r, newError(ErrInternal, "internal_error", "failed to list templates"))
+		httpx.WriteError(w, r, httpx.NewError(httpx.ErrInternal, "internal_error", "failed to list templates"))
 		return
 	}
 	resp := templateList{Data: make([]templateResource, 0, min(len(rows), limit))}
@@ -210,7 +212,7 @@ func (h *templateHandler) handleList(w http.ResponseWriter, r *http.Request) {
 		token := encodeTemplateCursor(database.TemplateCursor{CreatedAt: last.CreatedAt, ID: last.ID})
 		resp.NextCursor = &token
 	}
-	writeJSON(w, http.StatusOK, resp)
+	httpx.WriteJSON(w, http.StatusOK, resp)
 }
 
 func encodeTemplateCursor(c database.TemplateCursor) string {

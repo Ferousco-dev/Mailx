@@ -8,6 +8,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Ferousco-dev/mailx/internal/api/httpx"
+
 	"github.com/Ferousco-dev/mailx/internal/auth"
 	"github.com/Ferousco-dev/mailx/internal/database"
 	"github.com/Ferousco-dev/mailx/internal/ratelimit"
@@ -89,42 +91,42 @@ func (h *orgAPIKeyHandler) handleCreate(w http.ResponseWriter, r *http.Request) 
 	if !ok {
 		return
 	}
-	if !acceptsJSONContentType(r.Header.Get("Content-Type")) {
-		writeError(w, r, newError(ErrUnsupportedMediaType, "unsupported_media_type", "Content-Type must be application/json"))
+	if !httpx.AcceptsJSONContentType(r.Header.Get("Content-Type")) {
+		httpx.WriteError(w, r, httpx.NewError(httpx.ErrUnsupportedMediaType, "unsupported_media_type", "Content-Type must be application/json"))
 		return
 	}
 	var b createAPIKeyBody
-	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxBodyBytes)).Decode(&b); err != nil {
-		writeError(w, r, newError(ErrInvalidRequest, "invalid_json", "request body is not valid JSON"))
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, httpx.MaxBodyBytes)).Decode(&b); err != nil {
+		httpx.WriteError(w, r, httpx.NewError(httpx.ErrInvalidRequest, "invalid_json", "request body is not valid JSON"))
 		return
 	}
 	name := strings.TrimSpace(b.Name)
 	if name == "" || len(name) > maxAPIKeyNameLen {
-		writeError(w, r, newError(ErrValidation, "invalid_name", "name must be 1-200 characters"))
+		httpx.WriteError(w, r, httpx.NewError(httpx.ErrValidation, "invalid_name", "name must be 1-200 characters"))
 		return
 	}
 	if len(b.Scopes) == 0 {
-		writeError(w, r, newError(ErrValidation, "invalid_scopes", "at least one scope is required"))
+		httpx.WriteError(w, r, httpx.NewError(httpx.ErrValidation, "invalid_scopes", "at least one scope is required"))
 		return
 	}
 	seen := make(map[string]bool, len(b.Scopes))
 	for _, s := range b.Scopes {
 		if !auth.ValidScope(s) {
-			writeError(w, r, newError(ErrValidation, "invalid_scopes", "unknown scope: "+s))
+			httpx.WriteError(w, r, httpx.NewError(httpx.ErrValidation, "invalid_scopes", "unknown scope: "+s))
 			return
 		}
 		if seen[s] {
-			writeError(w, r, newError(ErrValidation, "invalid_scopes", "duplicate scope: "+s))
+			httpx.WriteError(w, r, httpx.NewError(httpx.ErrValidation, "invalid_scopes", "duplicate scope: "+s))
 			return
 		}
 		seen[s] = true
 	}
 	gen, rec, err := h.keys.Create(r.Context(), tenantID, name, b.Scopes, nil)
 	if err != nil {
-		writeError(w, r, newError(ErrInternal, "internal_error", "failed to create api key"))
+		httpx.WriteError(w, r, httpx.NewError(httpx.ErrInternal, "internal_error", "failed to create api key"))
 		return
 	}
-	writeJSON(w, http.StatusCreated, createdAPIKeyResource{apiKeyResource: toAPIKeyResource(rec, h.dash.now()), Key: gen.Raw})
+	httpx.WriteJSON(w, http.StatusCreated, createdAPIKeyResource{apiKeyResource: toAPIKeyResource(rec, h.dash.now()), Key: gen.Raw})
 }
 
 func (h *orgAPIKeyHandler) handleList(w http.ResponseWriter, r *http.Request) {
@@ -134,7 +136,7 @@ func (h *orgAPIKeyHandler) handleList(w http.ResponseWriter, r *http.Request) {
 	}
 	keys, err := h.keys.List(r.Context(), tenantID)
 	if err != nil {
-		writeError(w, r, newError(ErrInternal, "internal_error", "failed to list api keys"))
+		httpx.WriteError(w, r, httpx.NewError(httpx.ErrInternal, "internal_error", "failed to list api keys"))
 		return
 	}
 	now := h.dash.now()
@@ -142,7 +144,7 @@ func (h *orgAPIKeyHandler) handleList(w http.ResponseWriter, r *http.Request) {
 	for _, k := range keys {
 		out = append(out, toAPIKeyResource(k, now))
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"data": out})
+	httpx.WriteJSON(w, http.StatusOK, map[string]any{"data": out})
 }
 
 // orgKey loads {keyId} and confirms it belongs to the {id} org. A key of
@@ -150,11 +152,11 @@ func (h *orgAPIKeyHandler) handleList(w http.ResponseWriter, r *http.Request) {
 func (h *orgAPIKeyHandler) orgKey(w http.ResponseWriter, r *http.Request, tenantID string) (database.APIKey, bool) {
 	k, err := h.dash.db.GetAPIKeyByKeyID(r.Context(), r.PathValue("keyId"))
 	if errors.Is(err, database.ErrNotFound) || (err == nil && k.TenantID != tenantID) {
-		writeError(w, r, newError(ErrNotFoundType, "api_key_not_found", "api key not found"))
+		httpx.WriteError(w, r, httpx.NewError(httpx.ErrNotFoundType, "api_key_not_found", "api key not found"))
 		return database.APIKey{}, false
 	}
 	if err != nil {
-		writeError(w, r, newError(ErrInternal, "internal_error", "failed to load api key"))
+		httpx.WriteError(w, r, httpx.NewError(httpx.ErrInternal, "internal_error", "failed to load api key"))
 		return database.APIKey{}, false
 	}
 	return k, true
@@ -171,7 +173,7 @@ func (h *orgAPIKeyHandler) handleRotate(w http.ResponseWriter, r *http.Request) 
 	}
 	now := h.dash.now()
 	if k.RevokedAt != nil || (k.ExpiresAt != nil && !k.ExpiresAt.After(now)) {
-		writeError(w, r, newError(ErrConflictType, "api_key_not_active", "only an active api key can be rotated; create a new one instead"))
+		httpx.WriteError(w, r, httpx.NewError(httpx.ErrConflictType, "api_key_not_active", "only an active api key can be rotated; create a new one instead"))
 		return
 	}
 	// Grace 0: the old key stops authenticating immediately (DEC-247).
@@ -185,13 +187,13 @@ func (h *orgAPIKeyHandler) handleRotate(w http.ResponseWriter, r *http.Request) 
 			// Rotate call - auth.Service.Rotate wraps ErrRevoked/ErrExpired
 			// for exactly this case (CodeRabbit, PR #28); previously this
 			// fell through to a generic 500 instead of the correct 409.
-			writeError(w, r, newError(ErrConflictType, "api_key_not_active", "only an active api key can be rotated; create a new one instead"))
+			httpx.WriteError(w, r, httpx.NewError(httpx.ErrConflictType, "api_key_not_active", "only an active api key can be rotated; create a new one instead"))
 			return
 		}
-		writeError(w, r, newError(ErrInternal, "internal_error", "failed to rotate api key"))
+		httpx.WriteError(w, r, httpx.NewError(httpx.ErrInternal, "internal_error", "failed to rotate api key"))
 		return
 	}
-	writeJSON(w, http.StatusOK, createdAPIKeyResource{apiKeyResource: toAPIKeyResource(rec, now), Key: gen.Raw})
+	httpx.WriteJSON(w, http.StatusOK, createdAPIKeyResource{apiKeyResource: toAPIKeyResource(rec, now), Key: gen.Raw})
 }
 
 // handleRevoke matches the CLI's revoke-api-key semantics exactly: revoking
@@ -211,9 +213,9 @@ func (h *orgAPIKeyHandler) handleRevoke(w http.ResponseWriter, r *http.Request) 
 	case err == nil:
 		w.WriteHeader(http.StatusNoContent)
 	case errors.Is(err, database.ErrNotFound):
-		writeError(w, r, newError(ErrNotFoundType, "api_key_not_found", "api key not found or already revoked"))
+		httpx.WriteError(w, r, httpx.NewError(httpx.ErrNotFoundType, "api_key_not_found", "api key not found or already revoked"))
 	default:
-		writeError(w, r, newError(ErrInternal, "internal_error", "failed to revoke api key"))
+		httpx.WriteError(w, r, httpx.NewError(httpx.ErrInternal, "internal_error", "failed to revoke api key"))
 	}
 }
 
@@ -226,7 +228,7 @@ func apiKeyMintLimitMiddleware(a *AbuseControls) func(http.Handler) http.Handler
 			return next
 		}
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			humanID, _ := humanIDFromContext(r.Context())
+			humanID, _ := httpx.HumanIDFromContext(r.Context())
 			p := a.Policy
 			dec, err := a.Limiter.Allow(r.Context(),
 				ratelimit.Bucket{Key: "org:apikey:human:" + humanID, Rate: p.APIKeyMintRate, Burst: p.APIKeyMintBurst, Cost: 1},
@@ -235,17 +237,17 @@ func apiKeyMintLimitMiddleware(a *AbuseControls) func(http.Handler) http.Handler
 			case err != nil:
 				a.Metrics.AbuseDecision("api_key_mint", "unavailable")
 				a.log().Error("rate_limiter_unavailable", "route_class", "api_key_mint")
-				e := newError(ErrTemporarilyUnavailable, "rate_limiter_unavailable", "request limiting is temporarily unavailable; retry later")
+				e := httpx.NewError(httpx.ErrTemporarilyUnavailable, "rate_limiter_unavailable", "request limiting is temporarily unavailable; retry later")
 				e.RetryAfter = unavailableRetryAfter
-				writeError(w, r, e)
+				httpx.WriteError(w, r, e)
 			case dec.Impossible:
 				a.Metrics.AbuseDecision("api_key_mint", "impossible")
-				writeError(w, r, newError(ErrInternal, "internal_error", "request limit is misconfigured"))
+				httpx.WriteError(w, r, httpx.NewError(httpx.ErrInternal, "internal_error", "request limit is misconfigured"))
 			case !dec.Allowed:
 				a.Metrics.AbuseDecision("api_key_mint", "limited")
-				e := newError(ErrRateLimited, "api_key_rate_limited", "too many api keys created or rotated; retry after the interval in Retry-After")
+				e := httpx.NewError(httpx.ErrRateLimited, "api_key_rate_limited", "too many api keys created or rotated; retry after the interval in Retry-After")
 				e.RetryAfter = ratelimit.RetryAfterSeconds(dec.RetryAfter)
-				writeError(w, r, e)
+				httpx.WriteError(w, r, e)
 			default:
 				a.Metrics.AbuseDecision("api_key_mint", "allowed")
 				next.ServeHTTP(w, r)

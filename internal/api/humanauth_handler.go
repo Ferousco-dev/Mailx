@@ -9,6 +9,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Ferousco-dev/mailx/internal/api/httpx"
+
 	"github.com/Ferousco-dev/mailx/internal/database"
 	"github.com/Ferousco-dev/mailx/internal/humanauth"
 )
@@ -56,25 +58,25 @@ type signupRequest struct {
 }
 
 func (h *humanAuthHandler) handleSignup(w http.ResponseWriter, r *http.Request) {
-	if !acceptsJSONContentType(r.Header.Get("Content-Type")) {
-		writeError(w, r, newError(ErrUnsupportedMediaType, "unsupported_media_type", "Content-Type must be application/json"))
+	if !httpx.AcceptsJSONContentType(r.Header.Get("Content-Type")) {
+		httpx.WriteError(w, r, httpx.NewError(httpx.ErrUnsupportedMediaType, "unsupported_media_type", "Content-Type must be application/json"))
 		return
 	}
 	var req signupRequest
-	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxBodyBytes)).Decode(&req); err != nil {
-		writeError(w, r, newError(ErrInvalidRequest, "invalid_json", "request body is not valid JSON"))
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, httpx.MaxBodyBytes)).Decode(&req); err != nil {
+		httpx.WriteError(w, r, httpx.NewError(httpx.ErrInvalidRequest, "invalid_json", "request body is not valid JSON"))
 		return
 	}
 	session, err := h.svc.SignUp(r.Context(), req.Name, req.Email, req.Password)
 	if err != nil {
 		if errors.Is(err, humanauth.ErrEmailTaken) {
-			writeError(w, r, newError(ErrConflictType, "email_taken", "an account with this email already exists"))
+			httpx.WriteError(w, r, httpx.NewError(httpx.ErrConflictType, "email_taken", "an account with this email already exists"))
 			return
 		}
-		writeError(w, r, newError(ErrValidation, "invalid_signup", err.Error()))
+		httpx.WriteError(w, r, httpx.NewError(httpx.ErrValidation, "invalid_signup", err.Error()))
 		return
 	}
-	writeJSON(w, http.StatusCreated, sessionResponseFrom(session))
+	httpx.WriteJSON(w, http.StatusCreated, sessionResponseFrom(session))
 }
 
 type loginRequest struct {
@@ -84,13 +86,13 @@ type loginRequest struct {
 }
 
 func (h *humanAuthHandler) handleLogin(w http.ResponseWriter, r *http.Request) {
-	if !acceptsJSONContentType(r.Header.Get("Content-Type")) {
-		writeError(w, r, newError(ErrUnsupportedMediaType, "unsupported_media_type", "Content-Type must be application/json"))
+	if !httpx.AcceptsJSONContentType(r.Header.Get("Content-Type")) {
+		httpx.WriteError(w, r, httpx.NewError(httpx.ErrUnsupportedMediaType, "unsupported_media_type", "Content-Type must be application/json"))
 		return
 	}
 	var req loginRequest
-	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxBodyBytes)).Decode(&req); err != nil {
-		writeError(w, r, newError(ErrInvalidRequest, "invalid_json", "request body is not valid JSON"))
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, httpx.MaxBodyBytes)).Decode(&req); err != nil {
+		httpx.WriteError(w, r, httpx.NewError(httpx.ErrInvalidRequest, "invalid_json", "request body is not valid JSON"))
 		return
 	}
 	session, err := h.svc.Login(r.Context(), req.Email, req.Password)
@@ -100,10 +102,10 @@ func (h *humanAuthHandler) handleLogin(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		// Login intentionally returns the SAME error for "no such email"
 		// and "wrong password" — see humanauth.Service.Login's doc.
-		writeError(w, r, newError(ErrAuthentication, "invalid_credentials", "invalid email or password"))
+		httpx.WriteError(w, r, httpx.NewError(httpx.ErrAuthentication, "invalid_credentials", "invalid email or password"))
 		return
 	}
-	writeJSON(w, http.StatusOK, sessionResponseFrom(session))
+	httpx.WriteJSON(w, http.StatusOK, sessionResponseFrom(session))
 }
 
 type refreshRequest struct {
@@ -111,35 +113,35 @@ type refreshRequest struct {
 }
 
 func (h *humanAuthHandler) handleRefresh(w http.ResponseWriter, r *http.Request) {
-	if !acceptsJSONContentType(r.Header.Get("Content-Type")) {
-		writeError(w, r, newError(ErrUnsupportedMediaType, "unsupported_media_type", "Content-Type must be application/json"))
+	if !httpx.AcceptsJSONContentType(r.Header.Get("Content-Type")) {
+		httpx.WriteError(w, r, httpx.NewError(httpx.ErrUnsupportedMediaType, "unsupported_media_type", "Content-Type must be application/json"))
 		return
 	}
 	var req refreshRequest
-	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxBodyBytes)).Decode(&req); err != nil || req.RefreshToken == "" {
-		writeError(w, r, newError(ErrInvalidRequest, "invalid_json", "refresh_token is required"))
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, httpx.MaxBodyBytes)).Decode(&req); err != nil || req.RefreshToken == "" {
+		httpx.WriteError(w, r, httpx.NewError(httpx.ErrInvalidRequest, "invalid_json", "refresh_token is required"))
 		return
 	}
 	session, err := h.svc.Refresh(r.Context(), req.RefreshToken)
 	if err != nil {
-		writeError(w, r, newError(ErrAuthentication, "invalid_refresh_token", "refresh token is invalid, expired, or revoked"))
+		httpx.WriteError(w, r, httpx.NewError(httpx.ErrAuthentication, "invalid_refresh_token", "refresh token is invalid, expired, or revoked"))
 		return
 	}
-	writeJSON(w, http.StatusOK, sessionResponseFrom(session))
+	httpx.WriteJSON(w, http.StatusOK, sessionResponseFrom(session))
 }
 
 func (h *humanAuthHandler) handleLogout(w http.ResponseWriter, r *http.Request) {
-	if !acceptsJSONContentType(r.Header.Get("Content-Type")) {
-		writeError(w, r, newError(ErrUnsupportedMediaType, "unsupported_media_type", "Content-Type must be application/json"))
+	if !httpx.AcceptsJSONContentType(r.Header.Get("Content-Type")) {
+		httpx.WriteError(w, r, httpx.NewError(httpx.ErrUnsupportedMediaType, "unsupported_media_type", "Content-Type must be application/json"))
 		return
 	}
 	var req refreshRequest
-	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxBodyBytes)).Decode(&req); err != nil || req.RefreshToken == "" {
-		writeError(w, r, newError(ErrInvalidRequest, "invalid_json", "refresh_token is required"))
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, httpx.MaxBodyBytes)).Decode(&req); err != nil || req.RefreshToken == "" {
+		httpx.WriteError(w, r, httpx.NewError(httpx.ErrInvalidRequest, "invalid_json", "refresh_token is required"))
 		return
 	}
 	if err := h.svc.Logout(r.Context(), req.RefreshToken); err != nil {
-		writeError(w, r, newError(ErrInternal, "logout_failed", "could not log out"))
+		httpx.WriteError(w, r, httpx.NewError(httpx.ErrInternal, "logout_failed", "could not log out"))
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)
@@ -156,19 +158,19 @@ type forgotPasswordRequest struct {
 // account" from "it doesn't", the same anti-enumeration posture Login
 // already uses. A genuine internal error is logged, never surfaced.
 func (h *humanAuthHandler) handleForgotPassword(w http.ResponseWriter, r *http.Request) {
-	if !acceptsJSONContentType(r.Header.Get("Content-Type")) {
-		writeError(w, r, newError(ErrUnsupportedMediaType, "unsupported_media_type", "Content-Type must be application/json"))
+	if !httpx.AcceptsJSONContentType(r.Header.Get("Content-Type")) {
+		httpx.WriteError(w, r, httpx.NewError(httpx.ErrUnsupportedMediaType, "unsupported_media_type", "Content-Type must be application/json"))
 		return
 	}
 	var req forgotPasswordRequest
-	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxBodyBytes)).Decode(&req); err != nil || req.Email == "" {
-		writeError(w, r, newError(ErrInvalidRequest, "invalid_json", "email is required"))
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, httpx.MaxBodyBytes)).Decode(&req); err != nil || req.Email == "" {
+		httpx.WriteError(w, r, httpx.NewError(httpx.ErrInvalidRequest, "invalid_json", "email is required"))
 		return
 	}
 	if err := h.svc.ForgotPassword(r.Context(), req.Email); err != nil {
 		slog.Default().Error("forgot_password_failed", "error", err.Error())
 	}
-	writeJSON(w, http.StatusOK, map[string]string{"message": "if an account exists for that email, a password reset link has been sent"})
+	httpx.WriteJSON(w, http.StatusOK, map[string]string{"message": "if an account exists for that email, a password reset link has been sent"})
 }
 
 type resetPasswordRequest struct {
@@ -178,34 +180,34 @@ type resetPasswordRequest struct {
 }
 
 func (h *humanAuthHandler) handleResetPassword(w http.ResponseWriter, r *http.Request) {
-	if !acceptsJSONContentType(r.Header.Get("Content-Type")) {
-		writeError(w, r, newError(ErrUnsupportedMediaType, "unsupported_media_type", "Content-Type must be application/json"))
+	if !httpx.AcceptsJSONContentType(r.Header.Get("Content-Type")) {
+		httpx.WriteError(w, r, httpx.NewError(httpx.ErrUnsupportedMediaType, "unsupported_media_type", "Content-Type must be application/json"))
 		return
 	}
 	var req resetPasswordRequest
-	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxBodyBytes)).Decode(&req); err != nil {
-		writeError(w, r, newError(ErrInvalidRequest, "invalid_json", "request body is not valid JSON"))
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, httpx.MaxBodyBytes)).Decode(&req); err != nil {
+		httpx.WriteError(w, r, httpx.NewError(httpx.ErrInvalidRequest, "invalid_json", "request body is not valid JSON"))
 		return
 	}
 	if req.Token == "" || req.NewPassword == "" {
-		writeError(w, r, newError(ErrValidation, "invalid_reset", "token and new_password are required"))
+		httpx.WriteError(w, r, httpx.NewError(httpx.ErrValidation, "invalid_reset", "token and new_password are required"))
 		return
 	}
 	// A client-side mismatch check is the primary UX guard; this is
 	// defense in depth against a client bug, not the only check.
 	if req.ConfirmPassword != "" && req.ConfirmPassword != req.NewPassword {
-		writeError(w, r, newError(ErrValidation, "password_mismatch", "new_password and confirm_password do not match"))
+		httpx.WriteError(w, r, httpx.NewError(httpx.ErrValidation, "password_mismatch", "new_password and confirm_password do not match"))
 		return
 	}
 	if err := h.svc.ResetPassword(r.Context(), req.Token, req.NewPassword); err != nil {
 		if errors.Is(err, humanauth.ErrPasswordResetTokenInvalid) {
-			writeError(w, r, newError(ErrValidation, "invalid_reset_token", "this reset link is invalid or has expired"))
+			httpx.WriteError(w, r, httpx.NewError(httpx.ErrValidation, "invalid_reset_token", "this reset link is invalid or has expired"))
 			return
 		}
-		writeError(w, r, newError(ErrValidation, "invalid_reset", err.Error()))
+		httpx.WriteError(w, r, httpx.NewError(httpx.ErrValidation, "invalid_reset", err.Error()))
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]string{"message": "password updated; all other sessions have been signed out"})
+	httpx.WriteJSON(w, http.StatusOK, map[string]string{"message": "password updated; all other sessions have been signed out"})
 }
 
 type verifyEmailRequest struct {
@@ -215,44 +217,44 @@ type verifyEmailRequest struct {
 // handleVerifyEmail is public: the link may be opened on a device with no
 // session. Every token failure collapses to one generic error.
 func (h *humanAuthHandler) handleVerifyEmail(w http.ResponseWriter, r *http.Request) {
-	if !acceptsJSONContentType(r.Header.Get("Content-Type")) {
-		writeError(w, r, newError(ErrUnsupportedMediaType, "unsupported_media_type", "Content-Type must be application/json"))
+	if !httpx.AcceptsJSONContentType(r.Header.Get("Content-Type")) {
+		httpx.WriteError(w, r, httpx.NewError(httpx.ErrUnsupportedMediaType, "unsupported_media_type", "Content-Type must be application/json"))
 		return
 	}
 	var req verifyEmailRequest
-	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxBodyBytes)).Decode(&req); err != nil || req.Token == "" {
-		writeError(w, r, newError(ErrInvalidRequest, "invalid_json", "token is required"))
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, httpx.MaxBodyBytes)).Decode(&req); err != nil || req.Token == "" {
+		httpx.WriteError(w, r, httpx.NewError(httpx.ErrInvalidRequest, "invalid_json", "token is required"))
 		return
 	}
 	if err := h.svc.VerifyEmail(r.Context(), req.Token); err != nil {
 		if errors.Is(err, humanauth.ErrEmailVerificationTokenInvalid) {
-			writeError(w, r, newError(ErrValidation, "invalid_verification_token", "this verification link is invalid or has expired"))
+			httpx.WriteError(w, r, httpx.NewError(httpx.ErrValidation, "invalid_verification_token", "this verification link is invalid or has expired"))
 			return
 		}
 		slog.Default().Error("verify_email_failed", "error", err.Error())
-		writeError(w, r, newError(ErrInternal, "internal_error", "could not verify email"))
+		httpx.WriteError(w, r, httpx.NewError(httpx.ErrInternal, "internal_error", "could not verify email"))
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]string{"message": "email verified"})
+	httpx.WriteJSON(w, http.StatusOK, map[string]string{"message": "email verified"})
 }
 
 // handleResendVerification ALWAYS responds with the same generic message
 // (unknown, already verified, sent, or internal failure) - same
 // anti-enumeration posture as handleForgotPassword.
 func (h *humanAuthHandler) handleResendVerification(w http.ResponseWriter, r *http.Request) {
-	if !acceptsJSONContentType(r.Header.Get("Content-Type")) {
-		writeError(w, r, newError(ErrUnsupportedMediaType, "unsupported_media_type", "Content-Type must be application/json"))
+	if !httpx.AcceptsJSONContentType(r.Header.Get("Content-Type")) {
+		httpx.WriteError(w, r, httpx.NewError(httpx.ErrUnsupportedMediaType, "unsupported_media_type", "Content-Type must be application/json"))
 		return
 	}
 	var req forgotPasswordRequest
-	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxBodyBytes)).Decode(&req); err != nil || req.Email == "" {
-		writeError(w, r, newError(ErrInvalidRequest, "invalid_json", "email is required"))
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, httpx.MaxBodyBytes)).Decode(&req); err != nil || req.Email == "" {
+		httpx.WriteError(w, r, httpx.NewError(httpx.ErrInvalidRequest, "invalid_json", "email is required"))
 		return
 	}
 	if err := h.svc.ResendVerification(r.Context(), req.Email); err != nil {
 		slog.Default().Error("resend_verification_failed", "error", err.Error())
 	}
-	writeJSON(w, http.StatusOK, map[string]string{"message": "if an unverified account exists for that email, a verification link has been sent"})
+	httpx.WriteJSON(w, http.StatusOK, map[string]string{"message": "if an unverified account exists for that email, a verification link has been sent"})
 }
 
 type createOrgRequest struct {
@@ -271,44 +273,44 @@ func orgResourceFrom(t database.Tenant) orgResource {
 }
 
 func (h *humanAuthHandler) handleCreateOrg(w http.ResponseWriter, r *http.Request) {
-	humanID, ok := humanIDFromContext(r.Context())
+	humanID, ok := httpx.HumanIDFromContext(r.Context())
 	if !ok {
-		writeError(w, r, newError(ErrAuthentication, "invalid_access_token", "missing or invalid access token"))
+		httpx.WriteError(w, r, httpx.NewError(httpx.ErrAuthentication, "invalid_access_token", "missing or invalid access token"))
 		return
 	}
-	if !acceptsJSONContentType(r.Header.Get("Content-Type")) {
-		writeError(w, r, newError(ErrUnsupportedMediaType, "unsupported_media_type", "Content-Type must be application/json"))
+	if !httpx.AcceptsJSONContentType(r.Header.Get("Content-Type")) {
+		httpx.WriteError(w, r, httpx.NewError(httpx.ErrUnsupportedMediaType, "unsupported_media_type", "Content-Type must be application/json"))
 		return
 	}
 	var req createOrgRequest
-	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxBodyBytes)).Decode(&req); err != nil {
-		writeError(w, r, newError(ErrInvalidRequest, "invalid_json", "request body is not valid JSON"))
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, httpx.MaxBodyBytes)).Decode(&req); err != nil {
+		httpx.WriteError(w, r, httpx.NewError(httpx.ErrInvalidRequest, "invalid_json", "request body is not valid JSON"))
 		return
 	}
 	tenant, err := h.svc.CreateOrganization(r.Context(), humanID, req.Name, req.Slug)
 	if err != nil {
-		writeError(w, r, newError(ErrValidation, "invalid_organization", err.Error()))
+		httpx.WriteError(w, r, httpx.NewError(httpx.ErrValidation, "invalid_organization", err.Error()))
 		return
 	}
-	writeJSON(w, http.StatusCreated, orgResourceFrom(tenant))
+	httpx.WriteJSON(w, http.StatusCreated, orgResourceFrom(tenant))
 }
 
 func (h *humanAuthHandler) handleListOrgs(w http.ResponseWriter, r *http.Request) {
-	humanID, ok := humanIDFromContext(r.Context())
+	humanID, ok := httpx.HumanIDFromContext(r.Context())
 	if !ok {
-		writeError(w, r, newError(ErrAuthentication, "invalid_access_token", "missing or invalid access token"))
+		httpx.WriteError(w, r, httpx.NewError(httpx.ErrAuthentication, "invalid_access_token", "missing or invalid access token"))
 		return
 	}
 	tenants, err := h.svc.ListOrganizationsForHuman(r.Context(), humanID)
 	if err != nil {
-		writeError(w, r, newError(ErrInternal, "list_organizations_failed", "could not list organizations"))
+		httpx.WriteError(w, r, httpx.NewError(httpx.ErrInternal, "list_organizations_failed", "could not list organizations"))
 		return
 	}
 	out := make([]orgResource, 0, len(tenants))
 	for _, t := range tenants {
 		out = append(out, orgResourceFrom(t))
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"data": out})
+	httpx.WriteJSON(w, http.StatusOK, map[string]any{"data": out})
 }
 
 type inviteRequest struct {
@@ -321,19 +323,19 @@ type inviteRequest struct {
 // itself re-checks tenant_members before doing anything, so this handler's
 // job is only request parsing and error-shape translation.
 func (h *humanAuthHandler) handleCreateInvite(w http.ResponseWriter, r *http.Request) {
-	humanID, ok := humanIDFromContext(r.Context())
+	humanID, ok := httpx.HumanIDFromContext(r.Context())
 	if !ok {
-		writeError(w, r, newError(ErrAuthentication, "invalid_access_token", "missing or invalid access token"))
+		httpx.WriteError(w, r, httpx.NewError(httpx.ErrAuthentication, "invalid_access_token", "missing or invalid access token"))
 		return
 	}
 	tenantID := r.PathValue("id")
-	if !acceptsJSONContentType(r.Header.Get("Content-Type")) {
-		writeError(w, r, newError(ErrUnsupportedMediaType, "unsupported_media_type", "Content-Type must be application/json"))
+	if !httpx.AcceptsJSONContentType(r.Header.Get("Content-Type")) {
+		httpx.WriteError(w, r, httpx.NewError(httpx.ErrUnsupportedMediaType, "unsupported_media_type", "Content-Type must be application/json"))
 		return
 	}
 	var req inviteRequest
-	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxBodyBytes)).Decode(&req); err != nil || req.Email == "" {
-		writeError(w, r, newError(ErrInvalidRequest, "invalid_json", "email is required"))
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, httpx.MaxBodyBytes)).Decode(&req); err != nil || req.Email == "" {
+		httpx.WriteError(w, r, httpx.NewError(httpx.ErrInvalidRequest, "invalid_json", "email is required"))
 		return
 	}
 	// Validate BEFORE it ever reaches the database: an address with, say,
@@ -341,23 +343,23 @@ func (h *humanAuthHandler) handleCreateInvite(w http.ResponseWriter, r *http.Req
 	// constraint and surface a raw PostgreSQL error to the caller instead
 	// of a useful validation response (Greptile P2, PR #23).
 	if _, err := stdmail.ParseAddress(req.Email); err != nil {
-		writeError(w, r, newError(ErrValidation, "invalid_email", "email is not a valid address"))
+		httpx.WriteError(w, r, httpx.NewError(httpx.ErrValidation, "invalid_email", "email is not a valid address"))
 		return
 	}
 	if err := h.svc.InviteToOrganization(r.Context(), humanID, tenantID, req.Email); err != nil {
 		if errors.Is(err, humanauth.ErrNotOrgOwner) {
-			writeError(w, r, newError(ErrForbidden, "not_org_owner", "only an organization owner can send invitations"))
+			httpx.WriteError(w, r, httpx.NewError(httpx.ErrForbidden, "not_org_owner", "only an organization owner can send invitations"))
 			return
 		}
 		if aerr := planLimitAPIError(err, false); aerr != nil {
-			writeError(w, r, aerr)
+			httpx.WriteError(w, r, aerr)
 			return
 		}
 		slog.Default().Error("org_invite_failed", "error", err.Error())
-		writeError(w, r, newError(ErrValidation, "invalid_invitation", err.Error()))
+		httpx.WriteError(w, r, httpx.NewError(httpx.ErrValidation, "invalid_invitation", err.Error()))
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]string{"message": "invitation sent"})
+	httpx.WriteJSON(w, http.StatusOK, map[string]string{"message": "invitation sent"})
 }
 
 type acceptInviteRequest struct {
@@ -376,20 +378,20 @@ type acceptInviteRequest struct {
 // handler ever saw it — so the bearer token here is read directly and
 // treated as optional.
 func (h *humanAuthHandler) handleAcceptInvite(w http.ResponseWriter, r *http.Request) {
-	if !acceptsJSONContentType(r.Header.Get("Content-Type")) {
-		writeError(w, r, newError(ErrUnsupportedMediaType, "unsupported_media_type", "Content-Type must be application/json"))
+	if !httpx.AcceptsJSONContentType(r.Header.Get("Content-Type")) {
+		httpx.WriteError(w, r, httpx.NewError(httpx.ErrUnsupportedMediaType, "unsupported_media_type", "Content-Type must be application/json"))
 		return
 	}
 	var req acceptInviteRequest
-	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxBodyBytes)).Decode(&req); err != nil || req.Token == "" {
-		writeError(w, r, newError(ErrInvalidRequest, "invalid_json", "token is required"))
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, httpx.MaxBodyBytes)).Decode(&req); err != nil || req.Token == "" {
+		httpx.WriteError(w, r, httpx.NewError(httpx.ErrInvalidRequest, "invalid_json", "token is required"))
 		return
 	}
 	var existingHumanID string
 	if token, ok := extractBearerHumanToken(r); ok {
 		claims, err := h.svc.VerifyAccessToken(token)
 		if err != nil {
-			writeError(w, r, newError(ErrAuthentication, "invalid_access_token", "access token is invalid or expired"))
+			httpx.WriteError(w, r, httpx.NewError(httpx.ErrAuthentication, "invalid_access_token", "access token is invalid or expired"))
 			return
 		}
 		existingHumanID = claims.HumanID
@@ -398,15 +400,15 @@ func (h *humanAuthHandler) handleAcceptInvite(w http.ResponseWriter, r *http.Req
 	if err != nil {
 		switch {
 		case errors.Is(err, database.ErrPlanLimit):
-			writeError(w, r, planLimitAPIError(err, false))
+			httpx.WriteError(w, r, planLimitAPIError(err, false))
 		case errors.Is(err, humanauth.ErrOrgInvitationInvalid):
-			writeError(w, r, newError(ErrValidation, "invalid_invitation_token", "this invitation is invalid or has expired"))
+			httpx.WriteError(w, r, httpx.NewError(httpx.ErrValidation, "invalid_invitation_token", "this invitation is invalid or has expired"))
 		case errors.Is(err, humanauth.ErrOrgInvitationEmailMismatch):
-			writeError(w, r, newError(ErrForbidden, "invitation_email_mismatch", "this invitation was sent to a different email address"))
+			httpx.WriteError(w, r, httpx.NewError(httpx.ErrForbidden, "invitation_email_mismatch", "this invitation was sent to a different email address"))
 		case errors.Is(err, humanauth.ErrEmailTaken):
-			writeError(w, r, newError(ErrConflictType, "email_taken", "an account with this email already exists; log in and try again"))
+			httpx.WriteError(w, r, httpx.NewError(httpx.ErrConflictType, "email_taken", "an account with this email already exists; log in and try again"))
 		default:
-			writeError(w, r, newError(ErrValidation, "invalid_invitation", err.Error()))
+			httpx.WriteError(w, r, httpx.NewError(httpx.ErrValidation, "invalid_invitation", err.Error()))
 		}
 		return
 	}
@@ -414,7 +416,7 @@ func (h *humanAuthHandler) handleAcceptInvite(w http.ResponseWriter, r *http.Req
 	if result.Session != nil {
 		resp["session"] = sessionResponseFrom(*result.Session)
 	}
-	writeJSON(w, http.StatusOK, resp)
+	httpx.WriteJSON(w, http.StatusOK, resp)
 }
 
 // extractBearerHumanToken parses "Bearer <token>" the same way
@@ -439,15 +441,15 @@ func humanAuthMiddleware(svc *humanauth.Service) func(http.Handler) http.Handler
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			token, ok := extractBearerHumanToken(r)
 			if !ok {
-				writeError(w, r, newError(ErrAuthentication, "invalid_access_token", "missing or malformed Authorization header"))
+				httpx.WriteError(w, r, httpx.NewError(httpx.ErrAuthentication, "invalid_access_token", "missing or malformed Authorization header"))
 				return
 			}
 			claims, err := svc.VerifyAccessToken(token)
 			if err != nil {
-				writeError(w, r, newError(ErrAuthentication, "invalid_access_token", "access token is invalid or expired"))
+				httpx.WriteError(w, r, httpx.NewError(httpx.ErrAuthentication, "invalid_access_token", "access token is invalid or expired"))
 				return
 			}
-			next.ServeHTTP(w, withHumanID(r, claims.HumanID))
+			next.ServeHTTP(w, httpx.WithHumanID(r, claims.HumanID))
 		})
 	}
 }

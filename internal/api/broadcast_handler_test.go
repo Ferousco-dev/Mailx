@@ -8,6 +8,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Ferousco-dev/mailx/internal/api/httpx"
+
 	"github.com/Ferousco-dev/mailx/internal/auth"
 )
 
@@ -81,8 +83,8 @@ func TestBroadcastListsRecipientsBounded(t *testing.T) {
 	// Expansion is async: the list may be empty right after acceptance — the
 	// important thing is the endpoint responds correctly and is bounded, not
 	// that it already has data (that's the expander's job, tested separately).
-	if len(list.Data) > defaultLimit {
-		t.Fatalf("%d rows, want <= %d", len(list.Data), defaultLimit)
+	if len(list.Data) > httpx.DefaultLimit {
+		t.Fatalf("%d rows, want <= %d", len(list.Data), httpx.DefaultLimit)
 	}
 }
 

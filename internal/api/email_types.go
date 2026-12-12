@@ -6,6 +6,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Ferousco-dev/mailx/internal/api/httpx"
+
 	"github.com/Ferousco-dev/mailx/internal/database"
 	"github.com/Ferousco-dev/mailx/internal/emailtemplate"
 )
@@ -14,8 +16,6 @@ const (
 	defaultMaxRecipients = 50
 	maxSubjectLen        = 500
 	maxBodyLen           = 2 << 20 // 2 MiB per body part
-	defaultLimit         = 20
-	maxLimit             = 100
 )
 
 // sendEmailRequest is POST /v1/emails' exact wire schema. Unknown JSON
@@ -41,39 +41,39 @@ type sendEmailRequest struct {
 	TrackClicks bool              `json:"track_clicks"`
 }
 
-func (req sendEmailRequest) validate(now time.Time, maxRecipients int) (scheduledAt time.Time, err *apiError) {
+func (req sendEmailRequest) validate(now time.Time, maxRecipients int) (scheduledAt time.Time, err *httpx.APIError) {
 	if strings.TrimSpace(req.From) == "" {
-		return time.Time{}, newError(ErrValidation, "missing_from", "from is required")
+		return time.Time{}, httpx.NewError(httpx.ErrValidation, "missing_from", "from is required")
 	}
 	if len(req.To) == 0 {
-		return time.Time{}, newError(ErrValidation, "missing_recipient", "at least one 'to' recipient is required")
+		return time.Time{}, httpx.NewError(httpx.ErrValidation, "missing_recipient", "at least one 'to' recipient is required")
 	}
 	total := len(req.To) + len(req.Cc) + len(req.Bcc)
 	if total > maxRecipients {
-		return time.Time{}, newError(ErrValidation, "too_many_recipients", fmt.Sprintf("a message may address at most %d recipients across to/cc/bcc, got %d", maxRecipients, total))
+		return time.Time{}, httpx.NewError(httpx.ErrValidation, "too_many_recipients", fmt.Sprintf("a message may address at most %d recipients across to/cc/bcc, got %d", maxRecipients, total))
 	}
 	if req.TemplateID != "" {
 		if req.Subject != "" || req.HTML != "" || req.Text != "" {
-			return time.Time{}, newError(ErrValidation, "template_and_content_conflict", "template_id cannot be combined with subject, html, or text")
+			return time.Time{}, httpx.NewError(httpx.ErrValidation, "template_and_content_conflict", "template_id cannot be combined with subject, html, or text")
 		}
 		if err := emailtemplate.ValidateVariables(req.Variables); err != nil {
-			return time.Time{}, newError(ErrValidation, "invalid_variables", err.Error())
+			return time.Time{}, httpx.NewError(httpx.ErrValidation, "invalid_variables", err.Error())
 		}
 	} else {
 		if len(req.Variables) > 0 {
-			return time.Time{}, newError(ErrValidation, "variables_without_template", "variables requires template_id")
+			return time.Time{}, httpx.NewError(httpx.ErrValidation, "variables_without_template", "variables requires template_id")
 		}
 		if len(req.Subject) > maxSubjectLen {
-			return time.Time{}, newError(ErrValidation, "subject_too_long", fmt.Sprintf("subject must be at most %d characters", maxSubjectLen))
+			return time.Time{}, httpx.NewError(httpx.ErrValidation, "subject_too_long", fmt.Sprintf("subject must be at most %d characters", maxSubjectLen))
 		}
 		if len(req.HTML) > maxBodyLen || len(req.Text) > maxBodyLen {
-			return time.Time{}, newError(ErrValidation, "body_too_large", fmt.Sprintf("html/text body must each be at most %d bytes", maxBodyLen))
+			return time.Time{}, httpx.NewError(httpx.ErrValidation, "body_too_large", fmt.Sprintf("html/text body must each be at most %d bytes", maxBodyLen))
 		}
 		if strings.TrimSpace(req.HTML) == "" && strings.TrimSpace(req.Text) == "" {
-			return time.Time{}, newError(ErrValidation, "missing_body", "at least one of html or text is required")
+			return time.Time{}, httpx.NewError(httpx.ErrValidation, "missing_body", "at least one of html or text is required")
 		}
 	}
-	t, perr := parseSendAt(req.ScheduledAt, now)
+	t, perr := httpx.ParseSendAt(req.ScheduledAt, now)
 	if perr != nil {
 		perr.Code = "invalid_scheduled_at"
 		perr.Message = strings.Replace(perr.Message, "send_at", "scheduled_at", 1)

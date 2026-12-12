@@ -9,6 +9,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Ferousco-dev/mailx/internal/api/httpx"
+
 	"github.com/Ferousco-dev/mailx/internal/auth"
 	"github.com/Ferousco-dev/mailx/internal/database"
 	"github.com/Ferousco-dev/mailx/internal/storage"
@@ -25,9 +27,9 @@ func rawRequest(t *testing.T, mux http.Handler, method, path string, headers map
 	return rec
 }
 
-func decodeError(t *testing.T, rec *httptest.ResponseRecorder) errorBody {
+func decodeError(t *testing.T, rec *httptest.ResponseRecorder) httpx.ErrorBody {
 	t.Helper()
-	var body errorBody
+	var body httpx.ErrorBody
 	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
 		t.Fatalf("response is not a valid error envelope: %v (%s)", err, rec.Body.String())
 	}
@@ -41,7 +43,7 @@ func TestAuthMissingHeader(t *testing.T) {
 		t.Fatalf("got %d: %s", rec.Code, rec.Body.String())
 	}
 	body := decodeError(t, rec)
-	if body.Error.Type != ErrAuthentication {
+	if body.Error.Type != httpx.ErrAuthentication {
 		t.Fatalf("unexpected error type: %+v", body)
 	}
 }

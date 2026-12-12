@@ -10,6 +10,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Ferousco-dev/mailx/internal/api/httpx"
+
 	"github.com/Ferousco-dev/mailx/internal/database"
 	"github.com/Ferousco-dev/mailx/internal/webhook"
 )
@@ -61,54 +63,54 @@ func webhookFromRow(row database.WebhookSubscription) webhookResource {
 }
 
 func (h *webhookHandler) handleCreate(w http.ResponseWriter, r *http.Request) {
-	if !acceptsJSONContentType(r.Header.Get("Content-Type")) {
-		writeError(w, r, newError(ErrUnsupportedMediaType, "unsupported_media_type", "Content-Type must be application/json"))
+	if !httpx.AcceptsJSONContentType(r.Header.Get("Content-Type")) {
+		httpx.WriteError(w, r, httpx.NewError(httpx.ErrUnsupportedMediaType, "unsupported_media_type", "Content-Type must be application/json"))
 		return
 	}
 	var req createWebhookRequest
 	dec := json.NewDecoder(r.Body)
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(&req); err != nil {
-		writeError(w, r, newError(ErrInvalidRequest, "malformed_json", "request body is not valid JSON"))
+		httpx.WriteError(w, r, httpx.NewError(httpx.ErrInvalidRequest, "malformed_json", "request body is not valid JSON"))
 		return
 	}
-	if err := h.db.CheckFeature(r.Context(), tenantFromContext(r.Context()), "webhooks"); err != nil {
+	if err := h.db.CheckFeature(r.Context(), httpx.TenantFromContext(r.Context()), "webhooks"); err != nil {
 		if aerr := planLimitAPIError(err, false); aerr != nil {
-			writeError(w, r, aerr)
+			httpx.WriteError(w, r, aerr)
 			return
 		}
-		writeError(w, r, newError(ErrInternal, "internal_error", "failed to check plan limits"))
+		httpx.WriteError(w, r, httpx.NewError(httpx.ErrInternal, "internal_error", "failed to check plan limits"))
 		return
 	}
-	created, err := h.service.Create(r.Context(), tenantFromContext(r.Context()), req.URL, req.Events)
+	created, err := h.service.Create(r.Context(), httpx.TenantFromContext(r.Context()), req.URL, req.Events)
 	if err != nil {
 		if errors.Is(err, webhook.ErrDNSUnavailable) {
-			writeError(w, r, newError(ErrTemporarilyUnavailable, "destination_dns_unavailable", "the destination could not be resolved right now; retry shortly"))
+			httpx.WriteError(w, r, httpx.NewError(httpx.ErrTemporarilyUnavailable, "destination_dns_unavailable", "the destination could not be resolved right now; retry shortly"))
 			return
 		}
 		if errors.Is(err, webhook.ErrInvalidURL) || strings.Contains(err.Error(), "event type") {
-			writeError(w, r, newError(ErrValidation, "invalid_webhook", err.Error()))
+			httpx.WriteError(w, r, httpx.NewError(httpx.ErrValidation, "invalid_webhook", err.Error()))
 			return
 		}
-		writeError(w, r, newError(ErrInternal, "internal_error", "failed to create webhook"))
+		httpx.WriteError(w, r, httpx.NewError(httpx.ErrInternal, "internal_error", "failed to create webhook"))
 		return
 	}
 	resource := webhookFromRow(created.Subscription)
 	resource.SigningSecret = created.Secret
-	writeJSON(w, http.StatusCreated, resource)
+	httpx.WriteJSON(w, http.StatusCreated, resource)
 }
 
 func (h *webhookHandler) handleGet(w http.ResponseWriter, r *http.Request) {
-	row, err := h.service.Get(r.Context(), tenantFromContext(r.Context()), r.PathValue("id"))
+	row, err := h.service.Get(r.Context(), httpx.TenantFromContext(r.Context()), r.PathValue("id"))
 	if errors.Is(err, database.ErrNotFound) {
-		writeError(w, r, newError(ErrNotFoundType, "webhook_not_found", "no webhook found with that id"))
+		httpx.WriteError(w, r, httpx.NewError(httpx.ErrNotFoundType, "webhook_not_found", "no webhook found with that id"))
 		return
 	}
 	if err != nil {
-		writeError(w, r, newError(ErrInternal, "internal_error", "failed to load webhook"))
+		httpx.WriteError(w, r, httpx.NewError(httpx.ErrInternal, "internal_error", "failed to load webhook"))
 		return
 	}
-	writeJSON(w, http.StatusOK, webhookFromRow(row))
+	httpx.WriteJSON(w, http.StatusOK, webhookFromRow(row))
 }
 
 func (h *webhookHandler) handleList(w http.ResponseWriter, r *http.Request) {
@@ -120,14 +122,14 @@ func (h *webhookHandler) handleList(w http.ResponseWriter, r *http.Request) {
 	if raw := r.URL.Query().Get("cursor"); raw != "" {
 		createdAt, id, err := decodeTimeCursor(raw)
 		if err != nil {
-			writeError(w, r, newError(ErrInvalidRequest, "invalid_cursor", "cursor is not valid"))
+			httpx.WriteError(w, r, httpx.NewError(httpx.ErrInvalidRequest, "invalid_cursor", "cursor is not valid"))
 			return
 		}
 		after = &database.WebhookCursor{CreatedAt: createdAt, ID: id}
 	}
-	rows, err := h.service.List(r.Context(), tenantFromContext(r.Context()), limit+1, after)
+	rows, err := h.service.List(r.Context(), httpx.TenantFromContext(r.Context()), limit+1, after)
 	if err != nil {
-		writeError(w, r, newError(ErrInternal, "internal_error", "failed to list webhooks"))
+		httpx.WriteError(w, r, httpx.NewError(httpx.ErrInternal, "internal_error", "failed to list webhooks"))
 		return
 	}
 	resp := webhookList{Data: make([]webhookResource, 0, min(len(rows), limit))}
@@ -139,35 +141,35 @@ func (h *webhookHandler) handleList(w http.ResponseWriter, r *http.Request) {
 		cursor := encodeTimeCursor(last.CreatedAt, last.ID)
 		resp.NextCursor = &cursor
 	}
-	writeJSON(w, http.StatusOK, resp)
+	httpx.WriteJSON(w, http.StatusOK, resp)
 }
 
 func (h *webhookHandler) handleDelete(w http.ResponseWriter, r *http.Request) {
-	err := h.service.Delete(r.Context(), tenantFromContext(r.Context()), r.PathValue("id"))
+	err := h.service.Delete(r.Context(), httpx.TenantFromContext(r.Context()), r.PathValue("id"))
 	if errors.Is(err, database.ErrNotFound) {
-		writeError(w, r, newError(ErrNotFoundType, "webhook_not_found", "no webhook found with that id"))
+		httpx.WriteError(w, r, httpx.NewError(httpx.ErrNotFoundType, "webhook_not_found", "no webhook found with that id"))
 		return
 	}
 	if err != nil {
-		writeError(w, r, newError(ErrInternal, "internal_error", "failed to delete webhook"))
+		httpx.WriteError(w, r, httpx.NewError(httpx.ErrInternal, "internal_error", "failed to delete webhook"))
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)
 }
 
 func (h *webhookHandler) handleRotate(w http.ResponseWriter, r *http.Request) {
-	created, err := h.service.RotateSecret(r.Context(), tenantFromContext(r.Context()), r.PathValue("id"))
+	created, err := h.service.RotateSecret(r.Context(), httpx.TenantFromContext(r.Context()), r.PathValue("id"))
 	if errors.Is(err, database.ErrNotFound) {
-		writeError(w, r, newError(ErrNotFoundType, "webhook_not_found", "no webhook found with that id"))
+		httpx.WriteError(w, r, httpx.NewError(httpx.ErrNotFoundType, "webhook_not_found", "no webhook found with that id"))
 		return
 	}
 	if err != nil {
-		writeError(w, r, newError(ErrInternal, "internal_error", "failed to rotate webhook secret"))
+		httpx.WriteError(w, r, httpx.NewError(httpx.ErrInternal, "internal_error", "failed to rotate webhook secret"))
 		return
 	}
 	resource := webhookFromRow(created.Subscription)
 	resource.SigningSecret = created.Secret
-	writeJSON(w, http.StatusOK, resource)
+	httpx.WriteJSON(w, http.StatusOK, resource)
 }
 
 func (h *webhookHandler) handleDeliveries(w http.ResponseWriter, r *http.Request) {
@@ -179,18 +181,18 @@ func (h *webhookHandler) handleDeliveries(w http.ResponseWriter, r *http.Request
 	if raw := r.URL.Query().Get("cursor"); raw != "" {
 		createdAt, id, err := decodeTimeCursor(raw)
 		if err != nil {
-			writeError(w, r, newError(ErrInvalidRequest, "invalid_cursor", "cursor is not valid"))
+			httpx.WriteError(w, r, httpx.NewError(httpx.ErrInvalidRequest, "invalid_cursor", "cursor is not valid"))
 			return
 		}
 		after = &database.WebhookDeliveryCursor{CreatedAt: createdAt, ID: id}
 	}
-	rows, err := h.service.ListDeliveries(r.Context(), tenantFromContext(r.Context()), r.PathValue("id"), limit+1, after)
+	rows, err := h.service.ListDeliveries(r.Context(), httpx.TenantFromContext(r.Context()), r.PathValue("id"), limit+1, after)
 	if errors.Is(err, database.ErrNotFound) {
-		writeError(w, r, newError(ErrNotFoundType, "webhook_not_found", "no webhook found with that id"))
+		httpx.WriteError(w, r, httpx.NewError(httpx.ErrNotFoundType, "webhook_not_found", "no webhook found with that id"))
 		return
 	}
 	if err != nil {
-		writeError(w, r, newError(ErrInternal, "internal_error", "failed to list webhook deliveries"))
+		httpx.WriteError(w, r, httpx.NewError(httpx.ErrInternal, "internal_error", "failed to list webhook deliveries"))
 		return
 	}
 	resp := webhookDeliveryList{Data: make([]webhookDeliveryResource, 0, min(len(rows), limit))}
@@ -207,7 +209,7 @@ func (h *webhookHandler) handleDeliveries(w http.ResponseWriter, r *http.Request
 		cursor := encodeTimeCursor(last.CreatedAt, last.ID)
 		resp.NextCursor = &cursor
 	}
-	writeJSON(w, http.StatusOK, resp)
+	httpx.WriteJSON(w, http.StatusOK, resp)
 }
 
 func (h *webhookHandler) handleEvents(w http.ResponseWriter, r *http.Request) {
@@ -219,14 +221,14 @@ func (h *webhookHandler) handleEvents(w http.ResponseWriter, r *http.Request) {
 	if raw := r.URL.Query().Get("cursor"); raw != "" {
 		occurredAt, id, err := decodeTimeCursor(raw)
 		if err != nil {
-			writeError(w, r, newError(ErrInvalidRequest, "invalid_cursor", "cursor is not valid"))
+			httpx.WriteError(w, r, httpx.NewError(httpx.ErrInvalidRequest, "invalid_cursor", "cursor is not valid"))
 			return
 		}
 		after = &database.EventCursor{OccurredAt: occurredAt, ID: id}
 	}
-	rows, err := h.db.ListTenantPublicEvents(r.Context(), tenantFromContext(r.Context()), limit+1, after)
+	rows, err := h.db.ListTenantPublicEvents(r.Context(), httpx.TenantFromContext(r.Context()), limit+1, after)
 	if err != nil {
-		writeError(w, r, newError(ErrInternal, "internal_error", "failed to list events"))
+		httpx.WriteError(w, r, httpx.NewError(httpx.ErrInternal, "internal_error", "failed to list events"))
 		return
 	}
 	data := make([]map[string]any, 0, limit)
@@ -246,15 +248,15 @@ func (h *webhookHandler) handleEvents(w http.ResponseWriter, r *http.Request) {
 		last := rows[limit-1]
 		resp["next_cursor"] = encodeTimeCursor(last.OccurredAt, last.ID)
 	}
-	writeJSON(w, http.StatusOK, resp)
+	httpx.WriteJSON(w, http.StatusOK, resp)
 }
 
 func parseListLimit(w http.ResponseWriter, r *http.Request) (int, bool) {
-	limit := defaultLimit
+	limit := httpx.DefaultLimit
 	if raw := r.URL.Query().Get("limit"); raw != "" {
 		n, err := strconv.Atoi(raw)
-		if err != nil || n < 1 || n > maxLimit {
-			writeError(w, r, newError(ErrValidation, "invalid_limit", fmt.Sprintf("limit must be an integer between 1 and %d", maxLimit)))
+		if err != nil || n < 1 || n > httpx.MaxLimit {
+			httpx.WriteError(w, r, httpx.NewError(httpx.ErrValidation, "invalid_limit", fmt.Sprintf("limit must be an integer between 1 and %d", httpx.MaxLimit)))
 			return 0, false
 		}
 		limit = n

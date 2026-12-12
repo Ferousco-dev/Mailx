@@ -5,6 +5,8 @@ import (
 	"errors"
 	"net/http"
 
+	"github.com/Ferousco-dev/mailx/internal/api/httpx"
+
 	"github.com/Ferousco-dev/mailx/internal/bimi"
 	"github.com/Ferousco-dev/mailx/internal/database"
 )
@@ -83,19 +85,19 @@ func bimiResourceFrom(id string, r bimi.Result) bimiResource {
 func (h *bimiHandler) fail(w http.ResponseWriter, r *http.Request, err error) {
 	switch {
 	case errors.Is(err, database.ErrNotFound):
-		writeError(w, r, newError(ErrNotFoundType, "domain_not_found", "no domain found with that id"))
+		httpx.WriteError(w, r, httpx.NewError(httpx.ErrNotFoundType, "domain_not_found", "no domain found with that id"))
 	case errors.Is(err, bimi.ErrDomainNotVerified):
-		writeError(w, r, newError(ErrConflictType, "domain_not_verified", "the domain must be verified before its BIMI readiness can be checked"))
+		httpx.WriteError(w, r, httpx.NewError(httpx.ErrConflictType, "domain_not_verified", "the domain must be verified before its BIMI readiness can be checked"))
 	case errors.Is(err, bimi.ErrBusy), errors.Is(err, context.DeadlineExceeded):
-		writeError(w, r, newError(ErrTemporarilyUnavailable, "bimi_verification_busy", "BIMI verification is busy; retry shortly"))
+		httpx.WriteError(w, r, httpx.NewError(httpx.ErrTemporarilyUnavailable, "bimi_verification_busy", "BIMI verification is busy; retry shortly"))
 	default:
-		writeError(w, r, newError(ErrInternal, "internal_error", "BIMI operation failed"))
+		httpx.WriteError(w, r, httpx.NewError(httpx.ErrInternal, "internal_error", "BIMI operation failed"))
 	}
 }
 
 func (h *bimiHandler) available(w http.ResponseWriter, r *http.Request) bool {
 	if h.service == nil {
-		writeError(w, r, newError(ErrTemporarilyUnavailable, "bimi_not_configured", "BIMI guidance is not configured on this server"))
+		httpx.WriteError(w, r, httpx.NewError(httpx.ErrTemporarilyUnavailable, "bimi_not_configured", "BIMI guidance is not configured on this server"))
 		return false
 	}
 	return true
@@ -107,12 +109,12 @@ func (h *bimiHandler) handleGet(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	id := r.PathValue("id")
-	res, err := h.service.Describe(r.Context(), tenantFromContext(r.Context()), id)
+	res, err := h.service.Describe(r.Context(), httpx.TenantFromContext(r.Context()), id)
 	if err != nil {
 		h.fail(w, r, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, bimiResourceFrom(id, res))
+	httpx.WriteJSON(w, http.StatusOK, bimiResourceFrom(id, res))
 }
 
 // handleVerify inspects public DNS (bounded) and reports readiness. Pass
@@ -126,10 +128,10 @@ func (h *bimiHandler) handleVerify(w http.ResponseWriter, r *http.Request) {
 	}
 	id := r.PathValue("id")
 	fetchAssets := r.URL.Query().Get("validate_assets") == "true"
-	res, err := h.service.Verify(r.Context(), tenantFromContext(r.Context()), id, fetchAssets)
+	res, err := h.service.Verify(r.Context(), httpx.TenantFromContext(r.Context()), id, fetchAssets)
 	if err != nil {
 		h.fail(w, r, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, bimiResourceFrom(id, res))
+	httpx.WriteJSON(w, http.StatusOK, bimiResourceFrom(id, res))
 }

@@ -7,6 +7,8 @@ import (
 	"net/http"
 	"time"
 
+	"github.com/Ferousco-dev/mailx/internal/api/httpx"
+
 	"github.com/Ferousco-dev/mailx/internal/idempotency"
 	"github.com/Ferousco-dev/mailx/internal/ratelimit"
 )
@@ -51,9 +53,9 @@ type batchSendRequest struct {
 // without the top-level request_id, which is a whole-HTTP-request concept,
 // not a per-item one.
 type batchErrorBody struct {
-	Type    ErrorType `json:"type"`
-	Code    string    `json:"code"`
-	Message string    `json:"message"`
+	Type    httpx.ErrorType `json:"type"`
+	Code    string          `json:"code"`
+	Message string          `json:"message"`
 }
 
 // batchItemResult reports one item's outcome, at the same index as its
@@ -88,8 +90,8 @@ type batchSendResponse struct {
 // response, in request order, so a client can correlate index -> outcome
 // without any ambiguity.
 func (h *emailHandler) handleSendBatch(w http.ResponseWriter, r *http.Request) {
-	if !acceptsJSONContentType(r.Header.Get("Content-Type")) {
-		writeError(w, r, newError(ErrUnsupportedMediaType, "unsupported_media_type", "Content-Type must be application/json"))
+	if !httpx.AcceptsJSONContentType(r.Header.Get("Content-Type")) {
+		httpx.WriteError(w, r, httpx.NewError(httpx.ErrUnsupportedMediaType, "unsupported_media_type", "Content-Type must be application/json"))
 		return
 	}
 
@@ -97,27 +99,27 @@ func (h *emailHandler) handleSendBatch(w http.ResponseWriter, r *http.Request) {
 	dec := json.NewDecoder(r.Body)
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(&req); err != nil {
-		writeError(w, r, newError(ErrInvalidRequest, "malformed_json", "request body is not valid JSON: "+err.Error()))
+		httpx.WriteError(w, r, httpx.NewError(httpx.ErrInvalidRequest, "malformed_json", "request body is not valid JSON: "+err.Error()))
 		return
 	}
 	if len(req.Emails) == 0 {
-		writeError(w, r, newError(ErrValidation, "empty_batch", "emails must contain at least one item"))
+		httpx.WriteError(w, r, httpx.NewError(httpx.ErrValidation, "empty_batch", "emails must contain at least one item"))
 		return
 	}
 	if len(req.Emails) > MaxBatchSize {
-		writeError(w, r, newError(ErrValidation, "batch_too_large", fmt.Sprintf("a batch may contain at most %d items, got %d", MaxBatchSize, len(req.Emails))))
+		httpx.WriteError(w, r, httpx.NewError(httpx.ErrValidation, "batch_too_large", fmt.Sprintf("a batch may contain at most %d items, got %d", MaxBatchSize, len(req.Emails))))
 		return
 	}
 	for i, item := range req.Emails {
 		if item.IdempotencyKey != "" {
 			if err := idempotency.ValidateKey(item.IdempotencyKey); err != nil {
-				writeError(w, r, newError(ErrInvalidRequest, "invalid_idempotency_key", fmt.Sprintf("item %d: %s", i, err.Error())))
+				httpx.WriteError(w, r, httpx.NewError(httpx.ErrInvalidRequest, "invalid_idempotency_key", fmt.Sprintf("item %d: %s", i, err.Error())))
 				return
 			}
 		}
 	}
 
-	tenantID := tenantFromContext(r.Context())
+	tenantID := httpx.TenantFromContext(r.Context())
 
 	// requestLimitMiddleware already charged Cost:1 for this ONE HTTP
 	// request before routing ever reached this handler — that is correct
@@ -131,7 +133,7 @@ func (h *emailHandler) handleSendBatch(w http.ResponseWriter, r *http.Request) {
 	// processed, exactly like any other abuse-control refusal in this
 	// package.
 	if extra := len(req.Emails) - 1; extra > 0 && h.abuse != nil && h.abuse.Limiter != nil {
-		keyID, _ := r.Context().Value(apiKeyIDKey).(string)
+		keyID := httpx.APIKeyIDFromContext(r.Context())
 		p := h.abuse.Policy
 		dec, err := h.abuse.Limiter.Allow(r.Context(),
 			ratelimit.Bucket{Key: h.abuse.Limiter.TenantRequestKey(tenantID), Rate: p.TenantRequestRate, Burst: p.TenantRequestBurst, Cost: extra},
@@ -140,13 +142,13 @@ func (h *emailHandler) handleSendBatch(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case err != nil:
 			h.abuse.Metrics.AbuseDecision("request", "unavailable")
-			e := newError(ErrTemporarilyUnavailable, "rate_limiter_unavailable", "request limiting is temporarily unavailable; retry later")
+			e := httpx.NewError(httpx.ErrTemporarilyUnavailable, "rate_limiter_unavailable", "request limiting is temporarily unavailable; retry later")
 			e.RetryAfter = unavailableRetryAfter
-			writeError(w, r, e)
+			httpx.WriteError(w, r, e)
 			return
 		case dec.Impossible:
 			h.abuse.Metrics.AbuseDecision("request", "impossible")
-			writeError(w, r, newError(ErrValidation, "batch_too_large", "this batch is larger than the account's request burst allows"))
+			httpx.WriteError(w, r, httpx.NewError(httpx.ErrValidation, "batch_too_large", "this batch is larger than the account's request burst allows"))
 			return
 		case !dec.Allowed:
 			h.abuse.Metrics.AbuseDecision("request", "limited")
@@ -154,9 +156,9 @@ func (h *emailHandler) handleSendBatch(w http.ResponseWriter, r *http.Request) {
 			if dec.Denied == 1 {
 				code, msg = "api_key_rate_limited", "this API key has sent too many requests; retry after the interval in Retry-After"
 			}
-			e := newError(ErrRateLimited, code, msg)
+			e := httpx.NewError(httpx.ErrRateLimited, code, msg)
 			e.RetryAfter = ratelimit.RetryAfterSeconds(dec.RetryAfter)
-			writeError(w, r, e)
+			httpx.WriteError(w, r, e)
 			return
 		default:
 			h.abuse.Metrics.AbuseDecision("request", "allowed")
@@ -184,7 +186,7 @@ func (h *emailHandler) handleSendBatch(w http.ResponseWriter, r *http.Request) {
 	for i, item := range req.Emails {
 		if ctx.Err() != nil {
 			results[i] = batchItemResult{Index: i, Error: &batchErrorBody{
-				Type: ErrTemporarilyUnavailable, Code: "batch_processing_timeout",
+				Type: httpx.ErrTemporarilyUnavailable, Code: "batch_processing_timeout",
 				Message: "this item was not processed before the batch's processing budget was reached; resubmit it (and any other timed-out items) on their own",
 			}}
 			rejected++
@@ -206,5 +208,5 @@ func (h *emailHandler) handleSendBatch(w http.ResponseWriter, r *http.Request) {
 		accepted++
 	}
 
-	writeJSON(w, http.StatusAccepted, batchSendResponse{Data: results, Accepted: accepted, Rejected: rejected})
+	httpx.WriteJSON(w, http.StatusAccepted, batchSendResponse{Data: results, Accepted: accepted, Rejected: rejected})
 }

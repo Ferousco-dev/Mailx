@@ -6,6 +6,8 @@ import (
 	"net/http"
 	"time"
 
+	"github.com/Ferousco-dev/mailx/internal/api/httpx"
+
 	"github.com/Ferousco-dev/mailx/internal/auth"
 	"github.com/Ferousco-dev/mailx/internal/bimi"
 	"github.com/Ferousco-dev/mailx/internal/dkim"
@@ -146,11 +148,11 @@ func newMux(h *emailHandler, authSvc authService, readiness func() error, extras
 	// Order matters: authenticate first (the limiter needs the tenant and key),
 	// then the request limiter, then the route. Unauthenticated requests are
 	// rejected before they can touch a tenant bucket.
-	authenticated := chain(recordRoute(v1), authenticateMiddleware(authSvc), requestLimitMiddleware(abuse))
+	authenticated := httpx.Chain(httpx.RecordRoute(v1), authenticateMiddleware(authSvc), requestLimitMiddleware(abuse))
 	mux.Handle("/v1/", authenticated)
 
 	mux.HandleFunc("GET /health/live", func(w http.ResponseWriter, r *http.Request) {
-		writeJSON(w, http.StatusOK, map[string]string{"status": "live"})
+		httpx.WriteJSON(w, http.StatusOK, map[string]string{"status": "live"})
 	})
 	mux.HandleFunc("GET /health/ready", func(w http.ResponseWriter, r *http.Request) {
 		if err := readiness(); err != nil {
@@ -161,10 +163,10 @@ func newMux(h *emailHandler, authSvc authService, readiness func() error, extras
 			if errors.As(err, &notReady) {
 				body["failed"] = notReady.Failed
 			}
-			writeJSON(w, http.StatusServiceUnavailable, body)
+			httpx.WriteJSON(w, http.StatusServiceUnavailable, body)
 			return
 		}
-		writeJSON(w, http.StatusOK, map[string]string{"status": "ready"})
+		httpx.WriteJSON(w, http.StatusOK, map[string]string{"status": "ready"})
 	})
 
 	if len(extras) > 0 && extras[0].humanAuth != nil {
@@ -181,14 +183,14 @@ func newMux(h *emailHandler, authSvc authService, readiness func() error, extras
 		// through requestLimitMiddleware above — see authIPLimitMiddleware's
 		// doc for why that would otherwise leave password-guessing/
 		// signup-flooding completely unthrottled.
-		mux.Handle("POST /v1/auth/signup", chain(http.HandlerFunc(ha.handleSignup), authIPLimitMiddleware(abuse)))
-		mux.Handle("POST /v1/auth/login", chain(http.HandlerFunc(ha.handleLogin), authIPLimitMiddleware(abuse)))
-		mux.Handle("POST /v1/auth/refresh", chain(http.HandlerFunc(ha.handleRefresh), authIPLimitMiddleware(abuse)))
+		mux.Handle("POST /v1/auth/signup", httpx.Chain(http.HandlerFunc(ha.handleSignup), authIPLimitMiddleware(abuse)))
+		mux.Handle("POST /v1/auth/login", httpx.Chain(http.HandlerFunc(ha.handleLogin), authIPLimitMiddleware(abuse)))
+		mux.Handle("POST /v1/auth/refresh", httpx.Chain(http.HandlerFunc(ha.handleRefresh), authIPLimitMiddleware(abuse)))
 		mux.HandleFunc("POST /v1/auth/logout", ha.handleLogout)
-		mux.Handle("POST /v1/auth/forgot-password", chain(http.HandlerFunc(ha.handleForgotPassword), passwordResetIPLimitMiddleware(abuse)))
-		mux.Handle("POST /v1/auth/reset-password", chain(http.HandlerFunc(ha.handleResetPassword), passwordResetIPLimitMiddleware(abuse)))
-		mux.Handle("POST /v1/auth/verify-email", chain(http.HandlerFunc(ha.handleVerifyEmail), authIPLimitMiddleware(abuse)))
-		mux.Handle("POST /v1/auth/resend-verification", chain(http.HandlerFunc(ha.handleResendVerification), emailVerificationResendIPLimitMiddleware(abuse)))
+		mux.Handle("POST /v1/auth/forgot-password", httpx.Chain(http.HandlerFunc(ha.handleForgotPassword), passwordResetIPLimitMiddleware(abuse)))
+		mux.Handle("POST /v1/auth/reset-password", httpx.Chain(http.HandlerFunc(ha.handleResetPassword), passwordResetIPLimitMiddleware(abuse)))
+		mux.Handle("POST /v1/auth/verify-email", httpx.Chain(http.HandlerFunc(ha.handleVerifyEmail), authIPLimitMiddleware(abuse)))
+		mux.Handle("POST /v1/auth/resend-verification", httpx.Chain(http.HandlerFunc(ha.handleResendVerification), emailVerificationResendIPLimitMiddleware(abuse)))
 		orgsAuthenticated := humanAuthMiddleware(extras[0].humanAuth)
 		registerMFAAndOAuthRoutes(mux, ha, orgsAuthenticated, abuse)
 		mux.Handle("POST /v1/orgs", orgsAuthenticated(http.HandlerFunc(ha.handleCreateOrg)))
@@ -196,13 +198,13 @@ func newMux(h *emailHandler, authSvc authService, readiness func() error, extras
 		// Owner-only, JWT-authenticated, then its own tighter per-human
 		// bucket (see orgInviteLimitMiddleware's doc) — chained in that
 		// order so the limiter always has a real human ID to key on.
-		mux.Handle("POST /v1/orgs/{id}/invites", orgsAuthenticated(chain(http.HandlerFunc(ha.handleCreateInvite), orgInviteLimitMiddleware(abuse))))
+		mux.Handle("POST /v1/orgs/{id}/invites", orgsAuthenticated(httpx.Chain(http.HandlerFunc(ha.handleCreateInvite), orgInviteLimitMiddleware(abuse))))
 		// Deliberately NOT behind orgsAuthenticated: the invitee may have no
 		// account yet, so a bearer token here is optional — see
 		// handleAcceptInvite's doc. Still rate-limited by IP
 		// (orgInviteAcceptIPLimitMiddleware) since this route is public and
 		// the no-account-yet path runs a full bcrypt hash per call.
-		mux.Handle("POST /v1/orgs/invites/accept", chain(http.HandlerFunc(ha.handleAcceptInvite), orgInviteAcceptIPLimitMiddleware(abuse)))
+		mux.Handle("POST /v1/orgs/invites/accept", httpx.Chain(http.HandlerFunc(ha.handleAcceptInvite), orgInviteAcceptIPLimitMiddleware(abuse)))
 
 		// Dashboard backend (v0.47 phase 3a, DEC-228..230): profile, org
 		// detail, members, pending invites, and org-scoped analytics that
@@ -222,9 +224,9 @@ func newMux(h *emailHandler, authSvc authService, readiness func() error, extras
 		// CLI uses; create/rotate additionally pass a per-human mint limit.
 		if km, ok := authSvc.(apiKeyManager); ok {
 			kh := &orgAPIKeyHandler{dash: dh, keys: km}
-			mux.Handle("POST /v1/orgs/{id}/api-keys", orgsAuthenticated(chain(http.HandlerFunc(kh.handleCreate), apiKeyMintLimitMiddleware(abuse))))
+			mux.Handle("POST /v1/orgs/{id}/api-keys", orgsAuthenticated(httpx.Chain(http.HandlerFunc(kh.handleCreate), apiKeyMintLimitMiddleware(abuse))))
 			mux.Handle("GET /v1/orgs/{id}/api-keys", orgsAuthenticated(http.HandlerFunc(kh.handleList)))
-			mux.Handle("POST /v1/orgs/{id}/api-keys/{keyId}/rotate", orgsAuthenticated(chain(http.HandlerFunc(kh.handleRotate), apiKeyMintLimitMiddleware(abuse))))
+			mux.Handle("POST /v1/orgs/{id}/api-keys/{keyId}/rotate", orgsAuthenticated(httpx.Chain(http.HandlerFunc(kh.handleRotate), apiKeyMintLimitMiddleware(abuse))))
 			mux.Handle("DELETE /v1/orgs/{id}/api-keys/{keyId}", orgsAuthenticated(http.HandlerFunc(kh.handleRevoke)))
 		}
 	}

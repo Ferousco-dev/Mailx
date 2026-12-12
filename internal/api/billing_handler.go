@@ -9,6 +9,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Ferousco-dev/mailx/internal/api/httpx"
+
 	"github.com/Ferousco-dev/mailx/internal/billing"
 	"github.com/Ferousco-dev/mailx/internal/database"
 	"github.com/Ferousco-dev/mailx/internal/secretbox"
@@ -44,7 +46,7 @@ type billingHandler struct {
 // planLimitAPIError maps a database.ErrPlanLimit to the API error shape;
 // nil for any other error. status 429 is used for volume limits (same shape
 // as the existing abuse controls), 403 for capability/cap limits.
-func planLimitAPIError(err error, volume bool) *apiError {
+func planLimitAPIError(err error, volume bool) *httpx.APIError {
 	if !errors.Is(err, database.ErrPlanLimit) {
 		return nil
 	}
@@ -54,11 +56,11 @@ func planLimitAPIError(err error, volume bool) *apiError {
 	}
 	msg += "; upgrade your plan to continue"
 	if volume {
-		e := newError(ErrRateLimited, "daily_send_limit_reached", msg)
+		e := httpx.NewError(httpx.ErrRateLimited, "daily_send_limit_reached", msg)
 		e.RetryAfter = secondsUntilUTCMidnight(time.Now().UTC())
 		return e
 	}
-	return newError(ErrForbidden, "plan_limit_reached", msg)
+	return httpx.NewError(httpx.ErrForbidden, "plan_limit_reached", msg)
 }
 
 func secondsUntilUTCMidnight(now time.Time) int {
@@ -77,50 +79,50 @@ type checkoutRequest struct {
 
 // handleCheckout starts a Paystack checkout for an org owner.
 func (h *billingHandler) handleCheckout(w http.ResponseWriter, r *http.Request) {
-	humanID, ok := humanIDFromContext(r.Context())
+	humanID, ok := httpx.HumanIDFromContext(r.Context())
 	if !ok {
-		writeError(w, r, newError(ErrAuthentication, "invalid_access_token", "missing or invalid access token"))
+		httpx.WriteError(w, r, httpx.NewError(httpx.ErrAuthentication, "invalid_access_token", "missing or invalid access token"))
 		return
 	}
-	if !acceptsJSONContentType(r.Header.Get("Content-Type")) {
-		writeError(w, r, newError(ErrUnsupportedMediaType, "unsupported_media_type", "Content-Type must be application/json"))
+	if !httpx.AcceptsJSONContentType(r.Header.Get("Content-Type")) {
+		httpx.WriteError(w, r, httpx.NewError(httpx.ErrUnsupportedMediaType, "unsupported_media_type", "Content-Type must be application/json"))
 		return
 	}
 	var req checkoutRequest
-	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxBodyBytes)).Decode(&req); err != nil {
-		writeError(w, r, newError(ErrInvalidRequest, "invalid_json", "request body is not valid JSON"))
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, httpx.MaxBodyBytes)).Decode(&req); err != nil {
+		httpx.WriteError(w, r, httpx.NewError(httpx.ErrInvalidRequest, "invalid_json", "request body is not valid JSON"))
 		return
 	}
 	if req.TenantID == "" {
-		writeError(w, r, newError(ErrValidation, "invalid_tenant", "tenant_id is required"))
+		httpx.WriteError(w, r, httpx.NewError(httpx.ErrValidation, "invalid_tenant", "tenant_id is required"))
 		return
 	}
 	if !billing.IsPaid(req.Plan) {
-		writeError(w, r, newError(ErrValidation, "invalid_plan", `plan must be "plus" or "pro"`))
+		httpx.WriteError(w, r, httpx.NewError(httpx.ErrValidation, "invalid_plan", `plan must be "plus" or "pro"`))
 		return
 	}
 	isOwner, err := h.db.IsTenantOwner(r.Context(), req.TenantID, humanID)
 	if err != nil {
-		writeError(w, r, newError(ErrInternal, "internal_error", "failed to check organization ownership"))
+		httpx.WriteError(w, r, httpx.NewError(httpx.ErrInternal, "internal_error", "failed to check organization ownership"))
 		return
 	}
 	if !isOwner {
-		writeError(w, r, newError(ErrForbidden, "not_org_owner", "only an organization owner can change the plan"))
+		httpx.WriteError(w, r, httpx.NewError(httpx.ErrForbidden, "not_org_owner", "only an organization owner can change the plan"))
 		return
 	}
 	owner, err := h.db.GetHuman(r.Context(), humanID)
 	if err != nil {
-		writeError(w, r, newError(ErrInternal, "internal_error", "failed to load account"))
+		httpx.WriteError(w, r, httpx.NewError(httpx.ErrInternal, "internal_error", "failed to load account"))
 		return
 	}
 	res, err := h.cfg.Paystack.InitializeTransaction(r.Context(), owner.Email, billing.PlanFor(req.Plan),
 		billing.Metadata{TenantID: req.TenantID, Plan: req.Plan}, h.cfg.CallbackURL)
 	if err != nil {
 		h.log.Error("billing_checkout_failed", "error", err.Error())
-		writeError(w, r, newError(ErrTemporarilyUnavailable, "payment_provider_unavailable", "the payment provider could not start checkout; retry later"))
+		httpx.WriteError(w, r, httpx.NewError(httpx.ErrTemporarilyUnavailable, "payment_provider_unavailable", "the payment provider could not start checkout; retry later"))
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]string{"authorization_url": res.AuthorizationURL, "reference": res.Reference})
+	httpx.WriteJSON(w, http.StatusOK, map[string]string{"authorization_url": res.AuthorizationURL, "reference": res.Reference})
 }
 
 type subscriptionResponse struct {
@@ -134,34 +136,34 @@ type subscriptionResponse struct {
 
 // handleSubscription returns an org's plan to any of its members.
 func (h *billingHandler) handleSubscription(w http.ResponseWriter, r *http.Request) {
-	humanID, ok := humanIDFromContext(r.Context())
+	humanID, ok := httpx.HumanIDFromContext(r.Context())
 	if !ok {
-		writeError(w, r, newError(ErrAuthentication, "invalid_access_token", "missing or invalid access token"))
+		httpx.WriteError(w, r, httpx.NewError(httpx.ErrAuthentication, "invalid_access_token", "missing or invalid access token"))
 		return
 	}
 	tenantID := r.URL.Query().Get("tenant_id")
 	if tenantID == "" {
-		writeError(w, r, newError(ErrValidation, "invalid_tenant", "tenant_id query parameter is required"))
+		httpx.WriteError(w, r, httpx.NewError(httpx.ErrValidation, "invalid_tenant", "tenant_id query parameter is required"))
 		return
 	}
 	member, err := h.db.IsTenantMember(r.Context(), tenantID, humanID)
 	if err != nil {
-		writeError(w, r, newError(ErrInternal, "internal_error", "failed to check organization membership"))
+		httpx.WriteError(w, r, httpx.NewError(httpx.ErrInternal, "internal_error", "failed to check organization membership"))
 		return
 	}
 	if !member {
 		// Same answer for "no such org" and "not yours": no enumeration.
-		writeError(w, r, newError(ErrNotFoundType, "organization_not_found", "organization not found"))
+		httpx.WriteError(w, r, httpx.NewError(httpx.ErrNotFoundType, "organization_not_found", "organization not found"))
 		return
 	}
 	tp, err := h.db.GetTenantPlan(r.Context(), tenantID)
 	if err != nil {
-		writeError(w, r, newError(ErrInternal, "internal_error", "failed to load plan"))
+		httpx.WriteError(w, r, httpx.NewError(httpx.ErrInternal, "internal_error", "failed to load plan"))
 		return
 	}
 	rs, err := h.db.GetRenewalSettings(r.Context(), tenantID)
 	if err != nil {
-		writeError(w, r, newError(ErrInternal, "internal_error", "failed to load plan"))
+		httpx.WriteError(w, r, httpx.NewError(httpx.ErrInternal, "internal_error", "failed to load plan"))
 		return
 	}
 	resp := subscriptionResponse{TenantID: tenantID, Plan: tp.Plan, Status: tp.Status, AutoRenew: rs.AutoRenew, CardOnFile: rs.CardOnFile}
@@ -169,7 +171,7 @@ func (h *billingHandler) handleSubscription(w http.ResponseWriter, r *http.Reque
 		s := tp.CurrentPeriodEnd.UTC().Format(time.RFC3339)
 		resp.CurrentPeriodEnd = &s
 	}
-	writeJSON(w, http.StatusOK, resp)
+	httpx.WriteJSON(w, http.StatusOK, resp)
 }
 
 // handleWebhook is Paystack's public callback. Security boundary: nothing is
@@ -181,20 +183,20 @@ func (h *billingHandler) handleSubscription(w http.ResponseWriter, r *http.Reque
 func (h *billingHandler) handleWebhook(w http.ResponseWriter, r *http.Request) {
 	raw, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxWebhookBody))
 	if err != nil {
-		writeError(w, r, newError(ErrPayloadTooLarge, "body_too_large", "webhook body is too large"))
+		httpx.WriteError(w, r, httpx.NewError(httpx.ErrPayloadTooLarge, "body_too_large", "webhook body is too large"))
 		return
 	}
 	if err := h.cfg.Paystack.VerifySignature(raw, r.Header.Get("x-paystack-signature")); err != nil {
 		h.log.Warn("billing_webhook_bad_signature")
-		writeError(w, r, newError(ErrAuthentication, "invalid_signature", "webhook signature is invalid"))
+		httpx.WriteError(w, r, httpx.NewError(httpx.ErrAuthentication, "invalid_signature", "webhook signature is invalid"))
 		return
 	}
 	ev, err := billing.ParseEvent(raw)
 	if err != nil {
-		writeError(w, r, newError(ErrInvalidRequest, "malformed_webhook", "webhook body is malformed"))
+		httpx.WriteError(w, r, httpx.NewError(httpx.ErrInvalidRequest, "malformed_webhook", "webhook body is malformed"))
 		return
 	}
-	ack := func(result string) { writeJSON(w, http.StatusOK, map[string]string{"status": result}) }
+	ack := func(result string) { httpx.WriteJSON(w, http.StatusOK, map[string]string{"status": result}) }
 	if ev.Event != "charge.success" {
 		h.log.Info("billing_webhook_ignored", "event", ev.Event)
 		ack("ignored")
@@ -225,7 +227,7 @@ func (h *billingHandler) handleWebhook(w http.ResponseWriter, r *http.Request) {
 		ack("ignored")
 	case err != nil:
 		h.log.Error("billing_webhook_apply_failed", "error", err.Error())
-		writeError(w, r, newError(ErrInternal, "internal_error", "failed to apply payment"))
+		httpx.WriteError(w, r, httpx.NewError(httpx.ErrInternal, "internal_error", "failed to apply payment"))
 	default:
 		h.log.Info("billing_plan_applied", "tenant_id", d.Metadata.TenantID, "plan", plan.ID, "reference", d.Reference)
 		h.saveAuthorization(r, ev)
@@ -264,46 +266,46 @@ type autoRenewRequest struct {
 // It never charges and accepts no amount: renewal charges are made later by
 // the Renewer at the server-side plan price, only after a reminder (DEC-237).
 func (h *billingHandler) handleAutoRenew(w http.ResponseWriter, r *http.Request) {
-	humanID, ok := humanIDFromContext(r.Context())
+	humanID, ok := httpx.HumanIDFromContext(r.Context())
 	if !ok {
-		writeError(w, r, newError(ErrAuthentication, "invalid_access_token", "missing or invalid access token"))
+		httpx.WriteError(w, r, httpx.NewError(httpx.ErrAuthentication, "invalid_access_token", "missing or invalid access token"))
 		return
 	}
-	if !acceptsJSONContentType(r.Header.Get("Content-Type")) {
-		writeError(w, r, newError(ErrUnsupportedMediaType, "unsupported_media_type", "Content-Type must be application/json"))
+	if !httpx.AcceptsJSONContentType(r.Header.Get("Content-Type")) {
+		httpx.WriteError(w, r, httpx.NewError(httpx.ErrUnsupportedMediaType, "unsupported_media_type", "Content-Type must be application/json"))
 		return
 	}
 	var req autoRenewRequest
-	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxBodyBytes)).Decode(&req); err != nil {
-		writeError(w, r, newError(ErrInvalidRequest, "invalid_json", "request body is not valid JSON"))
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, httpx.MaxBodyBytes)).Decode(&req); err != nil {
+		httpx.WriteError(w, r, httpx.NewError(httpx.ErrInvalidRequest, "invalid_json", "request body is not valid JSON"))
 		return
 	}
 	if req.TenantID == "" {
-		writeError(w, r, newError(ErrValidation, "invalid_tenant", "tenant_id is required"))
+		httpx.WriteError(w, r, httpx.NewError(httpx.ErrValidation, "invalid_tenant", "tenant_id is required"))
 		return
 	}
 	if req.AutoRenew == nil {
-		writeError(w, r, newError(ErrValidation, "invalid_auto_renew", "auto_renew (boolean) is required"))
+		httpx.WriteError(w, r, httpx.NewError(httpx.ErrValidation, "invalid_auto_renew", "auto_renew (boolean) is required"))
 		return
 	}
 	isOwner, err := h.db.IsTenantOwner(r.Context(), req.TenantID, humanID)
 	if err != nil {
-		writeError(w, r, newError(ErrInternal, "internal_error", "failed to check organization ownership"))
+		httpx.WriteError(w, r, httpx.NewError(httpx.ErrInternal, "internal_error", "failed to check organization ownership"))
 		return
 	}
 	if !isOwner {
-		writeError(w, r, newError(ErrForbidden, "not_org_owner", "only an organization owner can change automatic renewal"))
+		httpx.WriteError(w, r, httpx.NewError(httpx.ErrForbidden, "not_org_owner", "only an organization owner can change automatic renewal"))
 		return
 	}
 	if *req.AutoRenew && h.cfg.AuthBox == nil {
-		writeError(w, r, newError(ErrTemporarilyUnavailable, "auto_renew_unavailable", "automatic renewal is not available on this deployment"))
+		httpx.WriteError(w, r, httpx.NewError(httpx.ErrTemporarilyUnavailable, "auto_renew_unavailable", "automatic renewal is not available on this deployment"))
 		return
 	}
 	rs, err := h.db.SetAutoRenew(r.Context(), req.TenantID, *req.AutoRenew)
 	if err != nil {
-		writeError(w, r, newError(ErrInternal, "internal_error", "failed to update automatic renewal"))
+		httpx.WriteError(w, r, httpx.NewError(httpx.ErrInternal, "internal_error", "failed to update automatic renewal"))
 		return
 	}
 	h.log.Info("billing_auto_renew_set", "tenant_id", req.TenantID, "auto_renew", rs.AutoRenew, "by_human_id", humanID)
-	writeJSON(w, http.StatusOK, map[string]any{"tenant_id": req.TenantID, "auto_renew": rs.AutoRenew, "card_on_file": rs.CardOnFile})
+	httpx.WriteJSON(w, http.StatusOK, map[string]any{"tenant_id": req.TenantID, "auto_renew": rs.AutoRenew, "card_on_file": rs.CardOnFile})
 }

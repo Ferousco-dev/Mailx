@@ -6,6 +6,8 @@ import (
 	"net/http"
 	"strings"
 
+	"github.com/Ferousco-dev/mailx/internal/api/httpx"
+
 	"github.com/Ferousco-dev/mailx/internal/auth"
 	"github.com/Ferousco-dev/mailx/internal/database"
 )
@@ -37,7 +39,7 @@ func authenticateMiddleware(svc authService) func(http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			raw, err := extractBearerToken(r)
 			if err != nil {
-				writeError(w, r, newError(ErrAuthentication, "invalid_api_key", "missing or malformed Authorization header"))
+				httpx.WriteError(w, r, httpx.NewError(httpx.ErrAuthentication, "invalid_api_key", "missing or malformed Authorization header"))
 				return
 			}
 			record, err := svc.Authenticate(r.Context(), raw)
@@ -45,19 +47,19 @@ func authenticateMiddleware(svc authService) func(http.Handler) http.Handler {
 				if errors.Is(err, auth.ErrUnavailable) {
 					// Fail closed: an unreachable source of truth must
 					// never be treated as "request is authenticated".
-					writeError(w, r, newError(ErrTemporarilyUnavailable, "authentication_unavailable", "authentication is temporarily unavailable"))
+					httpx.WriteError(w, r, httpx.NewError(httpx.ErrTemporarilyUnavailable, "authentication_unavailable", "authentication is temporarily unavailable"))
 					return
 				}
 				// ErrUnknownKey, ErrWrongSecret, ErrRevoked, ErrExpired all
 				// collapse to the same generic response — see doc above.
-				writeError(w, r, newError(ErrAuthentication, "invalid_api_key", "invalid API key"))
+				httpx.WriteError(w, r, httpx.NewError(httpx.ErrAuthentication, "invalid_api_key", "invalid API key"))
 				return
 			}
-			if m := metaFromContext(r.Context()); m != nil {
-				m.tenantID = record.TenantID
+			if m := httpx.MetaFromContext(r.Context()); m != nil {
+				m.TenantID = record.TenantID
 			}
-			ctx := withTenant(r.Context(), record.TenantID)
-			ctx = withAuth(ctx, record.Scopes, record.ID)
+			ctx := httpx.WithTenant(r.Context(), record.TenantID)
+			ctx = httpx.WithAuth(ctx, record.Scopes, record.ID)
 			next.ServeHTTP(w, r.WithContext(ctx))
 		})
 	}
@@ -93,8 +95,8 @@ var errMissingAuth = errors.New("api: missing or malformed authorization")
 func requireScope(scope auth.Scope) func(http.HandlerFunc) http.HandlerFunc {
 	return func(next http.HandlerFunc) http.HandlerFunc {
 		return func(w http.ResponseWriter, r *http.Request) {
-			if !hasScope(r.Context(), string(scope)) {
-				writeError(w, r, newError(ErrForbidden, "insufficient_scope", "this API key does not have the required scope"))
+			if !httpx.HasScope(r.Context(), string(scope)) {
+				httpx.WriteError(w, r, httpx.NewError(httpx.ErrForbidden, "insufficient_scope", "this API key does not have the required scope"))
 				return
 			}
 			next.ServeHTTP(w, r)

@@ -1,4 +1,4 @@
-package api
+package httpx
 
 import (
 	"context"
@@ -17,18 +17,18 @@ const (
 	humanIDKey
 )
 
-// withTenant is the ONLY place a request's tenant identity is attached to
+// WithTenant is the ONLY place a request's tenant identity is attached to
 // its context. v0.19 replaces just the middleware that calls this (deriving
 // the tenant from an API key instead of the v0.18 development mechanism —
 // see middleware.go's devTenant) — handlers never change.
-func withTenant(ctx context.Context, tenantID string) context.Context {
+func WithTenant(ctx context.Context, tenantID string) context.Context {
 	return context.WithValue(ctx, tenantKey, tenantID)
 }
 
-// tenantFromContext panics if called on a request that did not go through
+// TenantFromContext panics if called on a request that did not go through
 // the tenant middleware — every route under /v1 must, so this is a
 // programmer error, not a runtime condition to handle gracefully.
-func tenantFromContext(ctx context.Context) string {
+func TenantFromContext(ctx context.Context) string {
 	id, ok := ctx.Value(tenantKey).(string)
 	if !ok || id == "" {
 		panic("api: request has no tenant in context; the tenant middleware was not applied to this route")
@@ -36,19 +36,19 @@ func tenantFromContext(ctx context.Context) string {
 	return id
 }
 
-func withRequestID(ctx context.Context, id string) context.Context {
+func WithRequestID(ctx context.Context, id string) context.Context {
 	return context.WithValue(ctx, requestIDKey, id)
 }
 
-func requestIDFromContext(ctx context.Context) string {
+func RequestIDFromContext(ctx context.Context) string {
 	id, _ := ctx.Value(requestIDKey).(string)
 	return id
 }
 
-// withAuth attaches the authenticated request's scopes and the api_keys
+// WithAuth attaches the authenticated request's scopes and the api_keys
 // row id (for logging only — never the key's public key_id or secret) to
 // tenant+request context in one call, set by authenticateMiddleware.
-func withAuth(ctx context.Context, scopes []string, apiKeyRowID string) context.Context {
+func WithAuth(ctx context.Context, scopes []string, apiKeyRowID string) context.Context {
 	ctx = context.WithValue(ctx, scopesKey, scopes)
 	return context.WithValue(ctx, apiKeyIDKey, apiKeyRowID)
 }
@@ -58,14 +58,14 @@ func scopesFromContext(ctx context.Context) []string {
 	return scopes
 }
 
-// withHumanID attaches a human-session (JWT) identity to the context —
+// WithHumanID attaches a human-session (JWT) identity to the context —
 // set only by humanAuthMiddleware, never by authenticateMiddleware (API
 // keys). The two identity kinds are read by disjoint sets of handlers.
-func withHumanID(r *http.Request, humanID string) *http.Request {
+func WithHumanID(r *http.Request, humanID string) *http.Request {
 	return r.WithContext(context.WithValue(r.Context(), humanIDKey, humanID))
 }
 
-func humanIDFromContext(ctx context.Context) (string, bool) {
+func HumanIDFromContext(ctx context.Context) (string, bool) {
 	id, ok := ctx.Value(humanIDKey).(string)
 	if !ok || id == "" {
 		return "", false
@@ -73,11 +73,17 @@ func humanIDFromContext(ctx context.Context) (string, bool) {
 	return id, true
 }
 
-func hasScope(ctx context.Context, scope string) bool {
+func HasScope(ctx context.Context, scope string) bool {
 	for _, s := range scopesFromContext(ctx) {
 		if s == scope {
 			return true
 		}
 	}
 	return false
+}
+
+// APIKeyIDFromContext returns the authenticated API key's row id, or "".
+func APIKeyIDFromContext(ctx context.Context) string {
+	id, _ := ctx.Value(apiKeyIDKey).(string)
+	return id
 }

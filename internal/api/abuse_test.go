@@ -17,6 +17,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Ferousco-dev/mailx/internal/api/httpx"
+
 	"github.com/Ferousco-dev/mailx/internal/auth"
 	"github.com/Ferousco-dev/mailx/internal/database"
 	"github.com/Ferousco-dev/mailx/internal/ratelimit"
@@ -552,7 +554,7 @@ func benchRequestLimit(b *testing.B, withLimiter bool) {
 		ac = &AbuseControls{Limiter: ratelimit.NewStore(rdb, "mailx:apibench"), Policy: p}
 	}
 	h := requestLimitMiddleware(ac)(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(200) }))
-	ctx := withAuth(withTenant(context.Background(), "tenant-bench"), []string{"emails:read"}, "key-bench")
+	ctx := httpx.WithAuth(httpx.WithTenant(context.Background(), "tenant-bench"), []string{"emails:read"}, "key-bench")
 	b.ReportAllocs()
 	b.ResetTimer()
 	b.RunParallel(func(pb *testing.PB) {

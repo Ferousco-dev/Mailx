@@ -5,6 +5,8 @@ import (
 	"errors"
 	"net/http"
 
+	"github.com/Ferousco-dev/mailx/internal/api/httpx"
+
 	"github.com/Ferousco-dev/mailx/internal/database"
 	"github.com/Ferousco-dev/mailx/internal/spf"
 )
@@ -62,19 +64,19 @@ func (h *spfHandler) fail(w http.ResponseWriter, r *http.Request, err error) {
 	switch {
 	case errors.Is(err, database.ErrNotFound):
 		// Another tenant's domain and a missing one are indistinguishable.
-		writeError(w, r, newError(ErrNotFoundType, "domain_not_found", "no domain found with that id"))
+		httpx.WriteError(w, r, httpx.NewError(httpx.ErrNotFoundType, "domain_not_found", "no domain found with that id"))
 	case errors.Is(err, spf.ErrDomainNotVerified):
-		writeError(w, r, newError(ErrConflictType, "domain_not_verified", "the domain must be verified before its SPF can be checked"))
+		httpx.WriteError(w, r, httpx.NewError(httpx.ErrConflictType, "domain_not_verified", "the domain must be verified before its SPF can be checked"))
 	case errors.Is(err, spf.ErrBusy), errors.Is(err, context.DeadlineExceeded):
-		writeError(w, r, newError(ErrTemporarilyUnavailable, "spf_verification_busy", "SPF verification is busy; retry shortly"))
+		httpx.WriteError(w, r, httpx.NewError(httpx.ErrTemporarilyUnavailable, "spf_verification_busy", "SPF verification is busy; retry shortly"))
 	default:
-		writeError(w, r, newError(ErrInternal, "internal_error", "SPF operation failed"))
+		httpx.WriteError(w, r, httpx.NewError(httpx.ErrInternal, "internal_error", "SPF operation failed"))
 	}
 }
 
 func (h *spfHandler) available(w http.ResponseWriter, r *http.Request) bool {
 	if h.service == nil {
-		writeError(w, r, newError(ErrTemporarilyUnavailable, "spf_not_configured", "SPF guidance is not configured on this server"))
+		httpx.WriteError(w, r, httpx.NewError(httpx.ErrTemporarilyUnavailable, "spf_not_configured", "SPF guidance is not configured on this server"))
 		return false
 	}
 	return true
@@ -86,12 +88,12 @@ func (h *spfHandler) handleGet(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	id := r.PathValue("id")
-	res, err := h.service.Describe(r.Context(), tenantFromContext(r.Context()), id)
+	res, err := h.service.Describe(r.Context(), httpx.TenantFromContext(r.Context()), id)
 	if err != nil {
 		h.fail(w, r, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, spfResourceFrom(id, h.service.Config(), res))
+	httpx.WriteJSON(w, http.StatusOK, spfResourceFrom(id, h.service.Config(), res))
 }
 
 // handleVerify performs one bounded public TXT lookup and reports the result.
@@ -101,10 +103,10 @@ func (h *spfHandler) handleVerify(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	id := r.PathValue("id")
-	res, err := h.service.Verify(r.Context(), tenantFromContext(r.Context()), id)
+	res, err := h.service.Verify(r.Context(), httpx.TenantFromContext(r.Context()), id)
 	if err != nil {
 		h.fail(w, r, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, spfResourceFrom(id, h.service.Config(), res))
+	httpx.WriteJSON(w, http.StatusOK, spfResourceFrom(id, h.service.Config(), res))
 }

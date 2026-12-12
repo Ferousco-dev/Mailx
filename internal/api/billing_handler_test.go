@@ -13,6 +13,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Ferousco-dev/mailx/internal/api/httpx"
+
 	"github.com/Ferousco-dev/mailx/internal/auth"
 	"github.com/Ferousco-dev/mailx/internal/billing"
 	"github.com/Ferousco-dev/mailx/internal/database"
@@ -307,13 +309,13 @@ func TestPlanLimitAPIError(t *testing.T) {
 	}
 	wrapped := fmt.Errorf("database: %w: the free plan allows 500 emails per day", database.ErrPlanLimit)
 	volume := planLimitAPIError(wrapped, true)
-	if volume == nil || volume.Type != ErrRateLimited || volume.Code != "daily_send_limit_reached" ||
+	if volume == nil || volume.Type != httpx.ErrRateLimited || volume.Code != "daily_send_limit_reached" ||
 		volume.RetryAfter < 1 || volume.RetryAfter > 24*60*60 ||
 		strings.Contains(volume.Message, "database:") || !strings.Contains(volume.Message, "upgrade your plan") {
 		t.Fatalf("volume refusal = %+v", volume)
 	}
 	cap := planLimitAPIError(wrapped, false)
-	if cap == nil || cap.Type != ErrForbidden || cap.Code != "plan_limit_reached" || cap.RetryAfter != 0 {
+	if cap == nil || cap.Type != httpx.ErrForbidden || cap.Code != "plan_limit_reached" || cap.RetryAfter != 0 {
 		t.Fatalf("cap refusal = %+v", cap)
 	}
 }

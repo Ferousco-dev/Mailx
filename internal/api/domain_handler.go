@@ -10,6 +10,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Ferousco-dev/mailx/internal/api/httpx"
+
 	"github.com/Ferousco-dev/mailx/internal/database"
 	maildomain "github.com/Ferousco-dev/mailx/internal/domain"
 )
@@ -57,59 +59,59 @@ func domainFromRow(d database.Domain) domainResource {
 }
 
 func (h *domainHandler) handleCreate(w http.ResponseWriter, r *http.Request) {
-	if !acceptsJSONContentType(r.Header.Get("Content-Type")) {
-		writeError(w, r, newError(ErrUnsupportedMediaType, "unsupported_media_type", "Content-Type must be application/json"))
+	if !httpx.AcceptsJSONContentType(r.Header.Get("Content-Type")) {
+		httpx.WriteError(w, r, httpx.NewError(httpx.ErrUnsupportedMediaType, "unsupported_media_type", "Content-Type must be application/json"))
 		return
 	}
 	var req createDomainRequest
 	dec := json.NewDecoder(r.Body)
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(&req); err != nil {
-		writeError(w, r, newError(ErrInvalidRequest, "malformed_json", "request body is not valid JSON"))
+		httpx.WriteError(w, r, httpx.NewError(httpx.ErrInvalidRequest, "malformed_json", "request body is not valid JSON"))
 		return
 	}
 	if h.db != nil {
-		if err := h.db.CheckDomainLimit(r.Context(), tenantFromContext(r.Context())); err != nil {
+		if err := h.db.CheckDomainLimit(r.Context(), httpx.TenantFromContext(r.Context())); err != nil {
 			if aerr := planLimitAPIError(err, false); aerr != nil {
-				writeError(w, r, aerr)
+				httpx.WriteError(w, r, aerr)
 				return
 			}
-			writeError(w, r, newError(ErrInternal, "internal_error", "failed to check plan limits"))
+			httpx.WriteError(w, r, httpx.NewError(httpx.ErrInternal, "internal_error", "failed to check plan limits"))
 			return
 		}
 	}
-	created, err := h.service.Create(r.Context(), tenantFromContext(r.Context()), req.Name)
+	created, err := h.service.Create(r.Context(), httpx.TenantFromContext(r.Context()), req.Name)
 	switch {
 	case errors.Is(err, maildomain.ErrInvalidName):
-		writeError(w, r, newError(ErrValidation, "invalid_domain", "name must be a valid public ASCII domain name"))
+		httpx.WriteError(w, r, httpx.NewError(httpx.ErrValidation, "invalid_domain", "name must be a valid public ASCII domain name"))
 	case errors.Is(err, maildomain.ErrAlreadyExists):
-		writeError(w, r, newError(ErrConflictType, "domain_already_exists", "this tenant already has an active resource for that domain"))
+		httpx.WriteError(w, r, httpx.NewError(httpx.ErrConflictType, "domain_already_exists", "this tenant already has an active resource for that domain"))
 	case err != nil:
-		writeError(w, r, newError(ErrInternal, "internal_error", "failed to create domain"))
+		httpx.WriteError(w, r, httpx.NewError(httpx.ErrInternal, "internal_error", "failed to create domain"))
 	default:
-		writeJSON(w, http.StatusCreated, domainFromRow(created))
+		httpx.WriteJSON(w, http.StatusCreated, domainFromRow(created))
 	}
 }
 
 func (h *domainHandler) handleGet(w http.ResponseWriter, r *http.Request) {
-	d, err := h.service.Get(r.Context(), tenantFromContext(r.Context()), r.PathValue("id"))
+	d, err := h.service.Get(r.Context(), httpx.TenantFromContext(r.Context()), r.PathValue("id"))
 	if errors.Is(err, database.ErrNotFound) {
-		writeError(w, r, newError(ErrNotFoundType, "domain_not_found", "no domain found with that id"))
+		httpx.WriteError(w, r, httpx.NewError(httpx.ErrNotFoundType, "domain_not_found", "no domain found with that id"))
 		return
 	}
 	if err != nil {
-		writeError(w, r, newError(ErrInternal, "internal_error", "failed to load domain"))
+		httpx.WriteError(w, r, httpx.NewError(httpx.ErrInternal, "internal_error", "failed to load domain"))
 		return
 	}
-	writeJSON(w, http.StatusOK, domainFromRow(d))
+	httpx.WriteJSON(w, http.StatusOK, domainFromRow(d))
 }
 
 func (h *domainHandler) handleList(w http.ResponseWriter, r *http.Request) {
-	limit := defaultLimit
+	limit := httpx.DefaultLimit
 	if raw := r.URL.Query().Get("limit"); raw != "" {
 		n, err := strconv.Atoi(raw)
-		if err != nil || n < 1 || n > maxLimit {
-			writeError(w, r, newError(ErrValidation, "invalid_limit", fmt.Sprintf("limit must be an integer between 1 and %d", maxLimit)))
+		if err != nil || n < 1 || n > httpx.MaxLimit {
+			httpx.WriteError(w, r, httpx.NewError(httpx.ErrValidation, "invalid_limit", fmt.Sprintf("limit must be an integer between 1 and %d", httpx.MaxLimit)))
 			return
 		}
 		limit = n
@@ -118,14 +120,14 @@ func (h *domainHandler) handleList(w http.ResponseWriter, r *http.Request) {
 	if raw := r.URL.Query().Get("cursor"); raw != "" {
 		cursor, err := decodeDomainCursor(raw)
 		if err != nil {
-			writeError(w, r, newError(ErrInvalidRequest, "invalid_cursor", "cursor is not valid"))
+			httpx.WriteError(w, r, httpx.NewError(httpx.ErrInvalidRequest, "invalid_cursor", "cursor is not valid"))
 			return
 		}
 		after = &cursor
 	}
-	rows, err := h.service.List(r.Context(), tenantFromContext(r.Context()), limit+1, after)
+	rows, err := h.service.List(r.Context(), httpx.TenantFromContext(r.Context()), limit+1, after)
 	if err != nil {
-		writeError(w, r, newError(ErrInternal, "internal_error", "failed to list domains"))
+		httpx.WriteError(w, r, httpx.NewError(httpx.ErrInternal, "internal_error", "failed to list domains"))
 		return
 	}
 	resp := domainList{Data: make([]domainResource, 0, min(len(rows), limit))}
@@ -137,33 +139,33 @@ func (h *domainHandler) handleList(w http.ResponseWriter, r *http.Request) {
 		token := encodeDomainCursor(database.DomainCursor{CreatedAt: last.CreatedAt, ID: last.ID})
 		resp.NextCursor = &token
 	}
-	writeJSON(w, http.StatusOK, resp)
+	httpx.WriteJSON(w, http.StatusOK, resp)
 }
 
 func (h *domainHandler) handleVerify(w http.ResponseWriter, r *http.Request) {
-	d, err := h.service.Verify(r.Context(), tenantFromContext(r.Context()), r.PathValue("id"))
+	d, err := h.service.Verify(r.Context(), httpx.TenantFromContext(r.Context()), r.PathValue("id"))
 	switch {
 	case errors.Is(err, database.ErrNotFound):
-		writeError(w, r, newError(ErrNotFoundType, "domain_not_found", "no domain found with that id"))
+		httpx.WriteError(w, r, httpx.NewError(httpx.ErrNotFoundType, "domain_not_found", "no domain found with that id"))
 	case errors.Is(err, maildomain.ErrOwnershipConflict):
-		writeError(w, r, newError(ErrConflictType, "domain_ownership_conflict", "this domain is already verified by another account"))
+		httpx.WriteError(w, r, httpx.NewError(httpx.ErrConflictType, "domain_ownership_conflict", "this domain is already verified by another account"))
 	case errors.Is(err, maildomain.ErrDNSUnavailable):
-		writeError(w, r, newError(ErrTemporarilyUnavailable, "dns_lookup_failed", "DNS verification is temporarily unavailable; retry later"))
+		httpx.WriteError(w, r, httpx.NewError(httpx.ErrTemporarilyUnavailable, "dns_lookup_failed", "DNS verification is temporarily unavailable; retry later"))
 	case err != nil:
-		writeError(w, r, newError(ErrInternal, "internal_error", "failed to verify domain"))
+		httpx.WriteError(w, r, httpx.NewError(httpx.ErrInternal, "internal_error", "failed to verify domain"))
 	default:
-		writeJSON(w, http.StatusOK, domainFromRow(d))
+		httpx.WriteJSON(w, http.StatusOK, domainFromRow(d))
 	}
 }
 
 func (h *domainHandler) handleDelete(w http.ResponseWriter, r *http.Request) {
-	err := h.service.Delete(r.Context(), tenantFromContext(r.Context()), r.PathValue("id"))
+	err := h.service.Delete(r.Context(), httpx.TenantFromContext(r.Context()), r.PathValue("id"))
 	if errors.Is(err, database.ErrNotFound) {
-		writeError(w, r, newError(ErrNotFoundType, "domain_not_found", "no domain found with that id"))
+		httpx.WriteError(w, r, httpx.NewError(httpx.ErrNotFoundType, "domain_not_found", "no domain found with that id"))
 		return
 	}
 	if err != nil {
-		writeError(w, r, newError(ErrInternal, "internal_error", "failed to delete domain"))
+		httpx.WriteError(w, r, httpx.NewError(httpx.ErrInternal, "internal_error", "failed to delete domain"))
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)

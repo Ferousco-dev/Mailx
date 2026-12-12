@@ -1,4 +1,4 @@
-package api
+package httpx
 
 import (
 	"context"
@@ -22,28 +22,28 @@ func newRequestID() string {
 	return "req_" + hex.EncodeToString(b)
 }
 
-// requestMeta is filled in as a request moves through the handler chain so
+// RequestMeta is filled in as a request moves through the handler chain so
 // the outermost middleware can log the matched route and authenticated
 // tenant after the (context-copying) inner middleware have run.
-type requestMeta struct {
-	pattern  string
-	tenantID string
+type RequestMeta struct {
+	Pattern  string
+	TenantID string
 }
 
 type metaKey struct{}
 
-func metaFromContext(ctx context.Context) *requestMeta {
-	m, _ := ctx.Value(metaKey{}).(*requestMeta)
+func MetaFromContext(ctx context.Context) *RequestMeta {
+	m, _ := ctx.Value(metaKey{}).(*RequestMeta)
 	return m
 }
 
-// recordRoute captures the /v1 sub-mux's matched pattern. mux sets
+// RecordRoute captures the /v1 sub-mux's matched pattern. mux sets
 // r.Pattern on the request it is given, which is the pointer we hold here.
-func recordRoute(next *http.ServeMux) http.Handler {
+func RecordRoute(next *http.ServeMux) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		next.ServeHTTP(w, r)
-		if m := metaFromContext(r.Context()); m != nil {
-			m.pattern = r.Pattern
+		if m := MetaFromContext(r.Context()); m != nil {
+			m.Pattern = r.Pattern
 		}
 	})
 }
@@ -61,65 +61,65 @@ func routeLabel(pattern string) string {
 	return pattern
 }
 
-// withRequestIDMiddleware is the OUTERMOST middleware: it assigns every
+// WithRequestIDMiddleware is the OUTERMOST middleware: it assigns every
 // request a server-generated ID (exposed as X-Request-Id), and records one
 // access log line plus metrics after the handler chain finishes — including
 // after a recovered panic. It never logs headers, query strings, or bodies.
-func withRequestIDMiddleware(log *slog.Logger, metrics *observability.Metrics) func(http.Handler) http.Handler {
+func WithRequestIDMiddleware(log *slog.Logger, metrics *observability.Metrics) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			id := newRequestID()
 			w.Header().Set("X-Request-Id", id)
-			meta := &requestMeta{}
-			ctx := context.WithValue(withRequestID(r.Context(), id), metaKey{}, meta)
+			meta := &RequestMeta{}
+			ctx := context.WithValue(WithRequestID(r.Context(), id), metaKey{}, meta)
 			r = r.WithContext(ctx)
 
 			start := time.Now()
-			sw := &statusWriter{ResponseWriter: w, status: http.StatusOK}
+			sw := &StatusWriter{ResponseWriter: w, Status: http.StatusOK}
 			next.ServeHTTP(sw, r)
 			elapsed := time.Since(start)
 
-			pattern := meta.pattern
+			pattern := meta.Pattern
 			if pattern == "" {
 				pattern = r.Pattern
 			}
 			route := routeLabel(pattern)
 			attrs := []any{"request_id", id, "method", r.Method, "route", route,
-				"status", sw.status, "duration_ms", elapsed.Milliseconds()}
-			if meta.tenantID != "" {
-				attrs = append(attrs, "tenant_id", meta.tenantID)
+				"status", sw.Status, "duration_ms", elapsed.Milliseconds()}
+			if meta.TenantID != "" {
+				attrs = append(attrs, "tenant_id", meta.TenantID)
 			}
 			log.Info("http_request", attrs...)
-			metrics.HTTPRequest(r.Method, route, sw.status, elapsed)
+			metrics.HTTPRequest(r.Method, route, sw.Status, elapsed)
 		})
 	}
 }
 
-type statusWriter struct {
+type StatusWriter struct {
 	http.ResponseWriter
-	status int
+	Status int
 }
 
-func (w *statusWriter) WriteHeader(status int) {
-	w.status = status
+func (w *StatusWriter) WriteHeader(status int) {
+	w.Status = status
 	w.ResponseWriter.WriteHeader(status)
 }
 
 // Unwrap lets http.ResponseController reach the real writer (Flush,
 // deadlines) through this wrapper.
-func (w *statusWriter) Unwrap() http.ResponseWriter { return w.ResponseWriter }
+func (w *StatusWriter) Unwrap() http.ResponseWriter { return w.ResponseWriter }
 
-// withRecoverMiddleware stops one panicking handler from crashing the
+// WithRecoverMiddleware stops one panicking handler from crashing the
 // whole server; the client gets a generic 500. The panic value is not
 // logged (it could contain request-derived data); the request ID is enough
 // to find the stack via the access log and to correlate the client's error.
-func withRecoverMiddleware(log *slog.Logger) func(http.Handler) http.Handler {
+func WithRecoverMiddleware(log *slog.Logger) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			defer func() {
 				if rec := recover(); rec != nil {
-					log.Error("http_panic", "request_id", requestIDFromContext(r.Context()))
-					writeError(w, r, newError(ErrInternal, "internal_error", "an internal error occurred"))
+					log.Error("http_panic", "request_id", RequestIDFromContext(r.Context()))
+					WriteError(w, r, NewError(ErrInternal, "internal_error", "an internal error occurred"))
 				}
 			}()
 			next.ServeHTTP(w, r)
@@ -127,18 +127,18 @@ func withRecoverMiddleware(log *slog.Logger) func(http.Handler) http.Handler {
 	}
 }
 
-// maxBodyBytes bounds every /v1 request body; JSON decoding an unbounded
+// MaxBodyBytes bounds every /v1 request body; JSON decoding an unbounded
 // body is an easy memory-exhaustion vector.
-const maxBodyBytes = 5 << 20 // 5 MiB
+const MaxBodyBytes = 5 << 20 // 5 MiB
 
-func limitBody(next http.Handler) http.Handler {
+func LimitBody(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		r.Body = http.MaxBytesReader(w, r.Body, maxBodyBytes)
+		r.Body = http.MaxBytesReader(w, r.Body, MaxBodyBytes)
 		next.ServeHTTP(w, r)
 	})
 }
 
-func chain(h http.Handler, mws ...func(http.Handler) http.Handler) http.Handler {
+func Chain(h http.Handler, mws ...func(http.Handler) http.Handler) http.Handler {
 	for i := len(mws) - 1; i >= 0; i-- {
 		h = mws[i](h)
 	}

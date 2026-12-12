@@ -5,6 +5,8 @@ import (
 	"net/http"
 	"time"
 
+	"github.com/Ferousco-dev/mailx/internal/api/httpx"
+
 	"github.com/Ferousco-dev/mailx/internal/database"
 	"github.com/Ferousco-dev/mailx/internal/dkim"
 )
@@ -76,21 +78,21 @@ func statusResource(dom database.Domain, keys []database.DKIMKey) dkimStatusReso
 func (h *dkimHandler) fail(w http.ResponseWriter, r *http.Request, err error) {
 	switch {
 	case errors.Is(err, database.ErrNotFound):
-		writeError(w, r, newError(ErrNotFoundType, "domain_not_found", "no domain found with that id"))
+		httpx.WriteError(w, r, httpx.NewError(httpx.ErrNotFoundType, "domain_not_found", "no domain found with that id"))
 	case errors.Is(err, database.ErrDomainNotVerified):
-		writeError(w, r, newError(ErrConflictType, "domain_not_verified", "the domain must be verified before DKIM can be set up"))
+		httpx.WriteError(w, r, httpx.NewError(httpx.ErrConflictType, "domain_not_verified", "the domain must be verified before DKIM can be set up"))
 	case errors.Is(err, database.ErrDKIMKeyPending):
-		writeError(w, r, newError(ErrConflictType, "dkim_key_pending", "a DKIM key is already awaiting publication; verify it first"))
+		httpx.WriteError(w, r, httpx.NewError(httpx.ErrConflictType, "dkim_key_pending", "a DKIM key is already awaiting publication; verify it first"))
 	case errors.Is(err, dkim.ErrDNSUnavailable):
-		writeError(w, r, newError(ErrTemporarilyUnavailable, "dns_lookup_failed", "DNS verification is temporarily unavailable; retry later"))
+		httpx.WriteError(w, r, httpx.NewError(httpx.ErrTemporarilyUnavailable, "dns_lookup_failed", "DNS verification is temporarily unavailable; retry later"))
 	default:
-		writeError(w, r, newError(ErrInternal, "internal_error", "DKIM operation failed"))
+		httpx.WriteError(w, r, httpx.NewError(httpx.ErrInternal, "internal_error", "DKIM operation failed"))
 	}
 }
 
 func (h *dkimHandler) available(w http.ResponseWriter, r *http.Request) bool {
 	if h.service == nil {
-		writeError(w, r, newError(ErrTemporarilyUnavailable, "dkim_not_configured", "DKIM is not configured on this server"))
+		httpx.WriteError(w, r, httpx.NewError(httpx.ErrTemporarilyUnavailable, "dkim_not_configured", "DKIM is not configured on this server"))
 		return false
 	}
 	return true
@@ -100,19 +102,19 @@ func (h *dkimHandler) handleStatus(w http.ResponseWriter, r *http.Request) {
 	if !h.available(w, r) {
 		return
 	}
-	dom, keys, err := h.service.Keys(r.Context(), tenantFromContext(r.Context()), r.PathValue("id"))
+	dom, keys, err := h.service.Keys(r.Context(), httpx.TenantFromContext(r.Context()), r.PathValue("id"))
 	if err != nil {
 		h.fail(w, r, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, statusResource(dom, keys))
+	httpx.WriteJSON(w, http.StatusOK, statusResource(dom, keys))
 }
 
 func (h *dkimHandler) handleCreate(w http.ResponseWriter, r *http.Request) {
 	if !h.available(w, r) {
 		return
 	}
-	tenantID := tenantFromContext(r.Context())
+	tenantID := httpx.TenantFromContext(r.Context())
 	if _, _, err := h.service.CreateKey(r.Context(), tenantID, r.PathValue("id")); err != nil {
 		h.fail(w, r, err)
 		return
@@ -122,14 +124,14 @@ func (h *dkimHandler) handleCreate(w http.ResponseWriter, r *http.Request) {
 		h.fail(w, r, err)
 		return
 	}
-	writeJSON(w, http.StatusCreated, statusResource(dom, keys))
+	httpx.WriteJSON(w, http.StatusCreated, statusResource(dom, keys))
 }
 
 func (h *dkimHandler) handleVerify(w http.ResponseWriter, r *http.Request) {
 	if !h.available(w, r) {
 		return
 	}
-	tenantID := tenantFromContext(r.Context())
+	tenantID := httpx.TenantFromContext(r.Context())
 	_, published, err := h.service.VerifyPending(r.Context(), tenantID, r.PathValue("id"))
 	if errors.Is(err, database.ErrNotFound) {
 		// Distinguish "no such domain" from "no pending key" without leaking
@@ -137,7 +139,7 @@ func (h *dkimHandler) handleVerify(w http.ResponseWriter, r *http.Request) {
 		_, _, kerr := h.service.Keys(r.Context(), tenantID, r.PathValue("id"))
 		switch {
 		case kerr == nil:
-			writeError(w, r, newError(ErrConflictType, "dkim_no_pending_key", "there is no pending DKIM key to verify; create one first"))
+			httpx.WriteError(w, r, httpx.NewError(httpx.ErrConflictType, "dkim_no_pending_key", "there is no pending DKIM key to verify; create one first"))
 			return
 		case !errors.Is(kerr, database.ErrNotFound):
 			// A failing lookup is an infrastructure error, not a missing domain.
@@ -154,5 +156,5 @@ func (h *dkimHandler) handleVerify(w http.ResponseWriter, r *http.Request) {
 		h.fail(w, r, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, dkimVerifyResource{Published: published, Status: statusResource(dom, keys)})
+	httpx.WriteJSON(w, http.StatusOK, dkimVerifyResource{Published: published, Status: statusResource(dom, keys)})
 }

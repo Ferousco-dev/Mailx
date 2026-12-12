@@ -8,6 +8,8 @@ import (
 	"net/http"
 	"time"
 
+	"github.com/Ferousco-dev/mailx/internal/api/httpx"
+
 	"github.com/Ferousco-dev/mailx/internal/bimi"
 	"github.com/Ferousco-dev/mailx/internal/database"
 	"github.com/Ferousco-dev/mailx/internal/dkim"
@@ -156,7 +158,7 @@ func NewServer(cfg Config) (*Server, error) {
 	if log == nil {
 		log = observability.Discard()
 	}
-	handler := chain(mux, withRequestIDMiddleware(log, cfg.Metrics), withRecoverMiddleware(log), limitBody)
+	handler := httpx.Chain(mux, httpx.WithRequestIDMiddleware(log, cfg.Metrics), httpx.WithRecoverMiddleware(log), httpx.LimitBody)
 
 	return &Server{httpServer: &http.Server{
 		Addr:              cfg.Addr,

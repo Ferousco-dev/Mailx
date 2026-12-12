@@ -1,11 +1,11 @@
-package api
+package httpx
 
 import "mime"
 
-// acceptsJSONContentType preserves the API's existing allowance for a missing
+// AcceptsJSONContentType preserves the API's existing allowance for a missing
 // Content-Type while accepting valid application/json parameters such as a
 // charset. ParseMediaType also rejects malformed header values safely.
-func acceptsJSONContentType(value string) bool {
+func AcceptsJSONContentType(value string) bool {
 	if value == "" {
 		return true
 	}

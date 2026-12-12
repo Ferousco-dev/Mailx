@@ -5,6 +5,8 @@ import (
 	"errors"
 	"net/http"
 
+	"github.com/Ferousco-dev/mailx/internal/api/httpx"
+
 	"github.com/Ferousco-dev/mailx/internal/database"
 	"github.com/Ferousco-dev/mailx/internal/dmarc"
 )
@@ -81,19 +83,19 @@ func dmarcResourceFrom(id string, r dmarc.Result) dmarcResource {
 func (h *dmarcHandler) fail(w http.ResponseWriter, r *http.Request, err error) {
 	switch {
 	case errors.Is(err, database.ErrNotFound):
-		writeError(w, r, newError(ErrNotFoundType, "domain_not_found", "no domain found with that id"))
+		httpx.WriteError(w, r, httpx.NewError(httpx.ErrNotFoundType, "domain_not_found", "no domain found with that id"))
 	case errors.Is(err, dmarc.ErrDomainNotVerified):
-		writeError(w, r, newError(ErrConflictType, "domain_not_verified", "the domain must be verified before its DMARC can be checked"))
+		httpx.WriteError(w, r, httpx.NewError(httpx.ErrConflictType, "domain_not_verified", "the domain must be verified before its DMARC can be checked"))
 	case errors.Is(err, dmarc.ErrBusy), errors.Is(err, context.DeadlineExceeded):
-		writeError(w, r, newError(ErrTemporarilyUnavailable, "dmarc_verification_busy", "DMARC verification is busy; retry shortly"))
+		httpx.WriteError(w, r, httpx.NewError(httpx.ErrTemporarilyUnavailable, "dmarc_verification_busy", "DMARC verification is busy; retry shortly"))
 	default:
-		writeError(w, r, newError(ErrInternal, "internal_error", "DMARC operation failed"))
+		httpx.WriteError(w, r, httpx.NewError(httpx.ErrInternal, "internal_error", "DMARC operation failed"))
 	}
 }
 
 func (h *dmarcHandler) available(w http.ResponseWriter, r *http.Request) bool {
 	if h.service == nil {
-		writeError(w, r, newError(ErrTemporarilyUnavailable, "dmarc_not_configured", "DMARC guidance is not configured on this server"))
+		httpx.WriteError(w, r, httpx.NewError(httpx.ErrTemporarilyUnavailable, "dmarc_not_configured", "DMARC guidance is not configured on this server"))
 		return false
 	}
 	return true
@@ -105,12 +107,12 @@ func (h *dmarcHandler) handleGet(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	id := r.PathValue("id")
-	res, err := h.service.Describe(r.Context(), tenantFromContext(r.Context()), id)
+	res, err := h.service.Describe(r.Context(), httpx.TenantFromContext(r.Context()), id)
 	if err != nil {
 		h.fail(w, r, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, dmarcResourceFrom(id, res))
+	httpx.WriteJSON(w, http.StatusOK, dmarcResourceFrom(id, res))
 }
 
 // handleVerify inspects public DNS (bounded) and reports readiness. It changes no state.
@@ -119,10 +121,10 @@ func (h *dmarcHandler) handleVerify(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	id := r.PathValue("id")
-	res, err := h.service.Verify(r.Context(), tenantFromContext(r.Context()), id)
+	res, err := h.service.Verify(r.Context(), httpx.TenantFromContext(r.Context()), id)
 	if err != nil {
 		h.fail(w, r, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, dmarcResourceFrom(id, res))
+	httpx.WriteJSON(w, http.StatusOK, dmarcResourceFrom(id, res))
 }

@@ -8,6 +8,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Ferousco-dev/mailx/internal/api/httpx"
+
 	"github.com/Ferousco-dev/mailx/internal/database"
 )
 
@@ -30,29 +32,29 @@ const (
 // ownership when ownerOnly). It writes the error response and returns ok=false
 // on any failure.
 func (h *dashboardHandler) orgAccess(w http.ResponseWriter, r *http.Request, ownerOnly bool) (humanID, tenantID string, ok bool) {
-	humanID, ok = humanIDFromContext(r.Context())
+	humanID, ok = httpx.HumanIDFromContext(r.Context())
 	if !ok {
-		writeError(w, r, newError(ErrAuthentication, "invalid_access_token", "missing or invalid access token"))
+		httpx.WriteError(w, r, httpx.NewError(httpx.ErrAuthentication, "invalid_access_token", "missing or invalid access token"))
 		return "", "", false
 	}
 	tenantID = r.PathValue("id")
 	member, err := h.db.IsTenantMember(r.Context(), tenantID, humanID)
 	if err != nil {
-		writeError(w, r, newError(ErrInternal, "internal_error", "failed to check organization membership"))
+		httpx.WriteError(w, r, httpx.NewError(httpx.ErrInternal, "internal_error", "failed to check organization membership"))
 		return "", "", false
 	}
 	if !member {
-		writeError(w, r, newError(ErrNotFoundType, "organization_not_found", "organization not found"))
+		httpx.WriteError(w, r, httpx.NewError(httpx.ErrNotFoundType, "organization_not_found", "organization not found"))
 		return "", "", false
 	}
 	if ownerOnly {
 		owner, err := h.db.IsTenantOwner(r.Context(), tenantID, humanID)
 		if err != nil {
-			writeError(w, r, newError(ErrInternal, "internal_error", "failed to check organization ownership"))
+			httpx.WriteError(w, r, httpx.NewError(httpx.ErrInternal, "internal_error", "failed to check organization ownership"))
 			return "", "", false
 		}
 		if !owner {
-			writeError(w, r, newError(ErrForbidden, "not_org_owner", "only an organization owner can do this"))
+			httpx.WriteError(w, r, httpx.NewError(httpx.ErrForbidden, "not_org_owner", "only an organization owner can do this"))
 			return "", "", false
 		}
 	}
@@ -67,24 +69,24 @@ type patchBody struct {
 	LogoURL   *string `json:"logo_url"`
 }
 
-func decodePatch(w http.ResponseWriter, r *http.Request) (patchBody, *apiError) {
+func decodePatch(w http.ResponseWriter, r *http.Request) (patchBody, *httpx.APIError) {
 	var p patchBody
-	if !acceptsJSONContentType(r.Header.Get("Content-Type")) {
-		return p, newError(ErrUnsupportedMediaType, "unsupported_media_type", "Content-Type must be application/json")
+	if !httpx.AcceptsJSONContentType(r.Header.Get("Content-Type")) {
+		return p, httpx.NewError(httpx.ErrUnsupportedMediaType, "unsupported_media_type", "Content-Type must be application/json")
 	}
-	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxBodyBytes)).Decode(&p); err != nil {
-		return p, newError(ErrInvalidRequest, "invalid_json", "request body is not valid JSON")
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, httpx.MaxBodyBytes)).Decode(&p); err != nil {
+		return p, httpx.NewError(httpx.ErrInvalidRequest, "invalid_json", "request body is not valid JSON")
 	}
 	if p.Name != nil {
 		n := strings.TrimSpace(*p.Name)
 		if n == "" || len(n) > maxDisplayNameLen {
-			return p, newError(ErrValidation, "invalid_name", "name must be 1-200 characters")
+			return p, httpx.NewError(httpx.ErrValidation, "invalid_name", "name must be 1-200 characters")
 		}
 		p.Name = &n
 	}
 	for _, u := range []*string{p.AvatarURL, p.LogoURL} {
 		if u != nil && *u != "" && !validHTTPURL(*u) {
-			return p, newError(ErrValidation, "invalid_url", "URL must be an absolute http(s) URL of at most 2048 characters")
+			return p, httpx.NewError(httpx.ErrValidation, "invalid_url", "URL must be an absolute http(s) URL of at most 2048 characters")
 		}
 	}
 	return p, nil
@@ -122,22 +124,22 @@ func (h *dashboardHandler) writeMe(w http.ResponseWriter, r *http.Request, human
 	hu, err := h.db.GetHuman(r.Context(), humanID)
 	if err != nil {
 		if errors.Is(err, database.ErrNotFound) {
-			writeError(w, r, newError(ErrAuthentication, "invalid_access_token", "missing or invalid access token"))
+			httpx.WriteError(w, r, httpx.NewError(httpx.ErrAuthentication, "invalid_access_token", "missing or invalid access token"))
 			return
 		}
-		writeError(w, r, newError(ErrInternal, "internal_error", "failed to load profile"))
+		httpx.WriteError(w, r, httpx.NewError(httpx.ErrInternal, "internal_error", "failed to load profile"))
 		return
 	}
 	tenants, err := h.db.ListOrganizationsForHuman(r.Context(), humanID)
 	if err != nil {
-		writeError(w, r, newError(ErrInternal, "internal_error", "failed to list organizations"))
+		httpx.WriteError(w, r, httpx.NewError(httpx.ErrInternal, "internal_error", "failed to list organizations"))
 		return
 	}
 	orgs := make([]orgResource, 0, len(tenants))
 	for _, t := range tenants {
 		orgs = append(orgs, orgResourceFrom(t))
 	}
-	writeJSON(w, http.StatusOK, meResponse{
+	httpx.WriteJSON(w, http.StatusOK, meResponse{
 		ID: hu.ID, Name: hu.Name, Email: hu.Email, AvatarURL: hu.AvatarURL,
 		LastLoginAt: rfc3339Ptr(hu.LastLoginAt), EmailVerifiedAt: rfc3339Ptr(hu.EmailVerifiedAt), CreatedAt: hu.CreatedAt.UTC().Format(time.RFC3339),
 		Organizations: orgs,
@@ -145,31 +147,31 @@ func (h *dashboardHandler) writeMe(w http.ResponseWriter, r *http.Request, human
 }
 
 func (h *dashboardHandler) handleGetMe(w http.ResponseWriter, r *http.Request) {
-	humanID, ok := humanIDFromContext(r.Context())
+	humanID, ok := httpx.HumanIDFromContext(r.Context())
 	if !ok {
-		writeError(w, r, newError(ErrAuthentication, "invalid_access_token", "missing or invalid access token"))
+		httpx.WriteError(w, r, httpx.NewError(httpx.ErrAuthentication, "invalid_access_token", "missing or invalid access token"))
 		return
 	}
 	h.writeMe(w, r, humanID)
 }
 
 func (h *dashboardHandler) handlePatchMe(w http.ResponseWriter, r *http.Request) {
-	humanID, ok := humanIDFromContext(r.Context())
+	humanID, ok := httpx.HumanIDFromContext(r.Context())
 	if !ok {
-		writeError(w, r, newError(ErrAuthentication, "invalid_access_token", "missing or invalid access token"))
+		httpx.WriteError(w, r, httpx.NewError(httpx.ErrAuthentication, "invalid_access_token", "missing or invalid access token"))
 		return
 	}
 	p, aerr := decodePatch(w, r)
 	if aerr != nil {
-		writeError(w, r, aerr)
+		httpx.WriteError(w, r, aerr)
 		return
 	}
 	if p.LogoURL != nil {
-		writeError(w, r, newError(ErrValidation, "invalid_field", "only name and avatar_url can be updated"))
+		httpx.WriteError(w, r, httpx.NewError(httpx.ErrValidation, "invalid_field", "only name and avatar_url can be updated"))
 		return
 	}
 	if err := h.db.UpdateHumanProfile(r.Context(), humanID, p.Name, p.AvatarURL); err != nil {
-		writeError(w, r, newError(ErrInternal, "internal_error", "failed to update profile"))
+		httpx.WriteError(w, r, httpx.NewError(httpx.ErrInternal, "internal_error", "failed to update profile"))
 		return
 	}
 	h.writeMe(w, r, humanID)
@@ -188,15 +190,15 @@ type orgDetailResponse struct {
 func (h *dashboardHandler) writeOrg(w http.ResponseWriter, r *http.Request, tenantID string) {
 	t, err := h.db.GetTenant(r.Context(), tenantID)
 	if err != nil {
-		writeError(w, r, newError(ErrInternal, "internal_error", "failed to load organization"))
+		httpx.WriteError(w, r, httpx.NewError(httpx.ErrInternal, "internal_error", "failed to load organization"))
 		return
 	}
 	tp, err := h.db.GetTenantPlan(r.Context(), tenantID)
 	if err != nil {
-		writeError(w, r, newError(ErrInternal, "internal_error", "failed to load plan"))
+		httpx.WriteError(w, r, httpx.NewError(httpx.ErrInternal, "internal_error", "failed to load plan"))
 		return
 	}
-	writeJSON(w, http.StatusOK, orgDetailResponse{
+	httpx.WriteJSON(w, http.StatusOK, orgDetailResponse{
 		ID: t.ID, Name: t.Name, LogoURL: t.LogoURL, Plan: tp.Plan, PlanStatus: tp.Status,
 		PlanCurrentPeriodEnd: rfc3339Ptr(tp.CurrentPeriodEnd), CreatedAt: t.CreatedAt.UTC().Format(time.RFC3339),
 	})
@@ -215,15 +217,15 @@ func (h *dashboardHandler) handlePatchOrg(w http.ResponseWriter, r *http.Request
 	}
 	p, aerr := decodePatch(w, r)
 	if aerr != nil {
-		writeError(w, r, aerr)
+		httpx.WriteError(w, r, aerr)
 		return
 	}
 	if p.AvatarURL != nil {
-		writeError(w, r, newError(ErrValidation, "invalid_field", "only name and logo_url can be updated"))
+		httpx.WriteError(w, r, httpx.NewError(httpx.ErrValidation, "invalid_field", "only name and logo_url can be updated"))
 		return
 	}
 	if err := h.db.UpdateOrganization(r.Context(), tenantID, p.Name, p.LogoURL); err != nil {
-		writeError(w, r, newError(ErrInternal, "internal_error", "failed to update organization"))
+		httpx.WriteError(w, r, httpx.NewError(httpx.ErrInternal, "internal_error", "failed to update organization"))
 		return
 	}
 	h.writeOrg(w, r, tenantID)
@@ -245,14 +247,14 @@ func (h *dashboardHandler) handleListMembers(w http.ResponseWriter, r *http.Requ
 	}
 	ms, err := h.db.ListTenantMembers(r.Context(), tenantID)
 	if err != nil {
-		writeError(w, r, newError(ErrInternal, "internal_error", "failed to list members"))
+		httpx.WriteError(w, r, httpx.NewError(httpx.ErrInternal, "internal_error", "failed to list members"))
 		return
 	}
 	out := make([]memberResource, 0, len(ms))
 	for _, m := range ms {
 		out = append(out, memberResource{HumanID: m.HumanID, Name: m.Name, Email: m.Email, AvatarURL: m.AvatarURL, Role: m.Role, JoinedAt: m.JoinedAt.UTC().Format(time.RFC3339)})
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"data": out})
+	httpx.WriteJSON(w, http.StatusOK, map[string]any{"data": out})
 }
 
 func (h *dashboardHandler) handleRemoveMember(w http.ResponseWriter, r *http.Request) {
@@ -265,16 +267,16 @@ func (h *dashboardHandler) handleRemoveMember(w http.ResponseWriter, r *http.Req
 	case err == nil:
 		w.WriteHeader(http.StatusNoContent)
 	case errors.Is(err, database.ErrCannotRemoveSelf):
-		writeError(w, r, newError(ErrConflictType, "cannot_remove_self", "owners cannot remove themselves; leaving or transferring ownership is not supported yet"))
+		httpx.WriteError(w, r, httpx.NewError(httpx.ErrConflictType, "cannot_remove_self", "owners cannot remove themselves; leaving or transferring ownership is not supported yet"))
 	case errors.Is(err, database.ErrLastOwner):
-		writeError(w, r, newError(ErrConflictType, "last_owner", "an organization must keep at least one owner"))
+		httpx.WriteError(w, r, httpx.NewError(httpx.ErrConflictType, "last_owner", "an organization must keep at least one owner"))
 	case errors.Is(err, database.ErrNotTenantOwner):
 		// Lost ownership between the pre-check and the locked re-check.
-		writeError(w, r, newError(ErrForbidden, "not_org_owner", "only an organization owner can do this"))
+		httpx.WriteError(w, r, httpx.NewError(httpx.ErrForbidden, "not_org_owner", "only an organization owner can do this"))
 	case errors.Is(err, database.ErrNotFound):
-		writeError(w, r, newError(ErrNotFoundType, "member_not_found", "member not found"))
+		httpx.WriteError(w, r, httpx.NewError(httpx.ErrNotFoundType, "member_not_found", "member not found"))
 	default:
-		writeError(w, r, newError(ErrInternal, "internal_error", "failed to remove member"))
+		httpx.WriteError(w, r, httpx.NewError(httpx.ErrInternal, "internal_error", "failed to remove member"))
 	}
 }
 
@@ -293,14 +295,14 @@ func (h *dashboardHandler) handleListInvites(w http.ResponseWriter, r *http.Requ
 	}
 	invs, err := h.db.ListPendingOrgInvitations(r.Context(), tenantID, h.now())
 	if err != nil {
-		writeError(w, r, newError(ErrInternal, "internal_error", "failed to list invitations"))
+		httpx.WriteError(w, r, httpx.NewError(httpx.ErrInternal, "internal_error", "failed to list invitations"))
 		return
 	}
 	out := make([]inviteResource, 0, len(invs))
 	for _, i := range invs {
 		out = append(out, inviteResource{ID: i.ID, Email: i.RawEmail, InvitedBy: i.InvitedBy, ExpiresAt: i.ExpiresAt.UTC().Format(time.RFC3339), CreatedAt: i.CreatedAt.UTC().Format(time.RFC3339)})
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"data": out})
+	httpx.WriteJSON(w, http.StatusOK, map[string]any{"data": out})
 }
 
 func (h *dashboardHandler) handleRevokeInvite(w http.ResponseWriter, r *http.Request) {
@@ -313,9 +315,9 @@ func (h *dashboardHandler) handleRevokeInvite(w http.ResponseWriter, r *http.Req
 	case err == nil:
 		w.WriteHeader(http.StatusNoContent)
 	case errors.Is(err, database.ErrNotFound):
-		writeError(w, r, newError(ErrNotFoundType, "invitation_not_found", "invitation not found"))
+		httpx.WriteError(w, r, httpx.NewError(httpx.ErrNotFoundType, "invitation_not_found", "invitation not found"))
 	default:
-		writeError(w, r, newError(ErrInternal, "internal_error", "failed to revoke invitation"))
+		httpx.WriteError(w, r, httpx.NewError(httpx.ErrInternal, "internal_error", "failed to revoke invitation"))
 	}
 }
 
@@ -326,7 +328,7 @@ func (h *dashboardHandler) handleRevokeInvite(w http.ResponseWriter, r *http.Req
 func (h *dashboardHandler) orgAnalytics(next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		if _, tenantID, ok := h.orgAccess(w, r, false); ok {
-			next(w, r.WithContext(withTenant(r.Context(), tenantID)))
+			next(w, r.WithContext(httpx.WithTenant(r.Context(), tenantID)))
 		}
 	}
 }

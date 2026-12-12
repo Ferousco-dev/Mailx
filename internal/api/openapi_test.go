@@ -6,6 +6,8 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+
+	"github.com/Ferousco-dev/mailx/internal/api/httpx"
 )
 
 func TestOpenAPISpecParses(t *testing.T) {
@@ -213,7 +215,7 @@ func TestServedOpenAPIDocumentsRateLimitContract(t *testing.T) {
 	if !strings.Contains(body, "Idempotency-Key") || !strings.Contains(body, "not charged") {
 		t.Error("the contract must state how limits interact with idempotency")
 	}
-	if errorStatus[ErrRateLimited] != http.StatusTooManyRequests {
+	if httpx.ErrorStatus[httpx.ErrRateLimited] != http.StatusTooManyRequests {
 		t.Error("rate_limited must map to 429")
 	}
 }

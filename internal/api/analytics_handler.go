@@ -6,6 +6,8 @@ import (
 	"net/http"
 	"time"
 
+	"github.com/Ferousco-dev/mailx/internal/api/httpx"
+
 	"github.com/Ferousco-dev/mailx/internal/database"
 )
 
@@ -81,24 +83,24 @@ type analyticsOverviewResponse struct {
 // both required, RFC 3339, to > from, and the span bounded by
 // database.AnalyticsMaxRange so a request can never force an unbounded
 // aggregate scan.
-func parseAnalyticsRange(r *http.Request) (from, to time.Time, aerr *apiError) {
+func parseAnalyticsRange(r *http.Request) (from, to time.Time, aerr *httpx.APIError) {
 	fromRaw, toRaw := r.URL.Query().Get("from"), r.URL.Query().Get("to")
 	if fromRaw == "" || toRaw == "" {
-		return time.Time{}, time.Time{}, newError(ErrValidation, "missing_range", "from and to are both required (RFC 3339)")
+		return time.Time{}, time.Time{}, httpx.NewError(httpx.ErrValidation, "missing_range", "from and to are both required (RFC 3339)")
 	}
 	from, err := time.Parse(time.RFC3339, fromRaw)
 	if err != nil {
-		return time.Time{}, time.Time{}, newError(ErrValidation, "invalid_from", "from must be an RFC 3339 timestamp")
+		return time.Time{}, time.Time{}, httpx.NewError(httpx.ErrValidation, "invalid_from", "from must be an RFC 3339 timestamp")
 	}
 	to, err = time.Parse(time.RFC3339, toRaw)
 	if err != nil {
-		return time.Time{}, time.Time{}, newError(ErrValidation, "invalid_to", "to must be an RFC 3339 timestamp")
+		return time.Time{}, time.Time{}, httpx.NewError(httpx.ErrValidation, "invalid_to", "to must be an RFC 3339 timestamp")
 	}
 	if !to.After(from) {
-		return time.Time{}, time.Time{}, newError(ErrValidation, "invalid_range", "to must be after from")
+		return time.Time{}, time.Time{}, httpx.NewError(httpx.ErrValidation, "invalid_range", "to must be after from")
 	}
 	if to.Sub(from) > database.AnalyticsMaxRange {
-		return time.Time{}, time.Time{}, newError(ErrValidation, "range_too_large",
+		return time.Time{}, time.Time{}, httpx.NewError(httpx.ErrValidation, "range_too_large",
 			fmt.Sprintf("the requested range must not exceed %s", database.AnalyticsMaxRange))
 	}
 	return from, to, nil
@@ -108,17 +110,17 @@ func parseAnalyticsRange(r *http.Request) (from, to time.Time, aerr *apiError) {
 func (h *analyticsHandler) handleOverview(w http.ResponseWriter, r *http.Request) {
 	from, to, aerr := parseAnalyticsRange(r)
 	if aerr != nil {
-		writeError(w, r, aerr)
+		httpx.WriteError(w, r, aerr)
 		return
 	}
-	tenantID := tenantFromContext(r.Context())
+	tenantID := httpx.TenantFromContext(r.Context())
 	overview, err := h.db.AnalyticsOverview(r.Context(), tenantID, from, to)
 	if err != nil {
-		writeError(w, r, newError(ErrInternal, "internal_error", "failed to load analytics overview"))
+		httpx.WriteError(w, r, httpx.NewError(httpx.ErrInternal, "internal_error", "failed to load analytics overview"))
 		return
 	}
 	counts := countsFromRow(overview.Counts)
-	writeJSON(w, http.StatusOK, analyticsOverviewResponse{
+	httpx.WriteJSON(w, http.StatusOK, analyticsOverviewResponse{
 		From: overview.From.UTC().Format(time.RFC3339), To: overview.To.UTC().Format(time.RFC3339),
 		Counts: counts, Rates: ratesFromCounts(counts), CurrentlySuppressed: overview.CurrentlySuppressed,
 	})
@@ -133,29 +135,29 @@ type analyticsBucketResponse struct {
 func (h *analyticsHandler) handleTimeseries(w http.ResponseWriter, r *http.Request) {
 	from, to, aerr := parseAnalyticsRange(r)
 	if aerr != nil {
-		writeError(w, r, aerr)
+		httpx.WriteError(w, r, aerr)
 		return
 	}
 	interval := r.URL.Query().Get("interval")
 	if interval != "hour" && interval != "day" {
-		writeError(w, r, newError(ErrValidation, "invalid_interval", "interval must be \"hour\" or \"day\""))
+		httpx.WriteError(w, r, httpx.NewError(httpx.ErrValidation, "invalid_interval", "interval must be \"hour\" or \"day\""))
 		return
 	}
-	tenantID := tenantFromContext(r.Context())
+	tenantID := httpx.TenantFromContext(r.Context())
 	buckets, err := h.db.AnalyticsTimeseries(r.Context(), tenantID, from, to, interval)
 	if errors.Is(err, database.ErrTooManyBuckets) {
-		writeError(w, r, newError(ErrValidation, "range_too_large", "the requested range/interval would return too many buckets; use a shorter range or a larger interval"))
+		httpx.WriteError(w, r, httpx.NewError(httpx.ErrValidation, "range_too_large", "the requested range/interval would return too many buckets; use a shorter range or a larger interval"))
 		return
 	}
 	if err != nil {
-		writeError(w, r, newError(ErrInternal, "internal_error", "failed to load analytics timeseries"))
+		httpx.WriteError(w, r, httpx.NewError(httpx.ErrInternal, "internal_error", "failed to load analytics timeseries"))
 		return
 	}
 	resp := make([]analyticsBucketResponse, 0, len(buckets))
 	for _, b := range buckets {
 		resp = append(resp, analyticsBucketResponse{Timestamp: b.Timestamp.UTC().Format(time.RFC3339), Counts: countsFromRow(b.Counts)})
 	}
-	writeJSON(w, http.StatusOK, resp)
+	httpx.WriteJSON(w, http.StatusOK, resp)
 }
 
 type broadcastAnalyticsResponse struct {
@@ -174,17 +176,17 @@ type broadcastAnalyticsResponse struct {
 
 // handleBroadcast implements GET /v1/analytics/broadcasts/{id}.
 func (h *analyticsHandler) handleBroadcast(w http.ResponseWriter, r *http.Request) {
-	tenantID := tenantFromContext(r.Context())
+	tenantID := httpx.TenantFromContext(r.Context())
 	a, err := h.db.BroadcastAnalytics(r.Context(), tenantID, r.PathValue("id"))
 	if errors.Is(err, database.ErrNotFound) {
-		writeError(w, r, newError(ErrNotFoundType, "broadcast_not_found", "no broadcast found with that id"))
+		httpx.WriteError(w, r, httpx.NewError(httpx.ErrNotFoundType, "broadcast_not_found", "no broadcast found with that id"))
 		return
 	}
 	if err != nil {
-		writeError(w, r, newError(ErrInternal, "internal_error", "failed to load broadcast analytics"))
+		httpx.WriteError(w, r, httpx.NewError(httpx.ErrInternal, "internal_error", "failed to load broadcast analytics"))
 		return
 	}
-	writeJSON(w, http.StatusOK, broadcastAnalyticsResponse{
+	httpx.WriteJSON(w, http.StatusOK, broadcastAnalyticsResponse{
 		BroadcastID: a.BroadcastID, Intended: a.Intended, Pending: a.Pending, Cancelled: a.Cancelled, Suppressed: a.Suppressed,
 		Materialized: a.Materialized, RecipientFailed: a.RecipientFailed,
 		Delivered: a.Delivered, Bounced: a.Bounced, Complained: a.Complained, Failed: a.Failed,
@@ -204,13 +206,13 @@ type domainBreakdownResponse struct {
 func (h *analyticsHandler) handleDomains(w http.ResponseWriter, r *http.Request) {
 	from, to, aerr := parseAnalyticsRange(r)
 	if aerr != nil {
-		writeError(w, r, aerr)
+		httpx.WriteError(w, r, aerr)
 		return
 	}
-	tenantID := tenantFromContext(r.Context())
+	tenantID := httpx.TenantFromContext(r.Context())
 	rows, err := h.db.DomainBreakdown(r.Context(), tenantID, from, to)
 	if err != nil {
-		writeError(w, r, newError(ErrInternal, "internal_error", "failed to load domain breakdown"))
+		httpx.WriteError(w, r, httpx.NewError(httpx.ErrInternal, "internal_error", "failed to load domain breakdown"))
 		return
 	}
 	resp := make([]domainBreakdownResponse, 0, len(rows))
@@ -220,5 +222,5 @@ func (h *analyticsHandler) handleDomains(w http.ResponseWriter, r *http.Request)
 			Failed: d.Failed, Suppressed: d.Suppressed, Pending: d.Pending,
 		})
 	}
-	writeJSON(w, http.StatusOK, resp)
+	httpx.WriteJSON(w, http.StatusOK, resp)
 }

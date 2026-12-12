@@ -10,6 +10,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Ferousco-dev/mailx/internal/api/httpx"
+
 	"github.com/Ferousco-dev/mailx/internal/database"
 )
 
@@ -48,105 +50,105 @@ func audienceFromRow(a database.Audience) audienceResource {
 	return audienceResource{ID: a.ID, Name: a.Name, CreatedAt: a.CreatedAt, UpdatedAt: a.UpdatedAt}
 }
 
-func validateAudienceName(name string) *apiError {
+func validateAudienceName(name string) *httpx.APIError {
 	if strings.TrimSpace(name) == "" {
-		return newError(ErrValidation, "invalid_name", "name is required")
+		return httpx.NewError(httpx.ErrValidation, "invalid_name", "name is required")
 	}
 	if len(name) > maxAudienceNameLen {
-		return newError(ErrValidation, "invalid_name", fmt.Sprintf("name must be at most %d characters", maxAudienceNameLen))
+		return httpx.NewError(httpx.ErrValidation, "invalid_name", fmt.Sprintf("name must be at most %d characters", maxAudienceNameLen))
 	}
 	return nil
 }
 
 func (h *audienceHandler) handleCreate(w http.ResponseWriter, r *http.Request) {
-	if !acceptsJSONContentType(r.Header.Get("Content-Type")) {
-		writeError(w, r, newError(ErrUnsupportedMediaType, "unsupported_media_type", "Content-Type must be application/json"))
+	if !httpx.AcceptsJSONContentType(r.Header.Get("Content-Type")) {
+		httpx.WriteError(w, r, httpx.NewError(httpx.ErrUnsupportedMediaType, "unsupported_media_type", "Content-Type must be application/json"))
 		return
 	}
 	var req createAudienceRequest
 	dec := json.NewDecoder(r.Body)
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(&req); err != nil {
-		writeError(w, r, newError(ErrInvalidRequest, "malformed_json", "request body is not valid JSON"))
+		httpx.WriteError(w, r, httpx.NewError(httpx.ErrInvalidRequest, "malformed_json", "request body is not valid JSON"))
 		return
 	}
 	if aerr := validateAudienceName(req.Name); aerr != nil {
-		writeError(w, r, aerr)
+		httpx.WriteError(w, r, aerr)
 		return
 	}
-	a, err := h.db.CreateAudience(r.Context(), database.NewAudience{TenantID: tenantFromContext(r.Context()), Name: req.Name})
+	a, err := h.db.CreateAudience(r.Context(), database.NewAudience{TenantID: httpx.TenantFromContext(r.Context()), Name: req.Name})
 	switch {
 	case errors.Is(err, database.ErrConflict):
-		writeError(w, r, newError(ErrConflictType, "audience_name_taken", "an audience with this name already exists"))
+		httpx.WriteError(w, r, httpx.NewError(httpx.ErrConflictType, "audience_name_taken", "an audience with this name already exists"))
 	case err != nil:
-		writeError(w, r, newError(ErrInternal, "internal_error", "failed to create audience"))
+		httpx.WriteError(w, r, httpx.NewError(httpx.ErrInternal, "internal_error", "failed to create audience"))
 	default:
-		writeJSON(w, http.StatusCreated, audienceFromRow(a))
+		httpx.WriteJSON(w, http.StatusCreated, audienceFromRow(a))
 	}
 }
 
 func (h *audienceHandler) handleGet(w http.ResponseWriter, r *http.Request) {
-	a, err := h.db.GetAudience(r.Context(), tenantFromContext(r.Context()), r.PathValue("id"))
+	a, err := h.db.GetAudience(r.Context(), httpx.TenantFromContext(r.Context()), r.PathValue("id"))
 	if errors.Is(err, database.ErrNotFound) {
-		writeError(w, r, newError(ErrNotFoundType, "audience_not_found", "no audience found with that id"))
+		httpx.WriteError(w, r, httpx.NewError(httpx.ErrNotFoundType, "audience_not_found", "no audience found with that id"))
 		return
 	}
 	if err != nil {
-		writeError(w, r, newError(ErrInternal, "internal_error", "failed to load audience"))
+		httpx.WriteError(w, r, httpx.NewError(httpx.ErrInternal, "internal_error", "failed to load audience"))
 		return
 	}
-	writeJSON(w, http.StatusOK, audienceFromRow(a))
+	httpx.WriteJSON(w, http.StatusOK, audienceFromRow(a))
 }
 
 func (h *audienceHandler) handleUpdate(w http.ResponseWriter, r *http.Request) {
-	if !acceptsJSONContentType(r.Header.Get("Content-Type")) {
-		writeError(w, r, newError(ErrUnsupportedMediaType, "unsupported_media_type", "Content-Type must be application/json"))
+	if !httpx.AcceptsJSONContentType(r.Header.Get("Content-Type")) {
+		httpx.WriteError(w, r, httpx.NewError(httpx.ErrUnsupportedMediaType, "unsupported_media_type", "Content-Type must be application/json"))
 		return
 	}
 	var req updateAudienceRequest
 	dec := json.NewDecoder(r.Body)
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(&req); err != nil {
-		writeError(w, r, newError(ErrInvalidRequest, "malformed_json", "request body is not valid JSON"))
+		httpx.WriteError(w, r, httpx.NewError(httpx.ErrInvalidRequest, "malformed_json", "request body is not valid JSON"))
 		return
 	}
 	if aerr := validateAudienceName(req.Name); aerr != nil {
-		writeError(w, r, aerr)
+		httpx.WriteError(w, r, aerr)
 		return
 	}
-	a, err := h.db.UpdateAudience(r.Context(), tenantFromContext(r.Context()), r.PathValue("id"), req.Name)
+	a, err := h.db.UpdateAudience(r.Context(), httpx.TenantFromContext(r.Context()), r.PathValue("id"), req.Name)
 	switch {
 	case errors.Is(err, database.ErrNotFound):
-		writeError(w, r, newError(ErrNotFoundType, "audience_not_found", "no audience found with that id"))
+		httpx.WriteError(w, r, httpx.NewError(httpx.ErrNotFoundType, "audience_not_found", "no audience found with that id"))
 	case errors.Is(err, database.ErrConflict):
-		writeError(w, r, newError(ErrConflictType, "audience_name_taken", "an audience with this name already exists"))
+		httpx.WriteError(w, r, httpx.NewError(httpx.ErrConflictType, "audience_name_taken", "an audience with this name already exists"))
 	case err != nil:
-		writeError(w, r, newError(ErrInternal, "internal_error", "failed to update audience"))
+		httpx.WriteError(w, r, httpx.NewError(httpx.ErrInternal, "internal_error", "failed to update audience"))
 	default:
-		writeJSON(w, http.StatusOK, audienceFromRow(a))
+		httpx.WriteJSON(w, http.StatusOK, audienceFromRow(a))
 	}
 }
 
 // handleDelete removes the audience and its membership rows (DB cascade) —
 // never the underlying contacts, suppressions, or any delivery history.
 func (h *audienceHandler) handleDelete(w http.ResponseWriter, r *http.Request) {
-	err := h.db.DeleteAudience(r.Context(), tenantFromContext(r.Context()), r.PathValue("id"))
+	err := h.db.DeleteAudience(r.Context(), httpx.TenantFromContext(r.Context()), r.PathValue("id"))
 	switch {
 	case errors.Is(err, database.ErrNotFound):
-		writeError(w, r, newError(ErrNotFoundType, "audience_not_found", "no audience found with that id"))
+		httpx.WriteError(w, r, httpx.NewError(httpx.ErrNotFoundType, "audience_not_found", "no audience found with that id"))
 	case err != nil:
-		writeError(w, r, newError(ErrInternal, "internal_error", "failed to delete audience"))
+		httpx.WriteError(w, r, httpx.NewError(httpx.ErrInternal, "internal_error", "failed to delete audience"))
 	default:
 		w.WriteHeader(http.StatusNoContent)
 	}
 }
 
 func (h *audienceHandler) handleList(w http.ResponseWriter, r *http.Request) {
-	limit := defaultLimit
+	limit := httpx.DefaultLimit
 	if raw := r.URL.Query().Get("limit"); raw != "" {
 		n, err := strconv.Atoi(raw)
-		if err != nil || n < 1 || n > maxLimit {
-			writeError(w, r, newError(ErrValidation, "invalid_limit", fmt.Sprintf("limit must be an integer between 1 and %d", maxLimit)))
+		if err != nil || n < 1 || n > httpx.MaxLimit {
+			httpx.WriteError(w, r, httpx.NewError(httpx.ErrValidation, "invalid_limit", fmt.Sprintf("limit must be an integer between 1 and %d", httpx.MaxLimit)))
 			return
 		}
 		limit = n
@@ -155,14 +157,14 @@ func (h *audienceHandler) handleList(w http.ResponseWriter, r *http.Request) {
 	if raw := r.URL.Query().Get("cursor"); raw != "" {
 		c, err := decodeAudienceCursor(raw)
 		if err != nil {
-			writeError(w, r, newError(ErrInvalidRequest, "invalid_cursor", "cursor is not valid"))
+			httpx.WriteError(w, r, httpx.NewError(httpx.ErrInvalidRequest, "invalid_cursor", "cursor is not valid"))
 			return
 		}
 		after = &c
 	}
-	rows, err := h.db.ListAudiences(r.Context(), tenantFromContext(r.Context()), limit+1, after)
+	rows, err := h.db.ListAudiences(r.Context(), httpx.TenantFromContext(r.Context()), limit+1, after)
 	if err != nil {
-		writeError(w, r, newError(ErrInternal, "internal_error", "failed to list audiences"))
+		httpx.WriteError(w, r, httpx.NewError(httpx.ErrInternal, "internal_error", "failed to list audiences"))
 		return
 	}
 	resp := audienceList{Data: make([]audienceResource, 0, min(len(rows), limit))}
@@ -174,36 +176,36 @@ func (h *audienceHandler) handleList(w http.ResponseWriter, r *http.Request) {
 		token := encodeAudienceCursor(database.AudienceCursor{CreatedAt: last.CreatedAt, ID: last.ID})
 		resp.NextCursor = &token
 	}
-	writeJSON(w, http.StatusOK, resp)
+	httpx.WriteJSON(w, http.StatusOK, resp)
 }
 
 // handleAddMember requires BOTH the audience and the contact to belong to the
 // caller's tenant (enforced in database.AddAudienceMember); a foreign or
 // unknown id is 404 either way, never disclosing which.
 func (h *audienceHandler) handleAddMember(w http.ResponseWriter, r *http.Request) {
-	if !acceptsJSONContentType(r.Header.Get("Content-Type")) {
-		writeError(w, r, newError(ErrUnsupportedMediaType, "unsupported_media_type", "Content-Type must be application/json"))
+	if !httpx.AcceptsJSONContentType(r.Header.Get("Content-Type")) {
+		httpx.WriteError(w, r, httpx.NewError(httpx.ErrUnsupportedMediaType, "unsupported_media_type", "Content-Type must be application/json"))
 		return
 	}
 	var req addMemberRequest
 	dec := json.NewDecoder(r.Body)
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(&req); err != nil {
-		writeError(w, r, newError(ErrInvalidRequest, "malformed_json", "request body is not valid JSON"))
+		httpx.WriteError(w, r, httpx.NewError(httpx.ErrInvalidRequest, "malformed_json", "request body is not valid JSON"))
 		return
 	}
 	if strings.TrimSpace(req.ContactID) == "" {
-		writeError(w, r, newError(ErrValidation, "missing_contact_id", "contact_id is required"))
+		httpx.WriteError(w, r, httpx.NewError(httpx.ErrValidation, "missing_contact_id", "contact_id is required"))
 		return
 	}
-	tenantID := tenantFromContext(r.Context())
+	tenantID := httpx.TenantFromContext(r.Context())
 	err := h.db.AddAudienceMember(r.Context(), tenantID, r.PathValue("id"), req.ContactID)
 	if errors.Is(err, database.ErrNotFound) {
-		writeError(w, r, newError(ErrNotFoundType, "not_found", "the audience or contact was not found"))
+		httpx.WriteError(w, r, httpx.NewError(httpx.ErrNotFoundType, "not_found", "the audience or contact was not found"))
 		return
 	}
 	if err != nil {
-		writeError(w, r, newError(ErrInternal, "internal_error", "failed to add member"))
+		httpx.WriteError(w, r, httpx.NewError(httpx.ErrInternal, "internal_error", "failed to add member"))
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)
@@ -212,23 +214,23 @@ func (h *audienceHandler) handleAddMember(w http.ResponseWriter, r *http.Request
 // handleRemoveMember removes ONLY the membership row: the contact, its
 // suppression state, and all historical data are untouched.
 func (h *audienceHandler) handleRemoveMember(w http.ResponseWriter, r *http.Request) {
-	err := h.db.RemoveAudienceMember(r.Context(), tenantFromContext(r.Context()), r.PathValue("id"), r.PathValue("contact_id"))
+	err := h.db.RemoveAudienceMember(r.Context(), httpx.TenantFromContext(r.Context()), r.PathValue("id"), r.PathValue("contact_id"))
 	switch {
 	case errors.Is(err, database.ErrNotFound):
-		writeError(w, r, newError(ErrNotFoundType, "not_found", "the membership was not found"))
+		httpx.WriteError(w, r, httpx.NewError(httpx.ErrNotFoundType, "not_found", "the membership was not found"))
 	case err != nil:
-		writeError(w, r, newError(ErrInternal, "internal_error", "failed to remove member"))
+		httpx.WriteError(w, r, httpx.NewError(httpx.ErrInternal, "internal_error", "failed to remove member"))
 	default:
 		w.WriteHeader(http.StatusNoContent)
 	}
 }
 
 func (h *audienceHandler) handleListMembers(w http.ResponseWriter, r *http.Request) {
-	limit := defaultLimit
+	limit := httpx.DefaultLimit
 	if raw := r.URL.Query().Get("limit"); raw != "" {
 		n, err := strconv.Atoi(raw)
-		if err != nil || n < 1 || n > maxLimit {
-			writeError(w, r, newError(ErrValidation, "invalid_limit", fmt.Sprintf("limit must be an integer between 1 and %d", maxLimit)))
+		if err != nil || n < 1 || n > httpx.MaxLimit {
+			httpx.WriteError(w, r, httpx.NewError(httpx.ErrValidation, "invalid_limit", fmt.Sprintf("limit must be an integer between 1 and %d", httpx.MaxLimit)))
 			return
 		}
 		limit = n
@@ -237,18 +239,18 @@ func (h *audienceHandler) handleListMembers(w http.ResponseWriter, r *http.Reque
 	if raw := r.URL.Query().Get("cursor"); raw != "" {
 		c, err := decodeMembershipCursor(raw)
 		if err != nil {
-			writeError(w, r, newError(ErrInvalidRequest, "invalid_cursor", "cursor is not valid"))
+			httpx.WriteError(w, r, httpx.NewError(httpx.ErrInvalidRequest, "invalid_cursor", "cursor is not valid"))
 			return
 		}
 		after = &c
 	}
-	rows, err := h.db.ListAudienceMembers(r.Context(), tenantFromContext(r.Context()), r.PathValue("id"), limit+1, after)
+	rows, err := h.db.ListAudienceMembers(r.Context(), httpx.TenantFromContext(r.Context()), r.PathValue("id"), limit+1, after)
 	if errors.Is(err, database.ErrNotFound) {
-		writeError(w, r, newError(ErrNotFoundType, "audience_not_found", "no audience found with that id"))
+		httpx.WriteError(w, r, httpx.NewError(httpx.ErrNotFoundType, "audience_not_found", "no audience found with that id"))
 		return
 	}
 	if err != nil {
-		writeError(w, r, newError(ErrInternal, "internal_error", "failed to list audience members"))
+		httpx.WriteError(w, r, httpx.NewError(httpx.ErrInternal, "internal_error", "failed to list audience members"))
 		return
 	}
 	resp := contactList{Data: make([]contactResource, 0, min(len(rows), limit))}
@@ -260,7 +262,7 @@ func (h *audienceHandler) handleListMembers(w http.ResponseWriter, r *http.Reque
 		token := encodeMembershipCursor(database.MembershipCursor{CreatedAt: last.CreatedAt, ContactID: last.ID})
 		resp.NextCursor = &token
 	}
-	writeJSON(w, http.StatusOK, resp)
+	httpx.WriteJSON(w, http.StatusOK, resp)
 }
 
 func encodeAudienceCursor(c database.AudienceCursor) string {

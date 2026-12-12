@@ -9,6 +9,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Ferousco-dev/mailx/internal/api/httpx"
+
 	"github.com/Ferousco-dev/mailx/internal/database"
 	"github.com/Ferousco-dev/mailx/internal/feedback"
 )
@@ -57,19 +59,19 @@ func (h *feedbackHandler) authenticate(r *http.Request) bool {
 
 func (h *feedbackHandler) handleIngest(w http.ResponseWriter, r *http.Request) {
 	if !h.authenticate(r) {
-		writeError(w, r, newError(ErrAuthentication, "invalid_ingest_token", "invalid or missing feedback ingestion credential"))
+		httpx.WriteError(w, r, httpx.NewError(httpx.ErrAuthentication, "invalid_ingest_token", "invalid or missing feedback ingestion credential"))
 		return
 	}
 	r.Body = http.MaxBytesReader(w, r.Body, feedback.MaxInputBytes+4096)
 	var req feedbackRequest
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		writeError(w, r, newError(ErrInvalidRequest, "malformed_json", "request body is not valid JSON"))
+		httpx.WriteError(w, r, httpx.NewError(httpx.ErrInvalidRequest, "malformed_json", "request body is not valid JSON"))
 		return
 	}
 
 	messageID, ok := h.resolveMessageID(req)
 	if !ok {
-		writeError(w, r, newError(ErrInvalidRequest, "unresolvable_correlation", "neither correlation_token nor message_id resolved to a message"))
+		httpx.WriteError(w, r, httpx.NewError(httpx.ErrInvalidRequest, "unresolvable_correlation", "neither correlation_token nor message_id resolved to a message"))
 		return
 	}
 
@@ -89,12 +91,12 @@ func (h *feedbackHandler) handleIngest(w http.ResponseWriter, r *http.Request) {
 	case "dsn":
 		raw, err := base64.StdEncoding.DecodeString(req.Raw)
 		if err != nil {
-			writeError(w, r, newError(ErrInvalidRequest, "invalid_raw", "raw must be base64"))
+			httpx.WriteError(w, r, httpx.NewError(httpx.ErrInvalidRequest, "invalid_raw", "raw must be base64"))
 			return
 		}
 		groups, err := feedback.ParseDSN(raw)
 		if err != nil {
-			writeError(w, r, newError(ErrInvalidRequest, "unparseable_dsn", "the submission is not a recognizable delivery-status report"))
+			httpx.WriteError(w, r, httpx.NewError(httpx.ErrInvalidRequest, "unparseable_dsn", "the submission is not a recognizable delivery-status report"))
 			return
 		}
 		for _, g := range groups {
@@ -107,12 +109,12 @@ func (h *feedbackHandler) handleIngest(w http.ResponseWriter, r *http.Request) {
 	case "complaint":
 		fb, err := feedback.FromComplaint(req.Recipient, receivedAt, []byte(req.Recipient+messageID+receivedAt.String()))
 		if err != nil {
-			writeError(w, r, newError(ErrInvalidRequest, "missing_recipient", "recipient is required for a complaint report"))
+			httpx.WriteError(w, r, httpx.NewError(httpx.ErrInvalidRequest, "missing_recipient", "recipient is required for a complaint report"))
 			return
 		}
 		items = append(items, fb)
 	default:
-		writeError(w, r, newError(ErrInvalidRequest, "invalid_type", `type must be "dsn" or "complaint"`))
+		httpx.WriteError(w, r, httpx.NewError(httpx.ErrInvalidRequest, "invalid_type", `type must be "dsn" or "complaint"`))
 		return
 	}
 
@@ -122,12 +124,12 @@ func (h *feedbackHandler) handleIngest(w http.ResponseWriter, r *http.Request) {
 			if errors.Is(err, database.ErrNotFound) || errors.Is(err, database.ErrRecipientNotFound) {
 				continue // this group didn't correlate to a real recipient; skip, not fatal
 			}
-			writeError(w, r, newError(ErrInternal, "internal_error", "failed to durably record feedback"))
+			httpx.WriteError(w, r, httpx.NewError(httpx.ErrInternal, "internal_error", "failed to durably record feedback"))
 			return
 		}
 		processed++
 	}
-	writeJSON(w, http.StatusAccepted, map[string]any{"processed": processed})
+	httpx.WriteJSON(w, http.StatusAccepted, map[string]any{"processed": processed})
 }
 
 // resolveMessageID prefers a Correlator-verified token (unforgeable) and falls
