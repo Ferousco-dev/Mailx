@@ -260,7 +260,9 @@ const followPages = 5
 // followOverlap is how far behind the newest event each check looks again.
 // An event's time is set when its database transaction starts, so one that
 // commits a little late can appear behind events already shown; re-reading
-// this window and skipping ids already printed catches it.
+// this window and skipping ids already printed catches it. Nothing bounds
+// how long an event-writing transaction runs, so a commit later than this
+// window can still be missed (RSK-053); `mailx logs` is the full record.
 const followOverlap = 30 * time.Second
 
 // follower remembers which recent events were already printed.
