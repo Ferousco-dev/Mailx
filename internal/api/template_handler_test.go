@@ -7,6 +7,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/Ferousco-dev/mailx/internal/api/docs"
+
 	"github.com/Ferousco-dev/mailx/internal/api/mailtemplates"
 
 	"github.com/Ferousco-dev/mailx/internal/auth"
@@ -316,7 +318,7 @@ func TestSendTemplateIdempotencyDifferentTemplateConflicts(t *testing.T) {
 }
 
 func TestOpenAPIDocumentsTemplates(t *testing.T) {
-	if !strings.Contains(openAPISpec, "/templates") {
+	if !strings.Contains(docs.OpenAPISpec, "/templates") {
 		t.Fatal("OpenAPI spec does not document /v1/templates")
 	}
 }

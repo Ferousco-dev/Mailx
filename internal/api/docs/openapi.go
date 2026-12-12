@@ -1,4 +1,4 @@
-package api
+package docs
 
 import (
 	_ "embed"
@@ -6,7 +6,7 @@ import (
 	"net/http"
 )
 
-// openAPISpec is hand-written (contract-first), not generated from Go
+// OpenAPISpec is hand-written (contract-first), not generated from Go
 // types/routes. Rationale (see the v0.18 report's "OpenAPI architecture"
 // section): the public JSON schema is a deliberate product surface with
 // its own naming/shape decisions (e.g. "html"/"text", not Go field
@@ -19,13 +19,13 @@ import (
 // into the binary, so editing it needs no Go changes.
 //
 //go:embed openapi.json
-var openAPISpec string
+var OpenAPISpec string
 
 // openAPIServed is openAPISpec plus the v0.31 rate-limit contract, added
 // programmatically so EVERY operation documents 429 and every mutating operation
 // documents 503 with Retry-After: a hand-edited spec could forget one. Built once at
 // start; a spec that cannot be augmented is a programming error.
-var openAPIServed = mustAugmentOpenAPI(openAPISpec)
+var openAPIServed = mustAugmentOpenAPI(OpenAPISpec)
 
 const abuseControlsDescription = " Abuse controls: requests are limited per account (a tenant limit that every API key of the account shares, plus a smaller per-key guard), and sending is limited by deliverable recipients (suppressed recipients are not counted), by undelivered messages per account (429 tenant_queue_full) and by system-wide backlog (503 system_busy). A refusal never stores anything and never consumes an Idempotency-Key: retry the same key after Retry-After. Idempotent replays are not charged. 429 means the account exceeded a limit; 503 means MailX is at capacity or its limiter is unavailable (sending fails closed). Both carry Retry-After in whole seconds."
 
@@ -72,7 +72,7 @@ func mustAugmentOpenAPI(raw string) []byte {
 	return out
 }
 
-func serveOpenAPI(w http.ResponseWriter, r *http.Request) {
+func ServeOpenAPI(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
 	_, _ = w.Write(openAPIServed)
 }
@@ -114,7 +114,7 @@ const docsPage = `<!DOCTYPE html>
 </body>
 </html>`
 
-func serveDocs(w http.ResponseWriter, r *http.Request) {
+func ServeDocs(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "text/html")
 	_, _ = w.Write([]byte(docsPage))
 }

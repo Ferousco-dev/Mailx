@@ -6,6 +6,8 @@ import (
 	"net/http"
 	"time"
 
+	"github.com/Ferousco-dev/mailx/internal/api/docs"
+
 	"github.com/Ferousco-dev/mailx/internal/api/feedbackapi"
 
 	"github.com/Ferousco-dev/mailx/internal/api/tracker"
@@ -270,8 +272,8 @@ func newMux(h *emailHandler, authSvc authService, readiness func() error, extras
 		mux.HandleFunc("GET /track/open/{token}", extras[0].track.HandleOpen)
 		mux.HandleFunc("GET /track/click/{token}", extras[0].track.HandleClick)
 	}
-	mux.HandleFunc("GET /openapi.json", serveOpenAPI)
-	mux.HandleFunc("GET /docs", serveDocs)
+	mux.HandleFunc("GET /openapi.json", docs.ServeOpenAPI)
+	mux.HandleFunc("GET /docs", docs.ServeDocs)
 
 	return mux
 }

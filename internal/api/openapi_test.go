@@ -7,12 +7,14 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/Ferousco-dev/mailx/internal/api/docs"
+
 	"github.com/Ferousco-dev/mailx/internal/api/httpx"
 )
 
 func TestOpenAPISpecParses(t *testing.T) {
 	var doc map[string]any
-	if err := json.Unmarshal([]byte(openAPISpec), &doc); err != nil {
+	if err := json.Unmarshal([]byte(docs.OpenAPISpec), &doc); err != nil {
 		t.Fatalf("openapi.json does not parse: %v", err)
 	}
 	paths, ok := doc["paths"].(map[string]any)

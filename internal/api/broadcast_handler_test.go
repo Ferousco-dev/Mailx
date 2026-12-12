@@ -8,6 +8,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Ferousco-dev/mailx/internal/api/docs"
+
 	"github.com/Ferousco-dev/mailx/internal/api/httpx"
 
 	"github.com/Ferousco-dev/mailx/internal/auth"
@@ -204,7 +206,7 @@ func TestBroadcastIdempotencyDifferentBodyConflicts(t *testing.T) {
 }
 
 func TestOpenAPIDocumentsBroadcasts(t *testing.T) {
-	if !strings.Contains(openAPISpec, "/broadcasts") {
+	if !strings.Contains(docs.OpenAPISpec, "/broadcasts") {
 		t.Fatal("OpenAPI spec does not document /v1/broadcasts")
 	}
 }

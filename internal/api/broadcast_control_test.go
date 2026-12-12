@@ -9,6 +9,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Ferousco-dev/mailx/internal/api/docs"
+
 	"github.com/Ferousco-dev/mailx/internal/auth"
 )
 
@@ -121,7 +123,7 @@ func TestBroadcastRescheduleHTTPConflictsOnceExpanding(t *testing.T) {
 
 func TestBroadcastControlOpenAPIContract(t *testing.T) {
 	var doc map[string]any
-	if err := json.Unmarshal([]byte(openAPISpec), &doc); err != nil {
+	if err := json.Unmarshal([]byte(docs.OpenAPISpec), &doc); err != nil {
 		t.Fatal(err)
 	}
 	paths := doc["paths"].(map[string]any)
