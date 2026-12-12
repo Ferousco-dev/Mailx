@@ -6,6 +6,8 @@ import (
 	"net/http"
 	"time"
 
+	"github.com/Ferousco-dev/mailx/internal/api/insights"
+
 	"github.com/Ferousco-dev/mailx/internal/api/limits"
 
 	"github.com/Ferousco-dev/mailx/internal/api/subscriptions"
@@ -104,11 +106,11 @@ func newMux(h *emailHandler, authSvc authService, readiness func() error, extras
 	v1.HandleFunc("POST /v1/broadcasts/{id}/cancel", requireScope(auth.ScopeBroadcastsWrite)(broadcasts.handleCancel))
 	v1.HandleFunc("POST /v1/broadcasts/{id}/reschedule", requireScope(auth.ScopeBroadcastsWrite)(broadcasts.handleReschedule))
 
-	analytics := &analyticsHandler{db: h.db, now: func() time.Time { return time.Now().UTC() }}
-	v1.HandleFunc("GET /v1/analytics/overview", requireScope(auth.ScopeAnalyticsRead)(analytics.handleOverview))
-	v1.HandleFunc("GET /v1/analytics/timeseries", requireScope(auth.ScopeAnalyticsRead)(analytics.handleTimeseries))
-	v1.HandleFunc("GET /v1/analytics/broadcasts/{id}", requireScope(auth.ScopeAnalyticsRead)(analytics.handleBroadcast))
-	v1.HandleFunc("GET /v1/analytics/domains", requireScope(auth.ScopeAnalyticsRead)(analytics.handleDomains))
+	analytics := &insights.AnalyticsHandler{DB: h.db, Now: func() time.Time { return time.Now().UTC() }}
+	v1.HandleFunc("GET /v1/analytics/overview", requireScope(auth.ScopeAnalyticsRead)(analytics.HandleOverview))
+	v1.HandleFunc("GET /v1/analytics/timeseries", requireScope(auth.ScopeAnalyticsRead)(analytics.HandleTimeseries))
+	v1.HandleFunc("GET /v1/analytics/broadcasts/{id}", requireScope(auth.ScopeAnalyticsRead)(analytics.HandleBroadcast))
+	v1.HandleFunc("GET /v1/analytics/domains", requireScope(auth.ScopeAnalyticsRead)(analytics.HandleDomains))
 
 	audiences := &audienceHandler{db: h.db}
 	v1.HandleFunc("POST /v1/audiences", requireScope(auth.ScopeAudiencesWrite)(audiences.handleCreate))
@@ -222,8 +224,8 @@ func newMux(h *emailHandler, authSvc authService, readiness func() error, extras
 		mux.Handle("DELETE /v1/orgs/{id}/members/{humanId}", orgsAuthenticated(http.HandlerFunc(dh.handleRemoveMember)))
 		mux.Handle("GET /v1/orgs/{id}/invites", orgsAuthenticated(http.HandlerFunc(dh.handleListInvites)))
 		mux.Handle("DELETE /v1/orgs/{id}/invites/{inviteId}", orgsAuthenticated(http.HandlerFunc(dh.handleRevokeInvite)))
-		mux.Handle("GET /v1/orgs/{id}/analytics/overview", orgsAuthenticated(dh.orgAnalytics(analytics.handleOverview)))
-		mux.Handle("GET /v1/orgs/{id}/analytics/timeseries", orgsAuthenticated(dh.orgAnalytics(analytics.handleTimeseries)))
+		mux.Handle("GET /v1/orgs/{id}/analytics/overview", orgsAuthenticated(dh.orgAnalytics(analytics.HandleOverview)))
+		mux.Handle("GET /v1/orgs/{id}/analytics/timeseries", orgsAuthenticated(dh.orgAnalytics(analytics.HandleTimeseries)))
 		// Org API-key management (DEC-241..243): the same auth.Service the
 		// CLI uses; create/rotate additionally pass a per-human mint limit.
 		if km, ok := authSvc.(apiKeyManager); ok {

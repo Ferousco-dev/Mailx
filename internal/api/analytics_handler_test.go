@@ -6,6 +6,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Ferousco-dev/mailx/internal/api/insights"
+
 	"github.com/Ferousco-dev/mailx/internal/auth"
 )
 
@@ -60,7 +62,7 @@ func TestAnalyticsOverviewEmptyTenantReturnsZeroes(t *testing.T) {
 	if rec.Code != http.StatusOK {
 		t.Fatalf("%d %s", rec.Code, rec.Body.String())
 	}
-	var resp analyticsOverviewResponse
+	var resp insights.AnalyticsOverviewResponse
 	if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
 		t.Fatal(err)
 	}
@@ -87,7 +89,7 @@ func TestAnalyticsOverviewReflectsRealSend(t *testing.T) {
 	if rec.Code != http.StatusOK {
 		t.Fatalf("%d %s", rec.Code, rec.Body.String())
 	}
-	var resp analyticsOverviewResponse
+	var resp insights.AnalyticsOverviewResponse
 	_ = json.Unmarshal(rec.Body.Bytes(), &resp)
 	if resp.Counts.Queued != 1 {
 		t.Fatalf("expected 1 queued fact from the real send, got %+v", resp.Counts)
@@ -114,7 +116,7 @@ func TestAnalyticsTimeseriesEmptyIsEmptyArrayNotError(t *testing.T) {
 	if rec.Code != http.StatusOK {
 		t.Fatalf("%d %s", rec.Code, rec.Body.String())
 	}
-	var resp []analyticsBucketResponse
+	var resp []insights.AnalyticsBucketResponse
 	if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
 		t.Fatal(err)
 	}
@@ -172,7 +174,7 @@ func TestAnalyticsBroadcastReturnsSnapshotCounts(t *testing.T) {
 	if rec.Code != http.StatusOK {
 		t.Fatalf("%d %s", rec.Code, rec.Body.String())
 	}
-	var resp broadcastAnalyticsResponse
+	var resp insights.BroadcastAnalyticsResponse
 	if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
 		t.Fatal(err)
 	}
@@ -201,7 +203,7 @@ func TestAnalyticsOverviewIncludesRates(t *testing.T) {
 	if rec.Code != http.StatusOK {
 		t.Fatalf("%d %s", rec.Code, rec.Body.String())
 	}
-	var resp analyticsOverviewResponse
+	var resp insights.AnalyticsOverviewResponse
 	_ = json.Unmarshal(rec.Body.Bytes(), &resp)
 	if resp.Counts.Queued != 1 {
 		t.Fatalf("expected 1 queued fact from the real send, got %+v", resp.Counts)
@@ -247,7 +249,7 @@ func TestAnalyticsDomainsGroupsRealSendByDomain(t *testing.T) {
 	if rec.Code != http.StatusOK {
 		t.Fatalf("%d %s", rec.Code, rec.Body.String())
 	}
-	var resp []domainBreakdownResponse
+	var resp []insights.DomainBreakdownResponse
 	if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
 		t.Fatal(err)
 	}
