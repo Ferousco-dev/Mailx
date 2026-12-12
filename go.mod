@@ -3,7 +3,7 @@ module github.com/Ferousco-dev/mailx
 go 1.27.5
 
 require (
-	github.com/emersion/go-msgauth v0.7.0
+	github.com/emersion/go-msgauth v0.7.1
 	github.com/jackc/pgx/v5 v5.13.0
 	github.com/prometheus/client_golang v1.24.1
 	github.com/redis/go-redis/v9 v9.22.0
