@@ -1,8 +1,10 @@
-package main
+package config
 
 import (
 	"context"
 	"time"
+
+	"github.com/Ferousco-dev/mailx/cmd/mailx/internal/obs"
 
 	"github.com/Ferousco-dev/mailx/internal/database"
 )
@@ -43,18 +45,18 @@ func evaluateDBSettings(s database.ServerSettings) []string {
 	return w
 }
 
-// warnDatabaseSettings logs one bounded warning per problem (numbers and codes
+// WarnDatabaseSettings logs one bounded warning per problem (numbers and codes
 // only). A failure to read the settings is itself only logged.
-func warnDatabaseSettings(o obs, db *database.DB) {
+func WarnDatabaseSettings(o obs.Obs, db *database.DB) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	s, err := db.ServerSettings(ctx)
 	if err != nil {
-		o.log.Warn("db_settings_unavailable")
+		o.Log.Warn("db_settings_unavailable")
 		return
 	}
 	for _, code := range evaluateDBSettings(s) {
-		o.log.Warn("db_settings_warning", "code", code, "max_connections", s.MaxConnections,
+		o.Log.Warn("db_settings_warning", "code", code, "max_connections", s.MaxConnections,
 			"reserved_connections", s.ReservedConnections, "pool_max", s.PoolMax, "synchronous_commit", s.SynchronousCommit)
 	}
 }

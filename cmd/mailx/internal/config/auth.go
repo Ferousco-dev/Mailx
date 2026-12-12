@@ -1,4 +1,4 @@
-package main
+package config
 
 import (
 	"fmt"
@@ -8,7 +8,7 @@ import (
 	"github.com/Ferousco-dev/mailx/internal/secretbox"
 )
 
-// buildOAuthMFAOptions wires OAuth providers and TOTP MFA from the
+// BuildOAuthMFAOptions wires OAuth providers and TOTP MFA from the
 // environment, each independently and following billingconfig.go's
 // graceful-degradation pattern: an unset variable disables only that feature.
 //
@@ -21,7 +21,7 @@ import (
 //
 // Half-configured providers (id without secret, or no redirect base) are a
 // startup error rather than silently disabled, so a typo is noticed.
-func buildOAuthMFAOptions(log func(msg string, args ...any)) ([]humanauth.Option, error) {
+func BuildOAuthMFAOptions(log func(msg string, args ...any)) ([]humanauth.Option, error) {
 	var opts []humanauth.Option
 	base := os.Getenv("MAILX_OAUTH_REDIRECT_BASE_URL")
 	for _, p := range []struct {

@@ -1,4 +1,4 @@
-package main
+package config
 
 import (
 	"fmt"
@@ -8,7 +8,7 @@ import (
 	"github.com/Ferousco-dev/mailx/internal/feedback"
 )
 
-// loadFeedbackConfig wires v0.32 outbound feedback ingestion. Both
+// LoadFeedbackConfig wires v0.32 outbound feedback ingestion. Both
 // MAILX_FEEDBACK_INGEST_TOKEN and MAILX_FEEDBACK_CORRELATION_SECRET must be
 // set together (route enabled) or both unset (route disabled, nil) — an
 // ingestion endpoint with no credential, or a correlator with no secret,
@@ -17,7 +17,7 @@ import (
 // disabled — no startup signal — so a deployment typo could leave complaint/
 // hard-bounce suppression inactive while the service reported healthy. That
 // is now a fatal startup error instead of a silent no-op.
-func loadFeedbackConfig() (*api.FeedbackConfig, error) {
+func LoadFeedbackConfig() (*api.FeedbackConfig, error) {
 	token := os.Getenv("MAILX_FEEDBACK_INGEST_TOKEN")
 	secret := os.Getenv("MAILX_FEEDBACK_CORRELATION_SECRET")
 	if token == "" && secret == "" {

@@ -1,4 +1,4 @@
-package main
+package config
 
 import (
 	"fmt"
@@ -8,6 +8,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/Ferousco-dev/mailx/cmd/mailx/internal/obs"
 
 	"github.com/Ferousco-dev/mailx/internal/api"
 	"github.com/Ferousco-dev/mailx/internal/ratelimit"
@@ -32,14 +34,14 @@ import (
 //	MAILX_LIMIT_DESTINATION_CONCURRENCY     concurrent SMTP attempts per destination domain (16)
 //	MAILX_LIMIT_PERMIT_TTL                  crash-recovery bound for a permit (10m, 10s..24h)
 //	MAILX_RETRY_JITTER_PERCENT              retry-time spread, 0-50 (10)
-type abuseRuntime struct {
+type AbuseRuntime struct {
 	Enabled bool
 	Policy  ratelimit.Policy
 	Store   *ratelimit.Store
 	rdb     *redis.Client
 }
 
-func (a *abuseRuntime) Close() {
+func (a *AbuseRuntime) Close() {
 	if a != nil && a.rdb != nil {
 		_ = a.rdb.Close()
 	}
@@ -119,17 +121,17 @@ func loadAbusePolicy(get func(string) string) (policy ratelimit.Policy, enabled 
 	return policy, true, nil
 }
 
-// openAbuseControls loads the configuration and, when enabled, opens the limiter's
+// OpenAbuseControls loads the configuration and, when enabled, opens the limiter's
 // own Redis client (the queue keeps its own; the limiter's keys live under a
 // separate "mailx:limit" prefix).
-func openAbuseControls(o obs) (*abuseRuntime, error) {
+func OpenAbuseControls(o obs.Obs) (*AbuseRuntime, error) {
 	policy, enabled, err := loadAbusePolicy(os.Getenv)
 	if err != nil {
 		return nil, err
 	}
 	if !enabled {
-		o.log.Warn("abuse_controls_disabled", "hint", "MAILX_ABUSE_CONTROLS=off: no request, recipient, queue or concurrency limits apply; use only for local development")
-		return &abuseRuntime{Policy: policy}, nil
+		o.Log.Warn("abuse_controls_disabled", "hint", "MAILX_ABUSE_CONTROLS=off: no request, recipient, queue or concurrency limits apply; use only for local development")
+		return &AbuseRuntime{Policy: policy}, nil
 	}
 	addr := os.Getenv("REDIS_ADDR")
 	if addr == "" {
@@ -138,7 +140,7 @@ func openAbuseControls(o obs) (*abuseRuntime, error) {
 	rdb := redis.NewClient(&redis.Options{Addr: addr})
 	// No startup ping: the queue's own startup and readiness already decide whether
 	// Redis is reachable, and a limiter outage is handled per request (fail closed).
-	o.log.Info("abuse_controls_configured",
+	o.Log.Info("abuse_controls_configured",
 		"tenant_rps", policy.TenantRequestRate, "tenant_burst", policy.TenantRequestBurst,
 		"key_rps", policy.KeyRequestRate, "key_burst", policy.KeyRequestBurst,
 		"recipients_per_sec", policy.TenantRecipientRate, "recipients_burst", policy.TenantRecipientBurst,
@@ -146,15 +148,15 @@ func openAbuseControls(o obs) (*abuseRuntime, error) {
 		"max_pending_dispatch", policy.MaxPendingDispatch, "tenant_concurrency", policy.TenantDeliveryConcurrency,
 		"destination_concurrency", policy.DestinationDeliveryConcurrency, "permit_ttl", policy.PermitTTL.String(),
 		"retry_jitter_percent", policy.RetryJitterPercent)
-	return &abuseRuntime{Enabled: true, Policy: policy, Store: ratelimit.NewStore(rdb, ""), rdb: rdb}, nil
+	return &AbuseRuntime{Enabled: true, Policy: policy, Store: ratelimit.NewStore(rdb, ""), rdb: rdb}, nil
 }
 
-// apiControls returns the API's controls, or nil when disabled.
-func (a *abuseRuntime) apiControls(o obs) *api.AbuseControls {
+// APIControls returns the API's controls, or nil when disabled.
+func (a *AbuseRuntime) APIControls(o obs.Obs) *api.AbuseControls {
 	if a == nil || !a.Enabled {
 		return nil
 	}
-	return &api.AbuseControls{Limiter: a.Store, Policy: a.Policy, Metrics: o.metrics, Log: o.log, TrustedProxyCIDRs: trustedProxyCIDRs(o)}
+	return &api.AbuseControls{Limiter: a.Store, Policy: a.Policy, Metrics: o.Metrics, Log: o.Log, TrustedProxyCIDRs: trustedProxyCIDRs(o)}
 }
 
 // trustedProxyCIDRs parses MAILX_TRUSTED_PROXY_CIDRS (comma-separated
@@ -164,7 +166,7 @@ func (a *abuseRuntime) apiControls(o obs) *api.AbuseControls {
 // entry is logged and skipped rather than failing startup — a typo here
 // should degrade to "no trusted proxies" (RemoteAddr-keyed, safe), not
 // crash the server.
-func trustedProxyCIDRs(o obs) []*net.IPNet {
+func trustedProxyCIDRs(o obs.Obs) []*net.IPNet {
 	raw := os.Getenv("MAILX_TRUSTED_PROXY_CIDRS")
 	if raw == "" {
 		return nil
@@ -177,7 +179,7 @@ func trustedProxyCIDRs(o obs) []*net.IPNet {
 		}
 		_, cidr, err := net.ParseCIDR(part)
 		if err != nil {
-			o.log.Warn("invalid_trusted_proxy_cidr", "value", part, "error", err.Error())
+			o.Log.Warn("invalid_trusted_proxy_cidr", "value", part, "error", err.Error())
 			continue
 		}
 		out = append(out, cidr)
@@ -185,8 +187,8 @@ func trustedProxyCIDRs(o obs) []*net.IPNet {
 	return out
 }
 
-// workerOptions returns the worker's permit option, or nothing when disabled.
-func (a *abuseRuntime) workerOptions() []worker.Option {
+// WorkerOptions returns the worker's permit option, or nothing when disabled.
+func (a *AbuseRuntime) WorkerOptions() []worker.Option {
 	if a == nil || !a.Enabled {
 		return nil
 	}
@@ -196,8 +198,8 @@ func (a *abuseRuntime) workerOptions() []worker.Option {
 	})}
 }
 
-// retryJitter is the backoff jitter, zero when abuse controls are off.
-func (a *abuseRuntime) retryJitter() int {
+// RetryJitter is the backoff jitter, zero when abuse controls are off.
+func (a *AbuseRuntime) RetryJitter() int {
 	if a == nil || !a.Enabled {
 		return 0
 	}

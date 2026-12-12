@@ -1,4 +1,4 @@
-package main
+package admin
 
 import (
 	"context"
@@ -8,6 +8,9 @@ import (
 	"os"
 	"strings"
 	"time"
+
+	"github.com/Ferousco-dev/mailx/cmd/mailx/internal/config"
+	"github.com/Ferousco-dev/mailx/cmd/mailx/internal/env"
 
 	"github.com/Ferousco-dev/mailx/internal/auth"
 	"github.com/Ferousco-dev/mailx/internal/database"
@@ -32,11 +35,11 @@ func connectForAdmin(ctx context.Context) (*database.DB, error) {
 	if err != nil {
 		return nil, err
 	}
-	enablePlanEnforcementFromEnv(db)
+	config.EnablePlanEnforcementFromEnv(db)
 	return db, nil
 }
 
-func cmdCreateTenant(args []string, output io.Writer) error {
+func CreateTenant(args []string, output io.Writer) error {
 	fs := flag.NewFlagSet("create-tenant", flag.ContinueOnError)
 	name := fs.String("name", "", "tenant name (required)")
 	if err := fs.Parse(args); err != nil {
@@ -61,7 +64,7 @@ func cmdCreateTenant(args []string, output io.Writer) error {
 	return nil
 }
 
-func cmdCreateAPIKey(args []string, output io.Writer) error {
+func CreateAPIKey(args []string, output io.Writer) error {
 	fs := flag.NewFlagSet("create-api-key", flag.ContinueOnError)
 	tenantID := fs.String("tenant", "", "owning tenant id (required)")
 	name := fs.String("name", "", "human-readable key name (required)")
@@ -84,7 +87,7 @@ func cmdCreateAPIKey(args []string, output io.Writer) error {
 	}
 	defer db.Close()
 
-	svc := auth.NewService(db, apiKeyPepper())
+	svc := auth.NewService(db, env.APIKeyPepper())
 	var ttlPtr *time.Duration
 	if *ttl > 0 {
 		ttlPtr = ttl
@@ -101,7 +104,7 @@ func cmdCreateAPIKey(args []string, output io.Writer) error {
 	return nil
 }
 
-func cmdRotateAPIKey(args []string, output io.Writer) error {
+func RotateAPIKey(args []string, output io.Writer) error {
 	fs := flag.NewFlagSet("rotate-api-key", flag.ContinueOnError)
 	keyID := fs.String("key-id", "", "key_id of the key to rotate (required)")
 	grace := fs.Duration("grace", 0, "how long the old key stays valid after rotation (0 = invalidate immediately)")
@@ -119,7 +122,7 @@ func cmdRotateAPIKey(args []string, output io.Writer) error {
 	}
 	defer db.Close()
 
-	svc := auth.NewService(db, apiKeyPepper())
+	svc := auth.NewService(db, env.APIKeyPepper())
 	gen, record, err := svc.Rotate(ctx, *keyID, *grace)
 	if err != nil {
 		return err
@@ -135,7 +138,7 @@ func cmdRotateAPIKey(args []string, output io.Writer) error {
 	return nil
 }
 
-func cmdRevokeAPIKey(args []string, output io.Writer) error {
+func RevokeAPIKey(args []string, output io.Writer) error {
 	fs := flag.NewFlagSet("revoke-api-key", flag.ContinueOnError)
 	keyID := fs.String("key-id", "", "key_id of the key to revoke (required)")
 	if err := fs.Parse(args); err != nil {
@@ -152,7 +155,7 @@ func cmdRevokeAPIKey(args []string, output io.Writer) error {
 	}
 	defer db.Close()
 
-	svc := auth.NewService(db, apiKeyPepper())
+	svc := auth.NewService(db, env.APIKeyPepper())
 	if err := svc.Revoke(ctx, *keyID); err != nil {
 		return err
 	}
@@ -160,7 +163,7 @@ func cmdRevokeAPIKey(args []string, output io.Writer) error {
 	return nil
 }
 
-func cmdListAPIKeys(args []string, output io.Writer) error {
+func ListAPIKeys(args []string, output io.Writer) error {
 	fs := flag.NewFlagSet("list-api-keys", flag.ContinueOnError)
 	tenantID := fs.String("tenant", "", "tenant id (required)")
 	if err := fs.Parse(args); err != nil {
@@ -177,7 +180,7 @@ func cmdListAPIKeys(args []string, output io.Writer) error {
 	}
 	defer db.Close()
 
-	svc := auth.NewService(db, apiKeyPepper())
+	svc := auth.NewService(db, env.APIKeyPepper())
 	keys, err := svc.List(ctx, *tenantID)
 	if err != nil {
 		return err

@@ -13,6 +13,10 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/Ferousco-dev/mailx/cmd/mailx/internal/admin"
+	"github.com/Ferousco-dev/mailx/cmd/mailx/internal/config"
+	"github.com/Ferousco-dev/mailx/cmd/mailx/internal/env"
+
 	"github.com/Ferousco-dev/mailx/internal/database"
 	"github.com/Ferousco-dev/mailx/internal/observability"
 	"github.com/Ferousco-dev/mailx/internal/smtp"
@@ -55,60 +59,53 @@ func run(args []string, output io.Writer) error {
 	// apikeys.go's doc for why these are CLI-only, never a public
 	// unauthenticated REST endpoint.
 	case "create-tenant":
-		return cmdCreateTenant(args[1:], output)
+		return admin.CreateTenant(args[1:], output)
 	case "create-api-key":
-		return cmdCreateAPIKey(args[1:], output)
+		return admin.CreateAPIKey(args[1:], output)
 	case "rotate-api-key":
-		return cmdRotateAPIKey(args[1:], output)
+		return admin.RotateAPIKey(args[1:], output)
 	case "revoke-api-key":
-		return cmdRevokeAPIKey(args[1:], output)
+		return admin.RevokeAPIKey(args[1:], output)
 	case "list-api-keys":
-		return cmdListAPIKeys(args[1:], output)
+		return admin.ListAPIKeys(args[1:], output)
 	case "check-smtp-identity":
-		return cmdCheckSMTPIdentity(args[1:], output)
+		return config.CheckSMTPIdentityCommand(args[1:], output)
 	// v0.39 sending-pool operator commands — see sendingpools.go's package
 	// doc for why these are CLI-only, never a tenant-facing REST API.
 	case "create-sending-pool":
-		return cmdCreateSendingPool(args[1:], output)
+		return admin.CreateSendingPool(args[1:], output)
 	case "list-sending-pools":
-		return cmdListSendingPools(args[1:], output)
+		return admin.ListSendingPools(args[1:], output)
 	case "enable-sending-pool":
-		return cmdSetSendingPoolEnabled(args[1:], output, true)
+		return admin.SetSendingPoolEnabled(args[1:], output, true)
 	case "disable-sending-pool":
-		return cmdSetSendingPoolEnabled(args[1:], output, false)
+		return admin.SetSendingPoolEnabled(args[1:], output, false)
 	case "create-sending-pool-member":
-		return cmdCreateSendingPoolMember(args[1:], output)
+		return admin.CreateSendingPoolMember(args[1:], output)
 	case "list-sending-pool-members":
-		return cmdListSendingPoolMembers(args[1:], output)
+		return admin.ListSendingPoolMembers(args[1:], output)
 	case "enable-sending-pool-member":
-		return cmdSetSendingPoolMemberEnabled(args[1:], output, true)
+		return admin.SetSendingPoolMemberEnabled(args[1:], output, true)
 	case "disable-sending-pool-member":
-		return cmdSetSendingPoolMemberEnabled(args[1:], output, false)
+		return admin.SetSendingPoolMemberEnabled(args[1:], output, false)
 	case "assign-domain-pool":
-		return cmdAssignDomainPool(args[1:], output)
+		return admin.AssignDomainPool(args[1:], output)
 	case "set-retention":
-		return cmdSetRetention(args[1:], output)
+		return admin.SetRetention(args[1:], output)
 	case "show-retention":
-		return cmdShowRetention(args[1:], output)
+		return admin.ShowRetention(args[1:], output)
 	case "purge-expired":
-		return cmdPurgeExpired(args[1:], output)
+		return admin.PurgeExpired(args[1:], output)
 	case "gdpr-export":
-		return cmdGDPRExport(args[1:], output)
+		return admin.GDPRExport(args[1:], output)
 	case "gdpr-delete":
-		return cmdGDPRDelete(args[1:], output)
+		return admin.GDPRDelete(args[1:], output)
 	}
 	return fmt.Errorf("unknown command %q; %s", args[0], usage)
 }
 
-// storageRoot honors MAILX_STORAGE_ROOT so containerized deployments can
-// point FileStore at a mounted volume; empty falls through to
-// storage.DefaultRoot.
-func storageRoot() string {
-	return os.Getenv("MAILX_STORAGE_ROOT")
-}
-
 func listMessages(output io.Writer) error {
-	store, e := storage.NewFileStore(storageRoot())
+	store, e := storage.NewFileStore(env.StorageRoot())
 	if e != nil {
 		return e
 	}
@@ -124,7 +121,7 @@ func listMessages(output io.Writer) error {
 }
 
 func inspectMessage(output io.Writer, id string) error {
-	store, err := storage.NewFileStore(storageRoot())
+	store, err := storage.NewFileStore(env.StorageRoot())
 	if err != nil {
 		return err
 	}
@@ -171,22 +168,22 @@ func serve() error {
 	if err != nil {
 		return err
 	}
-	store, err := storage.NewFileStore(storageRoot())
+	store, err := storage.NewFileStore(env.StorageRoot())
 	if err != nil {
 		return err
 	}
-	slog.SetDefault(o.log)
+	slog.SetDefault(o.Log)
 	ctx, stop := notifyShutdown()
 	defer stop()
-	o.log.Info("mailx_start", "mode", "smtp-only", "smtp_addr", smtpAddr(), "observability_addr", observabilityAddr())
-	defer o.log.Info("mailx_stop")
+	o.Log.Info("mailx_start", "mode", "smtp-only", "smtp_addr", smtpAddr(), "observability_addr", observabilityAddr())
+	defer o.Log.Info("mailx_stop")
 	components := []component{
 		o.logged("smtp", func(ctx context.Context) error { return runSMTPReceiver(ctx, store, o) }),
 	}
 	// SMTP-only mode has no PostgreSQL or Redis, so readiness has nothing to
 	// check; the operator listener still serves metrics and liveness.
 	if addr := observabilityAddr(); addr != "" {
-		op := observability.NewServer(addr, observability.OperatorMux(o.metrics, observability.NewReadiness(nil)))
+		op := observability.NewServer(addr, observability.OperatorMux(o.Metrics, observability.NewReadiness(nil)))
 		components = append(components, o.logged("observability", op.Run))
 	}
 	return runComponents(ctx, components...)
@@ -200,7 +197,7 @@ func runSMTPReceiver(ctx context.Context, store *storage.FileStore, o obs) error
 	if err != nil {
 		return err
 	}
-	o.log.Info("smtp_listening", "addr", addr)
+	o.Log.Info("smtp_listening", "addr", addr)
 	server, err := smtp.NewServer(o.smtpConfig(), o.smtpSink(store))
 	if err != nil {
 		l.Close()
@@ -209,7 +206,7 @@ func runSMTPReceiver(ctx context.Context, store *storage.FileStore, o obs) error
 
 	go func() {
 		<-ctx.Done()
-		o.log.Info("smtp_shutting_down")
+		o.Log.Info("smtp_shutting_down")
 		l.Close()
 	}()
 

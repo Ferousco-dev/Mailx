@@ -1,10 +1,12 @@
-package main
+package config
 
 import (
 	"errors"
 	"net"
 	"os"
 	"strings"
+
+	"github.com/Ferousco-dev/mailx/cmd/mailx/internal/obs"
 
 	"github.com/Ferousco-dev/mailx/internal/database"
 	maildomain "github.com/Ferousco-dev/mailx/internal/domain"
@@ -46,8 +48,8 @@ func spfConfig(relayMode bool) (spf.Config, error) {
 	return spf.Config{Mode: spf.ModeDirect, IPs: ips}, nil
 }
 
-func buildSPF(db *database.DB, o obs) (*spf.Service, error) {
-	relay, err := outboundRelay()
+func BuildSPF(db *database.DB, o obs.Obs) (*spf.Service, error) {
+	relay, err := OutboundRelay()
 	if err != nil {
 		return nil, err
 	}
@@ -56,8 +58,8 @@ func buildSPF(db *database.DB, o obs) (*spf.Service, error) {
 		return nil, err
 	}
 	var observer spf.Observer
-	if o.metrics != nil {
-		observer = o.metrics
+	if o.Metrics != nil {
+		observer = o.Metrics
 	}
 	return spf.NewService(db, maildomain.NewNetTXTResolver(), cfg, observer)
 }

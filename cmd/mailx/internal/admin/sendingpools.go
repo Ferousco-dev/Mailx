@@ -1,4 +1,4 @@
-package main
+package admin
 
 import (
 	"context"
@@ -18,7 +18,7 @@ import (
 // sending infrastructure merely because the schema exists). Pools/members
 // support disable, never delete, in v0.39.
 
-func cmdCreateSendingPool(args []string, output io.Writer) error {
+func CreateSendingPool(args []string, output io.Writer) error {
 	fs := flag.NewFlagSet("create-sending-pool", flag.ContinueOnError)
 	name := fs.String("name", "", "pool name (required)")
 	if err := fs.Parse(args); err != nil {
@@ -43,7 +43,7 @@ func cmdCreateSendingPool(args []string, output io.Writer) error {
 	return nil
 }
 
-func cmdListSendingPools(args []string, output io.Writer) error {
+func ListSendingPools(args []string, output io.Writer) error {
 	fs := flag.NewFlagSet("list-sending-pools", flag.ContinueOnError)
 	if err := fs.Parse(args); err != nil {
 		return err
@@ -67,7 +67,7 @@ func cmdListSendingPools(args []string, output io.Writer) error {
 	return nil
 }
 
-func cmdSetSendingPoolEnabled(args []string, output io.Writer, enabled bool) error {
+func SetSendingPoolEnabled(args []string, output io.Writer, enabled bool) error {
 	name := "enable-sending-pool"
 	if !enabled {
 		name = "disable-sending-pool"
@@ -95,7 +95,7 @@ func cmdSetSendingPoolEnabled(args []string, output io.Writer, enabled bool) err
 	return nil
 }
 
-func cmdCreateSendingPoolMember(args []string, output io.Writer) error {
+func CreateSendingPoolMember(args []string, output io.Writer) error {
 	fs := flag.NewFlagSet("create-sending-pool-member", flag.ContinueOnError)
 	poolID := fs.String("pool", "", "owning pool id (required)")
 	kind := fs.String("kind", "", "member kind: direct or relay (required)")
@@ -130,7 +130,7 @@ func cmdCreateSendingPoolMember(args []string, output io.Writer) error {
 	return nil
 }
 
-func cmdListSendingPoolMembers(args []string, output io.Writer) error {
+func ListSendingPoolMembers(args []string, output io.Writer) error {
 	fs := flag.NewFlagSet("list-sending-pool-members", flag.ContinueOnError)
 	poolID := fs.String("pool", "", "pool id (required)")
 	if err := fs.Parse(args); err != nil {
@@ -165,7 +165,7 @@ func cmdListSendingPoolMembers(args []string, output io.Writer) error {
 	return nil
 }
 
-func cmdSetSendingPoolMemberEnabled(args []string, output io.Writer, enabled bool) error {
+func SetSendingPoolMemberEnabled(args []string, output io.Writer, enabled bool) error {
 	name := "enable-sending-pool-member"
 	if !enabled {
 		name = "disable-sending-pool-member"
@@ -193,12 +193,12 @@ func cmdSetSendingPoolMemberEnabled(args []string, output io.Writer, enabled boo
 	return nil
 }
 
-// cmdAssignDomainPool is the ONLY way to set domains.sending_pool_id
+// AssignDomainPool is the ONLY way to set domains.sending_pool_id
 // (operator-controlled infrastructure policy, never a tenant-writable
 // domain field — see database.AssignDomainPool's doc and this file's
 // package comment). -pool "" clears the assignment, returning the domain
 // to legacy default routing.
-func cmdAssignDomainPool(args []string, output io.Writer) error {
+func AssignDomainPool(args []string, output io.Writer) error {
 	fs := flag.NewFlagSet("assign-domain-pool", flag.ContinueOnError)
 	domainID := fs.String("domain", "", "domain id (required)")
 	poolID := fs.String("pool", "", "pool id to assign, or empty to clear the assignment")

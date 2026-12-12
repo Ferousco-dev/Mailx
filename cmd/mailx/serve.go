@@ -13,6 +13,9 @@ import (
 	"sync"
 	"time"
 
+	"github.com/Ferousco-dev/mailx/cmd/mailx/internal/config"
+	"github.com/Ferousco-dev/mailx/cmd/mailx/internal/env"
+
 	"github.com/Ferousco-dev/mailx/internal/api"
 	"github.com/Ferousco-dev/mailx/internal/auth"
 	"github.com/Ferousco-dev/mailx/internal/broadcast"
@@ -48,28 +51,28 @@ func runFull() error {
 	if err != nil {
 		return err
 	}
-	slog.SetDefault(o.log)
+	slog.SetDefault(o.Log)
 	ctx, stop := notifyShutdown()
 	defer stop()
 	info := buildinfo.Get()
-	o.log.Info("mailx_start", "http_addr", httpAddr(), "smtp_addr", smtpAddr(), "observability_addr", observabilityAddr(),
+	o.Log.Info("mailx_start", "http_addr", httpAddr(), "smtp_addr", smtpAddr(), "observability_addr", observabilityAddr(),
 		"version", info.Version, "commit", info.Commit)
-	defer o.log.Info("mailx_stop")
+	defer o.Log.Info("mailx_stop")
 
 	db, err := openDatabase(ctx)
 	if err != nil {
 		return err
 	}
 	defer db.Close()
-	warnDatabaseSettings(o, db)
+	config.WarnDatabaseSettings(o.Obs, db)
 
-	ident, err := loadSMTPIdentity()
+	ident, err := config.LoadSMTPIdentity()
 	if err != nil {
 		return err
 	}
-	o.log.Info("smtp_identity_configured", "public", ident.Public, "mode", identityMode(ident))
+	o.Log.Info("smtp_identity_configured", "public", ident.Public, "mode", ident.Mode())
 
-	abuse, err := openAbuseControls(o)
+	abuse, err := config.OpenAbuseControls(o.Obs)
 	if err != nil {
 		return err
 	}
@@ -81,34 +84,34 @@ func runFull() error {
 	}
 	defer q.Close()
 
-	store, err := storage.NewFileStore(storageRoot())
+	store, err := storage.NewFileStore(env.StorageRoot())
 	if err != nil {
 		return err
 	}
 
 	ready := readiness(db, q)
-	o.metrics.SetQueueDepth(q.Depth)
+	o.Metrics.SetQueueDepth(q.Depth)
 
 	disp := dispatch.New(db, q, dispatch.WithOnError(o.errLogger("dispatch")),
-		dispatch.WithLogger(o.log), dispatch.WithMetrics(o.metrics))
+		dispatch.WithLogger(o.Log), dispatch.WithMetrics(o.Metrics))
 	pool, err := buildWorkerPool(q, store, db, o, ident, abuse)
 	if err != nil {
 		return err
 	}
-	authSvc := auth.NewService(db, apiKeyPepper())
-	dkimSvc, err := buildDKIM(db, o)
+	authSvc := auth.NewService(db, env.APIKeyPepper())
+	dkimSvc, err := config.BuildDKIM(db, o.Obs)
 	if err != nil {
 		return err
 	}
-	spfSvc, err := buildSPF(db, o)
+	spfSvc, err := config.BuildSPF(db, o.Obs)
 	if err != nil {
 		return err
 	}
-	dmarcSvc, err := buildDMARC(db, dkimSvc, spfSvc, o)
+	dmarcSvc, err := config.BuildDMARC(db, dkimSvc, spfSvc, o.Obs)
 	if err != nil {
 		return err
 	}
-	bimiSvc, err := buildBIMI(db, dmarcSvc)
+	bimiSvc, err := config.BuildBIMI(db, dmarcSvc)
 	if err != nil {
 		return err
 	}
@@ -116,18 +119,18 @@ func runFull() error {
 	if err != nil {
 		return err
 	}
-	fbCfg, err := loadFeedbackConfig()
+	fbCfg, err := config.LoadFeedbackConfig()
 	if err != nil {
 		return err
 	}
 	humanAuthOpts := []humanauth.Option{humanauth.WithDashboardBaseURL(dashboardBaseURL())}
-	mailer := buildSystemMailer(api.NewSubmissionAcceptor(db, store, dkimSvc, abuse.apiControls(o), ident.Name()))
+	mailer := buildSystemMailer(api.NewSubmissionAcceptor(db, store, dkimSvc, abuse.APIControls(o.Obs), ident.Name()))
 	if mailer != nil {
 		humanAuthOpts = append(humanAuthOpts, humanauth.WithMailer(mailer))
 	} else {
-		o.log.Warn("system_mailer_disabled", "hint", "MAILX_SYSTEM_TENANT_ID/MAILX_SYSTEM_FROM_ADDRESS not set: password reset tokens will be created but no email will be sent")
+		o.Log.Warn("system_mailer_disabled", "hint", "MAILX_SYSTEM_TENANT_ID/MAILX_SYSTEM_FROM_ADDRESS not set: password reset tokens will be created but no email will be sent")
 	}
-	oauthMFAOpts, err := buildOAuthMFAOptions(o.log.Info)
+	oauthMFAOpts, err := config.BuildOAuthMFAOptions(o.Log.Info)
 	if err != nil {
 		return err
 	}
@@ -136,22 +139,22 @@ func runFull() error {
 	if err != nil {
 		return err
 	}
-	billingCfg, err := buildBillingConfig(db)
+	billingCfg, err := config.BuildBillingConfig(db)
 	if err != nil {
 		return err
 	}
 	if billingCfg == nil {
-		o.log.Info("billing_disabled", "hint", "MAILX_PAYSTACK_SECRET_KEY not set: billing routes off, plan limits not enforced")
+		o.Log.Info("billing_disabled", "hint", "MAILX_PAYSTACK_SECRET_KEY not set: billing routes off, plan limits not enforced")
 	}
 	apiServer, err := api.NewServer(api.Config{
 		Addr: httpAddr(), DB: db, Store: store, Auth: authSvc,
-		Webhooks: webhookRuntime.service, DKIM: dkimSvc, SPF: spfSvc, DMARC: dmarcSvc, BIMI: bimiSvc, MessageIDDomain: ident.Name(), Abuse: abuse.apiControls(o),
+		Webhooks: webhookRuntime.service, DKIM: dkimSvc, SPF: spfSvc, DMARC: dmarcSvc, BIMI: bimiSvc, MessageIDDomain: ident.Name(), Abuse: abuse.APIControls(o.Obs),
 		TrackingSecret: trackingSecret(), TrackingBaseURL: os.Getenv("MAILX_TRACKING_BASE_URL"),
 		Feedback:  fbCfg,
 		HumanAuth: humanAuthSvc,
 		Billing:   billingCfg,
 		Ready:     ready.Check,
-		Logger:    o.log, Metrics: o.metrics,
+		Logger:    o.Log, Metrics: o.Metrics,
 	})
 	if err != nil {
 		return err
@@ -164,12 +167,12 @@ func runFull() error {
 		broadcastLimiter = abuse.Store
 	}
 	expander := broadcast.New(db, store, dkimSvc, broadcastLimiter, abuse.Policy, ident.Name(),
-		broadcast.WithOnError(o.errLogger("broadcast")), broadcast.WithLogger(o.log), broadcast.WithMetrics(o.metrics))
+		broadcast.WithOnError(o.errLogger("broadcast")), broadcast.WithLogger(o.Log), broadcast.WithMetrics(o.Metrics))
 
 	components := []component{
 		o.logged("smtp", func(ctx context.Context) error { return runSMTPReceiver(ctx, store, o) }),
 		o.logged("submission", func(ctx context.Context) error {
-			return runSubmissionReceiver(ctx, db, store, dkimSvc, abuse.apiControls(o), authSvc, ident.Name(), o)
+			return runSubmissionReceiver(ctx, db, store, dkimSvc, abuse.APIControls(o.Obs), authSvc, ident.Name(), o)
 		}),
 		o.logged("dispatch", disp.Run),
 		o.logged("worker", pool.Run),
@@ -184,17 +187,17 @@ func runFull() error {
 	if billingCfg != nil {
 		var renewer *api.Renewer
 		if mailer != nil { // never pass a typed-nil *systemMailer as humanauth.Mailer
-			renewer = api.NewRenewer(db, billingCfg, mailer, o.log)
+			renewer = api.NewRenewer(db, billingCfg, mailer, o.Log)
 		} else {
-			o.log.Warn("billing_renewal_disabled", "hint", "no system mailer: plan reminders and auto-renewal charges are off (a charge always requires a prior reminder)")
+			o.Log.Warn("billing_renewal_disabled", "hint", "no system mailer: plan reminders and auto-renewal charges are off (a charge always requires a prior reminder)")
 		}
 		if billingCfg.AuthBox == nil {
-			o.log.Warn("billing_auto_renew_unavailable", "hint", "MAILX_BILLING_MASTER_KEY not set: cards are not saved and auto-renewal cannot be enabled; reminders still sent")
+			o.Log.Warn("billing_auto_renew_unavailable", "hint", "MAILX_BILLING_MASTER_KEY not set: cards are not saved and auto-renewal cannot be enabled; reminders still sent")
 		}
 		components = append(components, o.logged("plan-lapse", func(ctx context.Context) error { return runPlanLapse(ctx, db, renewer, o) }))
 	}
 	if addr := observabilityAddr(); addr != "" {
-		op := observability.NewServer(addr, observability.OperatorMux(o.metrics, ready))
+		op := observability.NewServer(addr, observability.OperatorMux(o.Metrics, ready))
 		components = append(components, o.logged("observability", op.Run))
 	}
 	return runComponents(ctx, components...)
@@ -228,8 +231,8 @@ func buildWebhookRuntime(db *database.DB, o obs) (webhookComponents, error) {
 	if err != nil {
 		return webhookComponents{}, err
 	}
-	service.WithLogger(o.log)
-	workers.WithObservability(o.log, o.metrics)
+	service.WithLogger(o.Log)
+	workers.WithObservability(o.Log, o.Metrics)
 	return webhookComponents{service: service, fanout: webhook.NewFanOut(db, onError), workers: workers}, nil
 }
 
@@ -253,11 +256,11 @@ func runIdempotencyCleanup(ctx context.Context, db *database.DB, o obs) error {
 		case <-ticker.C:
 			n, err := db.DeleteExpiredIdempotencyKeys(ctx, time.Now().UTC(), idempotencyCleanupBatch)
 			if err != nil {
-				o.log.Warn("idempotency_cleanup_failed", "error", err.Error())
+				o.Log.Warn("idempotency_cleanup_failed", "error", err.Error())
 				continue
 			}
 			if n > 0 {
-				o.log.Info("idempotency_cleanup", "removed", n)
+				o.Log.Info("idempotency_cleanup", "removed", n)
 			}
 		}
 	}
@@ -277,11 +280,11 @@ func runForgetSweep(ctx context.Context, db *database.DB, store *storage.FileSto
 	sweep := func() {
 		n, err := forgetter.Sweep(ctx)
 		if err != nil && ctx.Err() == nil {
-			o.log.Warn("content_forget_sweep_failed", "forgotten", n, "error", err.Error())
+			o.Log.Warn("content_forget_sweep_failed", "forgotten", n, "error", err.Error())
 			return
 		}
 		if n > 0 {
-			o.log.Info("content_forget_sweep", "forgotten", n)
+			o.Log.Info("content_forget_sweep", "forgotten", n)
 		}
 	}
 	sweep()
@@ -318,18 +321,18 @@ func runRetentionPurge(ctx context.Context, db *database.DB, store *storage.File
 			// on-disk file with no DB row to find it by.
 			deleteDisk := func(id string) error {
 				if err := store.Delete(id); err != nil {
-					o.log.Warn("retention_purge_disk_cleanup_failed", "message_id", id, "error", err.Error())
+					o.Log.Warn("retention_purge_disk_cleanup_failed", "message_id", id, "error", err.Error())
 					return err
 				}
 				return nil
 			}
 			ids, err := db.PurgeExpiredMessages(ctx, deleteDisk)
 			if err != nil {
-				o.log.Warn("retention_purge_failed", "error", err.Error())
+				o.Log.Warn("retention_purge_failed", "error", err.Error())
 				continue
 			}
 			if len(ids) > 0 {
-				o.log.Info("retention_purge", "purged", len(ids))
+				o.Log.Info("retention_purge", "purged", len(ids))
 			}
 		}
 	}
@@ -392,20 +395,6 @@ func openDatabase(ctx context.Context) (*database.DB, error) {
 	return db, nil
 }
 
-// apiKeyPepper loads the optional HMAC pepper for API-key verifier
-// hashing (see internal/auth's package doc for exactly what it does and
-// does not protect against). Unset is a valid, documented local-dev
-// choice — MailX does not refuse to start without one, but never invents
-// a default value, since a "default pepper" baked into the binary would
-// protect nothing a public source repository can't also read.
-func apiKeyPepper() []byte {
-	if p := os.Getenv("MAILX_API_KEY_PEPPER"); p != "" {
-		return []byte(p)
-	}
-	slog.Warn("api_key_pepper_not_set", "detail", "API key verifiers are unkeyed SHA-256; fine for local development, set MAILX_API_KEY_PEPPER before handling real credentials")
-	return nil
-}
-
 // jwtSecret follows apiKeyPepper's convention: read from an env var,
 // warn-and-fall-back for local development. Unlike the pepper, a human
 // JWT cannot sign with an empty secret, so the fallback is a random
@@ -454,13 +443,13 @@ func engineConfig(relay *delivery.Relay) delivery.Config {
 	return cfg
 }
 
-func buildWorkerPool(q queue.Queue, store *storage.FileStore, db *database.DB, o obs, ident smtpID, abuse *abuseRuntime) (*worker.Pool, error) {
-	tlsCfg, err := outboundTLS(o)
+func buildWorkerPool(q queue.Queue, store *storage.FileStore, db *database.DB, o obs, ident config.SMTPIdentity, abuse *config.AbuseRuntime) (*worker.Pool, error) {
+	tlsCfg, err := config.OutboundTLS(o.Obs)
 	if err != nil {
 		return nil, err
 	}
-	o.log.Info("smtp_tls_configured", "policy", tlsCfg.Policy.String(), "extra_roots", tlsCfg.RootCAs != nil)
-	relay, err := outboundRelay()
+	o.Log.Info("smtp_tls_configured", "policy", tlsCfg.Policy.String(), "extra_roots", tlsCfg.RootCAs != nil)
+	relay, err := config.OutboundRelay()
 	if err != nil {
 		return nil, err
 	}
@@ -468,13 +457,13 @@ func buildWorkerPool(q queue.Queue, store *storage.FileStore, db *database.DB, o
 	if relay != nil {
 		transport = "relay"
 	}
-	o.log.Info("smtp_transport_configured", "transport", transport, "auth", relay != nil && relay.Auth != nil)
+	o.Log.Info("smtp_transport_configured", "transport", transport, "auth", relay != nil && relay.Auth != nil)
 	if relay != nil && !ident.Public {
-		o.log.Warn("smtp_identity_local_with_relay", "hint", "set MAILX_SMTP_HOSTNAME so EHLO, Message-ID and bounce identity are public")
+		o.Log.Warn("smtp_identity_local_with_relay", "hint", "set MAILX_SMTP_HOSTNAME so EHLO, Message-ID and bounce identity are public")
 	}
 	clientCfg := smtp.ClientConfig{Identity: ident.Name(), TLS: tlsCfg}
-	if o.metrics != nil {
-		clientCfg.AuthObserver = o.metrics
+	if o.Metrics != nil {
+		clientCfg.AuthObserver = o.Metrics
 	}
 	client, err := smtp.NewClient(clientCfg)
 	if err != nil {
@@ -488,12 +477,12 @@ func buildWorkerPool(q queue.Queue, store *storage.FileStore, db *database.DB, o
 	if err != nil {
 		return nil, err
 	}
-	router, err := buildRouter(db, engine, relay != nil, tlsCfg, o.metrics)
+	router, err := buildRouter(db, engine, relay != nil, tlsCfg, o.Metrics)
 	if err != nil {
 		return nil, err
 	}
 	backoff := retry.DefaultBackoffPolicy()
-	backoff.JitterPercent = abuse.retryJitter()
+	backoff.JitterPercent = abuse.RetryJitter()
 	coordinator, err := retry.NewCoordinator(router, backoff, retry.DefaultAttemptLimit())
 	if err != nil {
 		return nil, err
@@ -504,8 +493,8 @@ func buildWorkerPool(q queue.Queue, store *storage.FileStore, db *database.DB, o
 	if err != nil {
 		return nil, err
 	}
-	opts := append([]worker.Option{worker.WithOnError(o.errLogger("worker")), worker.WithLogger(o.log), worker.WithMetrics(o.metrics), worker.WithForgetter(forgetter)}, abuse.workerOptions()...)
-	pool, err := worker.NewPool(q, store, coordinator, databaseOutcomeStore{db: db, metrics: o.metrics, router: router}, worker.Config{Workers: workers, ReportingMTA: ident.Name()}, opts...)
+	opts := append([]worker.Option{worker.WithOnError(o.errLogger("worker")), worker.WithLogger(o.Log), worker.WithMetrics(o.Metrics), worker.WithForgetter(forgetter)}, abuse.WorkerOptions()...)
+	pool, err := worker.NewPool(q, store, coordinator, databaseOutcomeStore{db: db, metrics: o.Metrics, router: router}, worker.Config{Workers: workers, ReportingMTA: ident.Name()}, opts...)
 	if err != nil {
 		return nil, err
 	}
@@ -628,12 +617,4 @@ func envBool(key string) bool {
 	default:
 		return false
 	}
-}
-
-// identityMode names the bounded identity mode for logs (never the hostname).
-func identityMode(i smtpID) string {
-	if i.Public {
-		return "public"
-	}
-	return "local"
 }

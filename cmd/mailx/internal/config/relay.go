@@ -1,4 +1,4 @@
-package main
+package config
 
 import (
 	"errors"
@@ -13,7 +13,7 @@ import (
 
 const defaultRelayPort = 587
 
-// outboundRelay builds the optional trusted-relay configuration:
+// OutboundRelay builds the optional trusted-relay configuration:
 //
 //	MAILX_RELAY_HOST      relay host name or IP; setting it enables relay mode
 //	MAILX_RELAY_PORT      default 587 (submission with STARTTLS; implicit-TLS
@@ -25,7 +25,7 @@ const defaultRelayPort = 587
 // credentials, TLS is mandatory whatever MAILX_SMTP_TLS_POLICY says, and there
 // is no setting that allows AUTH over plaintext. Errors name the variable,
 // never a value.
-func outboundRelay() (*delivery.Relay, error) {
+func OutboundRelay() (*delivery.Relay, error) {
 	host := strings.TrimSpace(os.Getenv("MAILX_RELAY_HOST"))
 	portRaw := strings.TrimSpace(os.Getenv("MAILX_RELAY_PORT"))
 	user, pass := os.Getenv("MAILX_RELAY_USERNAME"), os.Getenv("MAILX_RELAY_PASSWORD")

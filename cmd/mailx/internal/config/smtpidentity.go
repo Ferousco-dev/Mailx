@@ -1,4 +1,4 @@
-package main
+package config
 
 import (
 	"context"
@@ -14,7 +14,7 @@ import (
 	"github.com/Ferousco-dev/mailx/internal/spf"
 )
 
-// smtpID is MailX's SMTP infrastructure identity for this process.
+// SMTPIdentity is MailX's SMTP infrastructure identity for this process.
 //
 //	MAILX_SMTP_HOSTNAME  the public, fully-qualified host name MailX presents in
 //	                     EHLO/HELO, uses as the Message-ID domain and as the DSN
@@ -31,46 +31,46 @@ import (
 //     for docker compose, tests and fake MX servers. A relay without a hostname
 //     also runs on the local identity (logged), because the relay is the visible
 //     sender to recipients and PTR belongs to the relay operator.
-type smtpID struct {
+type SMTPIdentity struct {
 	Hostname string // validated public hostname, empty in local mode
 	Public   bool
 }
 
 // Name is the value used for EHLO, Message-ID right-hand side and Reporting-MTA.
-func (i smtpID) Name() string {
+func (i SMTPIdentity) Name() string {
 	if i.Hostname != "" {
 		return i.Hostname
 	}
 	return smtpidentity.LocalIdentity
 }
 
-func loadSMTPIdentity() (smtpID, error) {
+func LoadSMTPIdentity() (SMTPIdentity, error) {
 	raw := os.Getenv("MAILX_SMTP_HOSTNAME")
 	ips, _ := spf.ParseSendingIPs(os.Getenv("MAILX_SENDING_IPS")) // a bad list is reported by spfConfig
 	if raw == "" {
 		if len(ips) > 0 {
-			return smtpID{}, errors.New("MAILX_SMTP_HOSTNAME is required when MAILX_SENDING_IPS is set: public direct delivery must not identify as " + smtpidentity.LocalIdentity)
+			return SMTPIdentity{}, errors.New("MAILX_SMTP_HOSTNAME is required when MAILX_SENDING_IPS is set: public direct delivery must not identify as " + smtpidentity.LocalIdentity)
 		}
-		return smtpID{}, nil
+		return SMTPIdentity{}, nil
 	}
 	name, err := smtpidentity.ValidateHostname(raw)
 	if err != nil {
-		return smtpID{}, fmt.Errorf("MAILX_SMTP_HOSTNAME is invalid: %w", err)
+		return SMTPIdentity{}, fmt.Errorf("MAILX_SMTP_HOSTNAME is invalid: %w", err)
 	}
-	return smtpID{Hostname: name, Public: true}, nil
+	return SMTPIdentity{Hostname: name, Public: true}, nil
 }
 
-// cmdCheckSMTPIdentity is the operator diagnostic: it inspects reverse DNS,
+// CheckSMTPIdentityCommand is the operator diagnostic: it inspects reverse DNS,
 // forward confirmation and HELO SPF for the CONFIGURED hostname and sending IPs,
 // live, read-only. It is a CLI and not a tenant API on purpose: PTR belongs to the
 // operator of the sending IPs, an API that resolved caller-supplied names or
 // addresses would be an SSRF-style probe, and health endpoints must not depend on
 // public DNS. It exits non-zero unless the identity is ready.
-func cmdCheckSMTPIdentity(args []string, output io.Writer) error {
+func CheckSMTPIdentityCommand(args []string, output io.Writer) error {
 	if len(args) != 0 {
 		return errors.New("usage: mailx check-smtp-identity (reads MAILX_SMTP_HOSTNAME and MAILX_SENDING_IPS)")
 	}
-	id, err := loadSMTPIdentity()
+	id, err := LoadSMTPIdentity()
 	if err != nil {
 		return err
 	}
@@ -127,4 +127,12 @@ func interfaceAddrs() []netip.Addr {
 		}
 	}
 	return out
+}
+
+// Mode is "public" for a validated public identity, else "local".
+func (i SMTPIdentity) Mode() string {
+	if i.Public {
+		return "public"
+	}
+	return "local"
 }

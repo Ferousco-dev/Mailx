@@ -1,4 +1,4 @@
-package main
+package admin
 
 import (
 	"context"
@@ -7,6 +7,8 @@ import (
 	"io"
 	"strconv"
 	"time"
+
+	"github.com/Ferousco-dev/mailx/cmd/mailx/internal/env"
 
 	"github.com/Ferousco-dev/mailx/internal/database"
 	"github.com/Ferousco-dev/mailx/internal/storage"
@@ -17,7 +19,7 @@ import (
 // apikeys.go's doc): no self-service endpoint for an operation this
 // consequential (bulk/irreversible data deletion) in this milestone.
 
-func cmdSetRetention(args []string, output io.Writer) error {
+func SetRetention(args []string, output io.Writer) error {
 	fs := flag.NewFlagSet("set-retention", flag.ContinueOnError)
 	tenantID := fs.String("tenant", "", "tenant id (required)")
 	days := fs.String("days", "", `retention window in days, or "default" to clear back to the platform default (required)`)
@@ -54,7 +56,7 @@ func cmdSetRetention(args []string, output io.Writer) error {
 	return nil
 }
 
-func cmdShowRetention(args []string, output io.Writer) error {
+func ShowRetention(args []string, output io.Writer) error {
 	fs := flag.NewFlagSet("show-retention", flag.ContinueOnError)
 	tenantID := fs.String("tenant", "", "tenant id (required)")
 	if err := fs.Parse(args); err != nil {
@@ -83,7 +85,7 @@ func cmdShowRetention(args []string, output io.Writer) error {
 	return nil
 }
 
-func cmdPurgeExpired(args []string, output io.Writer) error {
+func PurgeExpired(args []string, output io.Writer) error {
 	fs := flag.NewFlagSet("purge-expired", flag.ContinueOnError)
 	if err := fs.Parse(args); err != nil {
 		return err
@@ -96,7 +98,7 @@ func cmdPurgeExpired(args []string, output io.Writer) error {
 	}
 	defer db.Close()
 
-	store, err := storage.NewFileStore(storageRoot())
+	store, err := storage.NewFileStore(env.StorageRoot())
 	if err != nil {
 		return err
 	}
@@ -126,7 +128,7 @@ func cmdPurgeExpired(args []string, output io.Writer) error {
 	return nil
 }
 
-func cmdGDPRExport(args []string, output io.Writer) error {
+func GDPRExport(args []string, output io.Writer) error {
 	fs := flag.NewFlagSet("gdpr-export", flag.ContinueOnError)
 	tenantID := fs.String("tenant", "", "tenant id (required)")
 	email := fs.String("email", "", "the recipient address to export (required)")
@@ -179,7 +181,7 @@ func cmdGDPRExport(args []string, output io.Writer) error {
 	return nil
 }
 
-func cmdGDPRDelete(args []string, output io.Writer) error {
+func GDPRDelete(args []string, output io.Writer) error {
 	fs := flag.NewFlagSet("gdpr-delete", flag.ContinueOnError)
 	tenantID := fs.String("tenant", "", "tenant id (required)")
 	email := fs.String("email", "", "the recipient address to erase (required)")

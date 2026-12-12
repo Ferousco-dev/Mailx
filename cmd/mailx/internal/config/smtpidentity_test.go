@@ -1,4 +1,4 @@
-package main
+package config
 
 import (
 	"bytes"
@@ -19,28 +19,28 @@ func setIdentity(t *testing.T, host, ips string) {
 
 func TestLocalDevelopmentIdentityNeedsNothing(t *testing.T) {
 	setIdentity(t, "", "")
-	id, err := loadSMTPIdentity()
-	if err != nil || id.Public || id.Name() != smtpidentity.LocalIdentity || identityMode(id) != "local" {
+	id, err := LoadSMTPIdentity()
+	if err != nil || id.Public || id.Name() != smtpidentity.LocalIdentity || id.Mode() != "local" {
 		t.Fatalf("%+v %v", id, err)
 	}
 }
 
 func TestPublicIdentityIsValidatedAndNormalized(t *testing.T) {
 	setIdentity(t, "SMTP.Example.COM.", "8.8.8.8")
-	id, err := loadSMTPIdentity()
-	if err != nil || !id.Public || id.Name() != "smtp.example.com" || identityMode(id) != "public" {
+	id, err := LoadSMTPIdentity()
+	if err != nil || !id.Public || id.Name() != "smtp.example.com" || id.Mode() != "public" {
 		t.Fatalf("%+v %v", id, err)
 	}
 	// A relay may use a public hostname without sending IPs.
 	setIdentity(t, "smtp.example.com", "")
-	if id, err = loadSMTPIdentity(); err != nil || id.Name() != "smtp.example.com" {
+	if id, err = LoadSMTPIdentity(); err != nil || id.Name() != "smtp.example.com" {
 		t.Fatalf("%+v %v", id, err)
 	}
 }
 
 func TestPublicDirectDeliveryRequiresAHostname(t *testing.T) {
 	setIdentity(t, "", "8.8.8.8")
-	if _, err := loadSMTPIdentity(); err == nil || !strings.Contains(err.Error(), "MAILX_SMTP_HOSTNAME") {
+	if _, err := LoadSMTPIdentity(); err == nil || !strings.Contains(err.Error(), "MAILX_SMTP_HOSTNAME") {
 		t.Fatalf("declaring public sending IPs without a hostname must fail startup: %v", err)
 	}
 }
@@ -49,7 +49,7 @@ func TestInvalidHostnamesFailStartupNamingTheVariableNotTheValue(t *testing.T) {
 	for _, bad := range []string{"mailx.local", "localhost", "smtp", "*.example.com", "https://smtp.example.com", "smtp.example.com:25", "user@example.com",
 		"203.0.113.10", " smtp.example.com", "co.uk", "smtp.example.com\r\nX: y"} {
 		setIdentity(t, bad, "")
-		_, err := loadSMTPIdentity()
+		_, err := LoadSMTPIdentity()
 		if err == nil || !strings.Contains(err.Error(), "MAILX_SMTP_HOSTNAME") {
 			t.Errorf("%q: %v", bad, err)
 			continue
@@ -63,7 +63,7 @@ func TestInvalidHostnamesFailStartupNamingTheVariableNotTheValue(t *testing.T) {
 // Startup never consults DNS: a resolver outage cannot prevent MailX from starting.
 func TestStartupValidationIsStaticOnly(t *testing.T) {
 	setIdentity(t, "smtp.example.com", "8.8.8.8")
-	if _, err := loadSMTPIdentity(); err != nil { // no resolver is even reachable from this function
+	if _, err := LoadSMTPIdentity(); err != nil { // no resolver is even reachable from this function
 		t.Fatal(err)
 	}
 }
@@ -110,11 +110,11 @@ func TestDiagnosticReportsAndExitsNonZeroUnlessReady(t *testing.T) {
 }
 
 func TestDiagnosticRefusesArguments(t *testing.T) {
-	if err := cmdCheckSMTPIdentity([]string{"8.8.8.8"}, &bytes.Buffer{}); err == nil {
+	if err := CheckSMTPIdentityCommand([]string{"8.8.8.8"}, &bytes.Buffer{}); err == nil {
 		t.Fatal("the diagnostic must not accept caller-supplied hosts or addresses")
 	}
 	setIdentity(t, "", "")
-	if err := cmdCheckSMTPIdentity(nil, &bytes.Buffer{}); err == nil || !strings.Contains(err.Error(), "not set") {
+	if err := CheckSMTPIdentityCommand(nil, &bytes.Buffer{}); err == nil || !strings.Contains(err.Error(), "not set") {
 		t.Fatalf("%v", err)
 	}
 }

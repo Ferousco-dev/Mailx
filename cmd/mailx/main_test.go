@@ -8,6 +8,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Ferousco-dev/mailx/cmd/mailx/internal/admin"
+
 	"github.com/Ferousco-dev/mailx/internal/mail"
 	"github.com/Ferousco-dev/mailx/internal/storage"
 )
@@ -25,7 +27,7 @@ func TestRunMigrateRequiresDatabaseURL(t *testing.T) {
 // This must be rejected before ever attempting to connect to DATABASE_URL.
 func TestCreateAPIKeyRejectsNegativeTTL(t *testing.T) {
 	t.Setenv("DATABASE_URL", "")
-	err := cmdCreateAPIKey([]string{"-tenant", "t1", "-name", "x", "-scopes", "emails:send", "-ttl", "-1h"}, &bytes.Buffer{})
+	err := admin.CreateAPIKey([]string{"-tenant", "t1", "-name", "x", "-scopes", "emails:send", "-ttl", "-1h"}, &bytes.Buffer{})
 	if err == nil {
 		t.Fatal("expected a negative -ttl to be rejected")
 	}

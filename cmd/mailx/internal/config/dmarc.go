@@ -1,7 +1,9 @@
-package main
+package config
 
 import (
 	"context"
+
+	"github.com/Ferousco-dev/mailx/cmd/mailx/internal/obs"
 
 	"github.com/Ferousco-dev/mailx/internal/database"
 	"github.com/Ferousco-dev/mailx/internal/dkim"
@@ -10,13 +12,13 @@ import (
 	"github.com/Ferousco-dev/mailx/internal/spf"
 )
 
-// buildDMARC wires sender-side DMARC readiness. It needs no configuration: DNS is
+// BuildDMARC wires sender-side DMARC readiness. It needs no configuration: DNS is
 // the source of truth and the recommendation is fixed. DKIM and SPF state reach
 // it as facts through the adapters below, so dmarc never imports either package.
-func buildDMARC(db *database.DB, dkimSvc *dkim.Service, spfSvc *spf.Service, o obs) (*dmarc.Service, error) {
+func BuildDMARC(db *database.DB, dkimSvc *dkim.Service, spfSvc *spf.Service, o obs.Obs) (*dmarc.Service, error) {
 	var observer dmarc.Observer
-	if o.metrics != nil {
-		observer = o.metrics
+	if o.Metrics != nil {
+		observer = o.Metrics
 	}
 	var sp dmarc.SPFState
 	if spfSvc != nil {

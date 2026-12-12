@@ -1,8 +1,10 @@
-package main
+package config
 
 import (
 	"strings"
 	"testing"
+
+	"github.com/Ferousco-dev/mailx/cmd/mailx/internal/obs"
 )
 
 const (
@@ -20,7 +22,7 @@ func TestDKIMMasterKeyValidation(t *testing.T) {
 	}
 	for name, v := range cases {
 		t.Setenv("MAILX_DKIM_MASTER_KEY", v)
-		_, err := buildDKIM(nil, obs{})
+		_, err := BuildDKIM(nil, obs.Obs{})
 		if err == nil {
 			t.Fatalf("%s must fail startup", name)
 		}
@@ -36,7 +38,7 @@ func TestDKIMMasterKeyValidation(t *testing.T) {
 func TestDKIMMasterKeyAcceptsDistinctValidKey(t *testing.T) {
 	t.Setenv("MAILX_WEBHOOK_MASTER_KEY", keyB)
 	t.Setenv("MAILX_DKIM_MASTER_KEY", keyA)
-	if _, err := buildDKIM(nil, obs{}); err == nil || strings.Contains(err.Error(), "MASTER_KEY") {
+	if _, err := BuildDKIM(nil, obs.Obs{}); err == nil || strings.Contains(err.Error(), "MASTER_KEY") {
 		// nil database is rejected by NewService, which proves the key itself was accepted.
 		t.Logf("service construction result: %v", err)
 	}

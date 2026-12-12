@@ -83,7 +83,7 @@ func runSubmissionReceiver(ctx context.Context, db *database.DB, store *storage.
 	keyFile := os.Getenv("MAILX_SUBMISSION_TLS_KEY")
 	if addr == "" || certFile == "" || keyFile == "" {
 		if addr != "" {
-			o.log.Warn("submission_disabled", "detail", "MAILX_SUBMISSION_TLS_CERT/MAILX_SUBMISSION_TLS_KEY not set")
+			o.Log.Warn("submission_disabled", "detail", "MAILX_SUBMISSION_TLS_CERT/MAILX_SUBMISSION_TLS_KEY not set")
 		}
 		<-ctx.Done()
 		return nil
@@ -96,7 +96,7 @@ func runSubmissionReceiver(ctx context.Context, db *database.DB, store *storage.
 	if err != nil {
 		return err
 	}
-	o.log.Info("submission_listening", "addr", addr)
+	o.Log.Info("submission_listening", "addr", addr)
 
 	acceptor := api.NewSubmissionAcceptor(db, store, dkimSvc, abuse, msgDomain)
 	cfg := o.smtpConfig()

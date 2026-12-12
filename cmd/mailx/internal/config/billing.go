@@ -1,9 +1,7 @@
-package main
+package config
 
 import (
-	"context"
 	"os"
-	"time"
 
 	"github.com/Ferousco-dev/mailx/internal/api"
 	"github.com/Ferousco-dev/mailx/internal/billing"
@@ -11,7 +9,7 @@ import (
 	"github.com/Ferousco-dev/mailx/internal/secretbox"
 )
 
-// buildBillingConfig wires Paystack billing from MAILX_PAYSTACK_SECRET_KEY.
+// BuildBillingConfig wires Paystack billing from MAILX_PAYSTACK_SECRET_KEY.
 // Unset (the self-hosted default) returns nil: billing routes are not
 // registered and plan enforcement stays OFF, so a self-hosted tenant keeps
 // its pre-billing unlimited behavior (DEC-221). When set, it also turns on
@@ -21,7 +19,7 @@ import (
 // needs it server-side. MAILX_PAYSTACK_CALLBACK_URL (optional) is where
 // Paystack returns the customer after checkout. MAILX_PAYSTACK_BASE_URL
 // (optional) overrides the API root for testing.
-func buildBillingConfig(db *database.DB) (*api.BillingConfig, error) {
+func BuildBillingConfig(db *database.DB) (*api.BillingConfig, error) {
 	secret := os.Getenv("MAILX_PAYSTACK_SECRET_KEY")
 	if secret == "" {
 		return nil, nil
@@ -50,41 +48,10 @@ func buildBillingConfig(db *database.DB) (*api.BillingConfig, error) {
 	return cfg, nil
 }
 
-// enablePlanEnforcementFromEnv is the admin-CLI equivalent (no routes): it
+// EnablePlanEnforcementFromEnv is the admin-CLI equivalent (no routes): it
 // keeps `mailx purge-retention`/`show-retention` consistent with the server.
-func enablePlanEnforcementFromEnv(db *database.DB) {
+func EnablePlanEnforcementFromEnv(db *database.DB) {
 	if os.Getenv("MAILX_PAYSTACK_SECRET_KEY") != "" {
 		db.EnablePlanEnforcement()
-	}
-}
-
-// planLapseInterval is how often the billing pass (reminders, auto-renewal
-// charges, then lapsing) runs.
-const planLapseInterval = time.Hour
-
-// runPlanLapse runs the hourly billing pass: renewer (reminders before every
-// period end; opt-in auto-renewal charges, DEC-235..238) then lapse of any
-// paid tenant whose period has ended (retention pinned, DEC-227). renewer may
-// be nil (no system mailer): then nothing is reminded or charged.
-func runPlanLapse(ctx context.Context, db *database.DB, renewer *api.Renewer, o obs) error {
-	ticker := time.NewTicker(planLapseInterval)
-	defer ticker.Stop()
-	for {
-		select {
-		case <-ctx.Done():
-			return nil
-		case <-ticker.C:
-			if renewer != nil {
-				renewer.RunOnce(ctx, time.Now().UTC())
-			}
-			n, err := db.DowngradeLapsedPlans(ctx, time.Now().UTC())
-			if err != nil {
-				o.log.Warn("plan_lapse_failed", "error", err.Error())
-				continue
-			}
-			if n > 0 {
-				o.log.Info("plan_lapse", "downgraded", n)
-			}
-		}
 	}
 }

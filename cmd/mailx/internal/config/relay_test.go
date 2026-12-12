@@ -1,4 +1,4 @@
-package main
+package config
 
 import (
 	"strings"
@@ -15,19 +15,19 @@ func setRelay(t *testing.T, host, port, user, pass string) {
 
 func TestRelayDisabledByDefault(t *testing.T) {
 	setRelay(t, "", "", "", "")
-	if r, err := outboundRelay(); r != nil || err != nil {
+	if r, err := OutboundRelay(); r != nil || err != nil {
 		t.Fatalf("%v %v", r, err)
 	}
 }
 
 func TestRelayValidConfigurations(t *testing.T) {
 	setRelay(t, "smtp.relay.example", "", "svc-user", "s3cret-value")
-	r, err := outboundRelay()
+	r, err := OutboundRelay()
 	if err != nil || r.Host != "smtp.relay.example" || r.Port != 587 || r.Auth == nil {
 		t.Fatalf("%+v %v", r, err)
 	}
 	setRelay(t, "10.1.2.3", "2525", "", "") // network-trusted relay, no AUTH
-	if r, err := outboundRelay(); err != nil || r.Port != 2525 || r.Auth != nil {
+	if r, err := OutboundRelay(); err != nil || r.Port != 2525 || r.Auth != nil {
 		t.Fatalf("%+v %v", r, err)
 	}
 }
@@ -48,18 +48,12 @@ func TestRelayConfigurationErrorsNameSettingsNotValues(t *testing.T) {
 	}
 	for name, c := range cases {
 		setRelay(t, c[0], c[1], c[2], c[3])
-		r, err := outboundRelay()
+		r, err := OutboundRelay()
 		if err == nil || r != nil {
 			t.Fatalf("%s must fail startup", name)
 		}
 		if strings.Contains(err.Error(), secret) || strings.Contains(err.Error(), c[2]) && c[2] != "" && len(c[2]) > 3 {
 			t.Fatalf("%s: error leaks a value: %v", name, err)
 		}
-	}
-}
-
-func TestEngineConfigCarriesRelayOnlyWhenConfigured(t *testing.T) {
-	if engineConfig(nil).Relay != nil {
-		t.Fatal("no relay configured must mean direct delivery")
 	}
 }
