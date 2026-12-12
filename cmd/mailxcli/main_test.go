@@ -1,0 +1,303 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+)
+
+// fakeServer is a tiny stand-in for the MailX API.
+type fakeServer struct {
+	mu       sync.Mutex
+	key      string
+	scopeOK  bool // false: valid key that cannot read emails (403)
+	events   []map[string]any
+	lastSend map[string]any
+	lastIdem string
+	verified bool
+	calls    []string
+}
+
+func (f *fakeServer) handler() http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		f.calls = append(f.calls, r.Method+" "+r.URL.Path)
+		if r.Header.Get("Authorization") != "Bearer "+f.key {
+			w.WriteHeader(http.StatusUnauthorized)
+			fmt.Fprint(w, `{"error":{"type":"authentication_error","code":"invalid_api_key","message":"invalid API key","request_id":"req_1"}}`)
+			return
+		}
+		writeJSON := func(v any) { _ = json.NewEncoder(w).Encode(v) }
+		switch r.Method + " " + r.URL.Path {
+		case "GET /v1/emails":
+			if !f.scopeOK {
+				w.WriteHeader(http.StatusForbidden)
+				fmt.Fprint(w, `{"error":{"type":"forbidden","code":"insufficient_scope","message":"no"}}`)
+				return
+			}
+			writeJSON(map[string]any{"data": []map[string]any{
+				{"id": "em_1", "to": []string{"b@example.com"}, "subject": "", "status": "delivered", "content_deleted": true, "created_at": "2026-12-12T10:00:00Z"},
+			}, "next_cursor": nil})
+		case "POST /v1/emails":
+			f.lastIdem = r.Header.Get("Idempotency-Key")
+			_ = json.NewDecoder(r.Body).Decode(&f.lastSend)
+			w.WriteHeader(http.StatusAccepted)
+			writeJSON(map[string]any{"id": "em_new", "status": "queued"})
+		case "GET /v1/events":
+			// newest first, like the real server
+			out := make([]map[string]any, 0, len(f.events))
+			for i := len(f.events) - 1; i >= 0; i-- {
+				out = append(out, f.events[i])
+			}
+			if r.URL.Query().Get("limit") == "1" && len(out) > 1 {
+				out = out[:1]
+			}
+			writeJSON(map[string]any{"data": out, "next_cursor": nil})
+		case "GET /v1/domains":
+			writeJSON(map[string]any{"data": []map[string]any{{"id": "dom_1", "name": "example.com", "ownership_state": "pending"}}, "next_cursor": nil})
+		case "POST /v1/domains":
+			writeJSON(map[string]any{"id": "dom_2", "name": "new.example", "ownership_state": "pending",
+				"records": []map[string]any{{"type": "TXT", "name": "_mailx.new.example", "value": "mailx-verify=abc"}}})
+		case "POST /v1/domains/dom_1/verify":
+			d := map[string]any{"id": "dom_1", "name": "example.com", "ownership_state": "verified"}
+			if f.verified {
+				d["verified_at"] = "2026-12-12T10:00:00Z"
+			}
+			writeJSON(d)
+		default:
+			w.WriteHeader(http.StatusNotFound)
+			fmt.Fprint(w, `{"error":{"type":"not_found","code":"not_found","message":"no route"}}`)
+		}
+	})
+}
+
+func (f *fakeServer) addEvent(id, typ, emailID string, at time.Time) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.events = append(f.events, map[string]any{"id": id, "type": typ, "created_at": at.Format(time.RFC3339Nano), "data": map[string]any{"email_id": emailID}})
+}
+
+// safeBuffer lets the follow loop write while the test reads.
+type safeBuffer struct {
+	mu sync.Mutex
+	b  bytes.Buffer
+}
+
+func (s *safeBuffer) Write(p []byte) (int, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.b.Write(p)
+}
+func (s *safeBuffer) String() string { s.mu.Lock(); defer s.mu.Unlock(); return s.b.String() }
+
+type rig struct {
+	t      *testing.T
+	srv    *fakeServer
+	url    string
+	env    map[string]string
+	out    *safeBuffer
+	errOut *safeBuffer
+	secret string
+}
+
+func newRig(t *testing.T) *rig {
+	f := &fakeServer{key: "mx_good_key_123456", scopeOK: true}
+	ts := httptest.NewServer(f.handler())
+	t.Cleanup(ts.Close)
+	return &rig{t: t, srv: f, url: ts.URL, out: &safeBuffer{}, errOut: &safeBuffer{},
+		env: map[string]string{"MAILX_CONFIG": filepath.Join(t.TempDir(), "config.json"), "MAILX_API_URL": ts.URL}}
+}
+
+func (r *rig) signedIn() *rig { r.env["MAILX_API_KEY"] = r.srv.key; return r }
+
+func (r *rig) run(ctx context.Context, args ...string) int {
+	a := app{
+		env: func(k string) string { return r.env[k] }, stdin: strings.NewReader(""), stdout: r.out, stderr: r.errOut,
+		readSecret: func(string) (string, error) { return r.secret + "\n", nil },
+	}
+	return a.run(ctx, args)
+}
+
+func TestLoginRejectsBadKeyAndSavesNothing(t *testing.T) {
+	r := newRig(t)
+	r.secret = "mx_wrong"
+	if code := r.run(context.Background(), "login"); code != 1 {
+		t.Fatalf("exit = %d, want 1; stderr: %s", code, r.errOut)
+	}
+	if _, err := os.Stat(r.env["MAILX_CONFIG"]); !os.IsNotExist(err) {
+		t.Fatal("a rejected key must not be saved")
+	}
+}
+
+func TestLoginSavesGoodKeyOwnerOnly(t *testing.T) {
+	r := newRig(t)
+	r.secret = r.srv.key
+	if code := r.run(context.Background(), "login"); code != 0 {
+		t.Fatalf("exit = %d; stderr: %s", code, r.errOut)
+	}
+	fi, err := os.Stat(r.env["MAILX_CONFIG"])
+	if err != nil || fi.Mode().Perm() != 0o600 {
+		t.Fatalf("config not saved owner-only: %v %v", fi, err)
+	}
+	if strings.Contains(r.out.String(), r.srv.key) {
+		t.Fatal("login must not print the key")
+	}
+	// whoami now works from the saved file, without MAILX_API_KEY.
+	if code := r.run(context.Background(), "whoami"); code != 0 || !strings.Contains(r.out.String(), "Status: signed in") {
+		t.Fatalf("whoami after login: exit %d, out %s, err %s", code, r.out, r.errOut)
+	}
+}
+
+func TestLoginAcceptsKeyThatCannotReadEmails(t *testing.T) {
+	r := newRig(t)
+	r.srv.scopeOK = false
+	r.secret = r.srv.key
+	if code := r.run(context.Background(), "login"); code != 0 {
+		t.Fatalf("exit = %d; stderr: %s", code, r.errOut)
+	}
+	if !strings.Contains(r.out.String(), "cannot read emails") {
+		t.Fatalf("expected a note about the missing read permission, got %s", r.out)
+	}
+}
+
+func TestCommandsWithoutKeyExplainHowToSignIn(t *testing.T) {
+	r := newRig(t)
+	if code := r.run(context.Background(), "logs"); code != 1 || !strings.Contains(r.errOut.String(), "mailx login") {
+		t.Fatalf("exit %d, stderr %s", code, r.errOut)
+	}
+}
+
+func TestSendPostsEmailWithIdempotencyKey(t *testing.T) {
+	r := newRig(t).signedIn()
+	code := r.run(context.Background(), "send", "--from", "a@example.com", "--to", "b@example.com,c@example.com", "--subject", "Hi", "--text", "hello")
+	if code != 0 {
+		t.Fatalf("exit %d: %s", code, r.errOut)
+	}
+	if !strings.HasPrefix(r.srv.lastIdem, "cli-") {
+		t.Errorf("Idempotency-Key = %q", r.srv.lastIdem)
+	}
+	to, _ := r.srv.lastSend["to"].([]any)
+	if r.srv.lastSend["from"] != "a@example.com" || len(to) != 2 || r.srv.lastSend["text"] != "hello" {
+		t.Errorf("sent body = %v", r.srv.lastSend)
+	}
+	if _, ok := r.srv.lastSend["html"]; ok {
+		t.Error("empty html must be left out")
+	}
+	if !strings.Contains(r.out.String(), "em_new") {
+		t.Errorf("output = %s", r.out)
+	}
+}
+
+func TestSendNeedsFromToAndBody(t *testing.T) {
+	for _, args := range [][]string{
+		{"send", "--to", "b@example.com", "--text", "x"},
+		{"send", "--from", "a@example.com", "--text", "x"},
+		{"send", "--from", "a@example.com", "--to", "b@example.com"},
+	} {
+		r := newRig(t).signedIn()
+		if code := r.run(context.Background(), args...); code != 2 {
+			t.Errorf("%v: exit %d, want 2", args, code)
+		}
+		if len(r.srv.calls) != 0 {
+			t.Errorf("%v: must not call the server, called %v", args, r.srv.calls)
+		}
+	}
+}
+
+func TestLogsShowsDeletedContentPlainly(t *testing.T) {
+	r := newRig(t).signedIn()
+	if code := r.run(context.Background(), "logs"); code != 0 {
+		t.Fatalf("exit %d: %s", code, r.errOut)
+	}
+	out := r.out.String()
+	if !strings.Contains(out, "delivered") || !strings.Contains(out, "(deleted after delivery)") {
+		t.Errorf("logs output = %s", out)
+	}
+}
+
+func TestFollowPrintsOnlyNewEventsOnceOldestFirst(t *testing.T) {
+	r := newRig(t).signedIn()
+	base := time.Date(2026, 12, 12, 10, 0, 0, 0, time.UTC)
+	r.srv.addEvent("ev_old", "email.queued", "em_old", base)
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	done := make(chan int)
+	go func() { done <- r.run(ctx, "logs", "--follow", "--interval", "500ms") }()
+
+	waitFor(t, func() bool { return strings.Contains(r.out.String(), "Watching") })
+	r.srv.addEvent("ev_a", "email.queued", "em_a", base.Add(time.Second))
+	r.srv.addEvent("ev_b", "email.delivered", "em_a", base.Add(2*time.Second))
+	waitFor(t, func() bool { return strings.Contains(r.out.String(), "delivered") })
+	time.Sleep(1200 * time.Millisecond) // two more polls: nothing must repeat
+	cancel()
+	if code := <-done; code != 0 {
+		t.Fatalf("follow exit %d: %s", code, r.errOut)
+	}
+	out := r.out.String()
+	if strings.Contains(out, "em_old") {
+		t.Errorf("follow must not print events from before it started:\n%s", out)
+	}
+	if strings.Count(out, "queued") != 1 || strings.Count(out, "delivered") != 1 {
+		t.Errorf("each new event must print exactly once:\n%s", out)
+	}
+	if strings.Index(out, "queued") > strings.Index(out, "delivered") {
+		t.Errorf("events must print oldest first:\n%s", out)
+	}
+}
+
+func TestDomainsAddPrintsRecordsAndVerifyFindsByName(t *testing.T) {
+	r := newRig(t).signedIn()
+	if code := r.run(context.Background(), "domains", "add", "new.example"); code != 0 {
+		t.Fatalf("exit %d: %s", code, r.errOut)
+	}
+	if !strings.Contains(r.out.String(), "mailx-verify=abc") {
+		t.Errorf("add must print the DNS record, got %s", r.out)
+	}
+	r.srv.verified = true
+	if code := r.run(context.Background(), "domains", "verify", "Example.com."); code != 0 {
+		t.Fatalf("exit %d: %s", code, r.errOut)
+	}
+	if !strings.Contains(r.out.String(), "example.com is verified") {
+		t.Errorf("verify output = %s", r.out)
+	}
+}
+
+func TestServerErrorsShowMessageAndRequestID(t *testing.T) {
+	r := newRig(t)
+	r.env["MAILX_API_KEY"] = "mx_wrong"
+	if code := r.run(context.Background(), "domains", "list"); code != 1 {
+		t.Fatalf("exit %d", code)
+	}
+	if e := r.errOut.String(); !strings.Contains(e, "invalid API key") || !strings.Contains(e, "req_1") {
+		t.Errorf("stderr = %s", e)
+	}
+}
+
+func TestUnknownCommandIsUsageError(t *testing.T) {
+	r := newRig(t)
+	if code := r.run(context.Background(), "nope"); code != 2 {
+		t.Fatalf("exit %d", code)
+	}
+}
+
+func waitFor(t *testing.T, ok func() bool) {
+	t.Helper()
+	deadline := time.Now().Add(5 * time.Second)
+	for !ok() {
+		if time.Now().After(deadline) {
+			t.Fatal("timed out waiting")
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+}

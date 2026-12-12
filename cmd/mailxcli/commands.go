@@ -1,0 +1,448 @@
+package main
+
+import (
+	"bufio"
+	"context"
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"net/http"
+	"net/url"
+	"os"
+	"os/exec"
+	"strings"
+	"text/tabwriter"
+	"time"
+
+	"github.com/Ferousco-dev/mailx/cmd/mailxcli/internal/client"
+	"github.com/Ferousco-dev/mailx/cmd/mailxcli/internal/config"
+	"github.com/Ferousco-dev/mailx/internal/buildinfo"
+)
+
+// parse parses flags; -h prints help and is not an error.
+func parse(fs *flag.FlagSet, args []string) (help bool, err error) {
+	err = fs.Parse(args)
+	if errors.Is(err, flag.ErrHelp) {
+		return true, nil
+	}
+	if err != nil {
+		return false, usageError("see `" + fs.Name() + " -h`")
+	}
+	return false, nil
+}
+
+func (a app) flags(name string) *flag.FlagSet {
+	fs := flag.NewFlagSet("mailx "+name, flag.ContinueOnError)
+	fs.SetOutput(a.stderr)
+	return fs
+}
+
+// client loads the saved settings and refuses to run without a key.
+func (a app) client() (*client.Client, config.Config, error) {
+	cfg, err := config.Load(a.env)
+	if err != nil {
+		return nil, cfg, err
+	}
+	if cfg.APIKey == "" {
+		return nil, cfg, errors.New("not signed in. Run `mailx login` first, or set MAILX_API_KEY")
+	}
+	return client.New(cfg.APIURL, cfg.APIKey, "mailx-cli/"+buildinfo.Get().Version), cfg, nil
+}
+
+// ---------------------------------------------------------------- login --
+
+func (a app) login(ctx context.Context, args []string) error {
+	fs := a.flags("login")
+	apiURL := fs.String("api-url", "", "MailX server address (default "+config.DefaultAPIURL+")")
+	if help, err := parse(fs, args); help || err != nil {
+		return err
+	}
+	if fs.NArg() > 0 {
+		return usageError("login takes no arguments; the key is asked for so it stays out of your shell history")
+	}
+	cfg, err := config.Load(a.env)
+	if err != nil {
+		return err
+	}
+	if *apiURL != "" {
+		u, err := url.Parse(*apiURL)
+		if err != nil || (u.Scheme != "https" && u.Scheme != "http") || u.Host == "" {
+			return usageError("--api-url must look like https://api.example.com")
+		}
+		cfg.APIURL = strings.TrimRight(*apiURL, "/")
+	}
+	key, err := a.readSecret("Paste your MailX API key: ")
+	if err != nil {
+		return err
+	}
+	key = strings.TrimSpace(key)
+	if key == "" {
+		return errors.New("no key entered")
+	}
+	c := client.New(cfg.APIURL, key, "mailx-cli/"+buildinfo.Get().Version)
+	_, err = c.ListEmails(ctx, 1, "")
+	readable := true
+	switch {
+	case client.IsStatus(err, http.StatusUnauthorized):
+		return errors.New("that key was not accepted. Check you copied all of it")
+	case client.IsStatus(err, http.StatusForbidden):
+		readable = false // the key works but cannot read emails
+	case err != nil:
+		return err
+	}
+	cfg.APIKey = key
+	path, err := config.Save(a.env, cfg)
+	if err != nil {
+		return err
+	}
+	fmt.Fprintf(a.stdout, "Signed in to %s. Key saved to %s (only you can read it).\n", cfg.APIURL, path)
+	if !readable {
+		fmt.Fprintln(a.stdout, "Note: this key cannot read emails, so `mailx logs` will not work with it.")
+	}
+	return nil
+}
+
+func (a app) logout(args []string) error {
+	if len(args) > 0 {
+		return usageError("logout takes no arguments")
+	}
+	path, err := config.Remove(a.env)
+	if err != nil {
+		return err
+	}
+	fmt.Fprintf(a.stdout, "Signed out. Removed %s.\n", path)
+	if a.env("MAILX_API_KEY") != "" {
+		fmt.Fprintln(a.stdout, "MAILX_API_KEY is still set in this shell.")
+	}
+	return nil
+}
+
+func (a app) whoami(ctx context.Context, args []string) error {
+	if len(args) > 0 {
+		return usageError("whoami takes no arguments")
+	}
+	c, cfg, err := a.client()
+	if err != nil {
+		return err
+	}
+	fmt.Fprintf(a.stdout, "Server: %s\nKey:    %s\n", cfg.APIURL, config.MaskKey(cfg.APIKey))
+	_, err = c.ListEmails(ctx, 1, "")
+	switch {
+	case err == nil:
+		fmt.Fprintln(a.stdout, "Status: signed in")
+	case client.IsStatus(err, http.StatusForbidden):
+		fmt.Fprintln(a.stdout, "Status: signed in (this key cannot read emails)")
+	default:
+		return err
+	}
+	return nil
+}
+
+// ----------------------------------------------------------------- send --
+
+// listFlag collects a repeatable, comma-separated flag (--to a,b --to c).
+type listFlag []string
+
+func (l *listFlag) String() string { return strings.Join(*l, ",") }
+func (l *listFlag) Set(v string) error {
+	for _, s := range strings.Split(v, ",") {
+		if s = strings.TrimSpace(s); s != "" {
+			*l = append(*l, s)
+		}
+	}
+	return nil
+}
+
+func (a app) send(ctx context.Context, args []string) error {
+	fs := a.flags("send")
+	var req client.SendRequest
+	var to, cc, bcc listFlag
+	fs.StringVar(&req.From, "from", "", "sender, on a verified domain (required)")
+	fs.Var(&to, "to", "recipient; repeat or separate with commas (required)")
+	fs.Var(&cc, "cc", "copy recipient")
+	fs.Var(&bcc, "bcc", "hidden copy recipient")
+	fs.StringVar(&req.ReplyTo, "reply-to", "", "reply-to address")
+	fs.StringVar(&req.Subject, "subject", "", "subject line")
+	fs.StringVar(&req.Text, "text", "", "plain text body")
+	fs.StringVar(&req.HTML, "html", "", "HTML body")
+	htmlFile := fs.String("html-file", "", "read the HTML body from this file")
+	if help, err := parse(fs, args); help || err != nil {
+		return err
+	}
+	if *htmlFile != "" {
+		if req.HTML != "" {
+			return usageError("use --html or --html-file, not both")
+		}
+		b, err := os.ReadFile(*htmlFile)
+		if err != nil {
+			return fmt.Errorf("read --html-file: %w", err)
+		}
+		req.HTML = string(b)
+	}
+	req.To, req.Cc, req.Bcc = to, cc, bcc
+	switch {
+	case req.From == "":
+		return usageError("--from is required")
+	case len(req.To) == 0:
+		return usageError("--to is required")
+	case req.Text == "" && req.HTML == "":
+		return usageError("add a body with --text, --html or --html-file")
+	}
+	c, _, err := a.client()
+	if err != nil {
+		return err
+	}
+	e, err := c.Send(ctx, req, client.NewIdempotencyKey())
+	if err != nil {
+		return err
+	}
+	fmt.Fprintf(a.stdout, "Queued %s to %s. Watch it with `mailx logs --follow`.\n", e.ID, strings.Join(req.To, ", "))
+	return nil
+}
+
+// ----------------------------------------------------------------- logs --
+
+func (a app) logs(ctx context.Context, args []string) error {
+	fs := a.flags("logs")
+	limit := fs.Int("limit", 20, "how many recent emails to show (1-100)")
+	follow := fs.Bool("follow", false, "keep watching for new delivery results")
+	fs.BoolVar(follow, "f", false, "same as --follow")
+	interval := fs.Duration("interval", 2*time.Second, "how often --follow checks")
+	if help, err := parse(fs, args); help || err != nil {
+		return err
+	}
+	if *limit < 1 || *limit > 100 {
+		return usageError("--limit must be between 1 and 100")
+	}
+	if *interval < 500*time.Millisecond {
+		return usageError("--interval must be at least 500ms")
+	}
+	c, _, err := a.client()
+	if err != nil {
+		return err
+	}
+	if *follow {
+		return a.follow(ctx, c, *interval)
+	}
+	page, err := c.ListEmails(ctx, *limit, "")
+	if err != nil {
+		return err
+	}
+	if len(page.Data) == 0 {
+		fmt.Fprintln(a.stdout, "No emails yet.")
+		return nil
+	}
+	tw := tabwriter.NewWriter(a.stdout, 0, 4, 2, ' ', 0)
+	fmt.Fprintln(tw, "SENT\tSTATUS\tTO\tSUBJECT\tID")
+	for _, e := range page.Data {
+		subject := e.Subject
+		if subject == "" && e.ContentDeleted {
+			subject = "(deleted after delivery)"
+		}
+		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\n", e.CreatedAt.Local().Format("Jan 02 15:04"), e.Status,
+			shorten(strings.Join(e.To, ", "), 32), shorten(subject, 40), e.ID)
+	}
+	return tw.Flush()
+}
+
+// followPages caps how far back one check reads, so a burst cannot make
+// the CLI page through the whole log.
+const followPages = 5
+
+func (a app) follow(ctx context.Context, c *client.Client, interval time.Duration) error {
+	// Start from now: remember the newest event and print only what comes after.
+	first, err := c.ListEvents(ctx, 1, "")
+	if err != nil {
+		return err
+	}
+	var markID string
+	var markAt time.Time
+	if len(first.Data) > 0 {
+		markID, markAt = first.Data[0].ID, first.Data[0].CreatedAt
+	}
+	fmt.Fprintln(a.stdout, "Watching for delivery results. Press Ctrl+C to stop.")
+	t := time.NewTicker(interval)
+	defer t.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return nil
+		case <-t.C:
+		}
+		fresh, complete, err := newEvents(ctx, c, markID, markAt)
+		switch {
+		case ctx.Err() != nil:
+			return nil
+		case client.IsStatus(err, http.StatusUnauthorized), client.IsStatus(err, http.StatusForbidden):
+			return err
+		case err != nil:
+			fmt.Fprintf(a.stderr, "mailx: %v (still watching)\n", err)
+			continue
+		}
+		if !complete {
+			fmt.Fprintln(a.stdout, "Many results arrived at once; some are not shown. Run `mailx logs` to see them.")
+		}
+		for i := len(fresh) - 1; i >= 0; i-- { // oldest first
+			e := fresh[i]
+			fmt.Fprintf(a.stdout, "%s  %-10s  %s\n", e.CreatedAt.Local().Format("15:04:05"), strings.TrimPrefix(e.Type, "email."), e.Data.EmailID)
+		}
+		if len(fresh) > 0 {
+			markID, markAt = fresh[0].ID, fresh[0].CreatedAt
+		}
+	}
+}
+
+// newEvents returns events newer than the mark, newest first. complete is
+// false when it stopped at the page cap before reaching the mark.
+func newEvents(ctx context.Context, c *client.Client, markID string, markAt time.Time) ([]client.Event, bool, error) {
+	var out []client.Event
+	cursor := ""
+	for range followPages {
+		page, err := c.ListEvents(ctx, 100, cursor)
+		if err != nil {
+			return nil, false, err
+		}
+		for _, e := range page.Data {
+			if markID != "" && (e.ID == markID || e.CreatedAt.Before(markAt)) {
+				return out, true, nil
+			}
+			out = append(out, e)
+		}
+		if page.NextCursor == nil || *page.NextCursor == "" {
+			return out, true, nil
+		}
+		cursor = *page.NextCursor
+	}
+	return out, false, nil
+}
+
+func shorten(s string, n int) string {
+	r := []rune(s)
+	if len(r) <= n {
+		return s
+	}
+	return string(r[:n-3]) + "..."
+}
+
+// -------------------------------------------------------------- domains --
+
+func (a app) domains(ctx context.Context, args []string) error {
+	if len(args) == 0 {
+		return usageError("use `mailx domains list`, `mailx domains add NAME` or `mailx domains verify NAME`")
+	}
+	sub, rest := args[0], args[1:]
+	c, _, err := a.client()
+	if err != nil {
+		return err
+	}
+	switch sub {
+	case "list", "ls":
+		if len(rest) > 0 {
+			return usageError("domains list takes no arguments")
+		}
+		ds, err := c.ListDomains(ctx)
+		if err != nil {
+			return err
+		}
+		if len(ds) == 0 {
+			fmt.Fprintln(a.stdout, "No domains yet. Add one with `mailx domains add example.com`.")
+			return nil
+		}
+		tw := tabwriter.NewWriter(a.stdout, 0, 4, 2, ' ', 0)
+		fmt.Fprintln(tw, "DOMAIN\tSTATE\tID")
+		for _, d := range ds {
+			fmt.Fprintf(tw, "%s\t%s\t%s\n", d.Name, d.OwnershipState, d.ID)
+		}
+		return tw.Flush()
+	case "add":
+		if len(rest) != 1 {
+			return usageError("usage: mailx domains add NAME")
+		}
+		d, err := c.AddDomain(ctx, rest[0])
+		if err != nil {
+			return err
+		}
+		fmt.Fprintf(a.stdout, "Added %s. Publish these DNS records, then run `mailx domains verify %s`:\n\n", d.Name, d.Name)
+		a.printRecords(d.Records)
+		return nil
+	case "verify":
+		if len(rest) != 1 {
+			return usageError("usage: mailx domains verify NAME")
+		}
+		d, err := a.findDomain(ctx, c, rest[0])
+		if err != nil {
+			return err
+		}
+		d, err = c.VerifyDomain(ctx, d.ID)
+		if err != nil {
+			return err
+		}
+		if d.VerifiedAt != nil {
+			fmt.Fprintf(a.stdout, "%s is verified. You can send from it now.\n", d.Name)
+			return nil
+		}
+		fmt.Fprintf(a.stdout, "%s is not verified yet (%s). DNS changes can take a while to show up. Check these records:\n\n", d.Name, d.OwnershipState)
+		a.printRecords(d.Records)
+		return nil
+	default:
+		return usageError(fmt.Sprintf("unknown domains command %q", sub))
+	}
+}
+
+func (a app) findDomain(ctx context.Context, c *client.Client, name string) (client.Domain, error) {
+	ds, err := c.ListDomains(ctx)
+	if err != nil {
+		return client.Domain{}, err
+	}
+	want := strings.TrimSuffix(strings.ToLower(strings.TrimSpace(name)), ".")
+	for _, d := range ds {
+		if d.Name == want || d.ID == name {
+			return d, nil
+		}
+	}
+	return client.Domain{}, fmt.Errorf("no domain named %s. Add it with `mailx domains add %s`", name, name)
+}
+
+func (a app) printRecords(rs []client.DNSRecord) {
+	if len(rs) == 0 {
+		fmt.Fprintln(a.stdout, "  (the server returned no records)")
+		return
+	}
+	tw := tabwriter.NewWriter(a.stdout, 0, 4, 2, ' ', 0)
+	fmt.Fprintln(tw, "  TYPE\tNAME\tVALUE")
+	for _, r := range rs {
+		fmt.Fprintf(tw, "  %s\t%s\t%s\n", r.Type, r.Name, r.Value)
+	}
+	_ = tw.Flush()
+}
+
+// ------------------------------------------------------------ terminal --
+
+// readSecretTerminal turns off echo with stty while the key is typed, so it
+// does not stay on screen. Without a terminal (a pipe) it just reads a line.
+func readSecretTerminal(prompt string, in *os.File, out io.Writer) (string, error) {
+	fmt.Fprint(out, prompt)
+	isTTY := false
+	if fi, err := in.Stat(); err == nil && fi.Mode()&os.ModeCharDevice != 0 {
+		cmd := exec.Command("stty", "-echo")
+		cmd.Stdin = in
+		isTTY = cmd.Run() == nil
+	}
+	if isTTY {
+		defer func() {
+			cmd := exec.Command("stty", "echo")
+			cmd.Stdin = in
+			_ = cmd.Run()
+			fmt.Fprintln(out)
+		}()
+	}
+	line, err := bufio.NewReader(in).ReadString('\n')
+	if err != nil && !(errors.Is(err, io.EOF) && line != "") {
+		if errors.Is(err, io.EOF) {
+			return "", errors.New("no key entered")
+		}
+		return "", err
+	}
+	return line, nil
+}
