@@ -4,7 +4,8 @@ import (
 	"fmt"
 	"os"
 
-	"github.com/Ferousco-dev/mailx/internal/api"
+	"github.com/Ferousco-dev/mailx/internal/api/feedbackapi"
+
 	"github.com/Ferousco-dev/mailx/internal/feedback"
 )
 
@@ -17,7 +18,7 @@ import (
 // disabled — no startup signal — so a deployment typo could leave complaint/
 // hard-bounce suppression inactive while the service reported healthy. That
 // is now a fatal startup error instead of a silent no-op.
-func LoadFeedbackConfig() (*api.FeedbackConfig, error) {
+func LoadFeedbackConfig() (*feedbackapi.FeedbackConfig, error) {
 	token := os.Getenv("MAILX_FEEDBACK_INGEST_TOKEN")
 	secret := os.Getenv("MAILX_FEEDBACK_CORRELATION_SECRET")
 	if token == "" && secret == "" {
@@ -30,5 +31,5 @@ func LoadFeedbackConfig() (*api.FeedbackConfig, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &api.FeedbackConfig{IngestToken: token, Correlator: c}, nil
+	return &feedbackapi.FeedbackConfig{IngestToken: token, Correlator: c}, nil
 }

@@ -6,6 +6,8 @@ import (
 	"net/http"
 	"time"
 
+	"github.com/Ferousco-dev/mailx/internal/api/feedbackapi"
+
 	"github.com/Ferousco-dev/mailx/internal/api/tracker"
 
 	"github.com/Ferousco-dev/mailx/internal/api/eventhooks"
@@ -40,7 +42,7 @@ type routeServices struct {
 	bimi      *bimi.Service
 	metrics   *observability.Metrics
 	abuse     *limits.AbuseControls
-	feedback  *feedbackHandler             // nil disables the ingestion route
+	feedback  *feedbackapi.FeedbackHandler // nil disables the ingestion route
 	track     *tracker.TrackHandler        // nil disables /track routes
 	humanAuth *humanauth.Service           // nil disables /v1/auth/* and /v1/orgs
 	billing   *subscriptions.BillingConfig // nil disables /v1/billing/*
@@ -262,7 +264,7 @@ func newMux(h *emailHandler, authSvc authService, readiness func() error, extras
 		// Deliberately NOT under /v1 and NOT authenticateMiddleware: this is the
 		// operator-only feedback ingestion boundary (see feedback_handler.go),
 		// not a tenant-facing route.
-		mux.HandleFunc("POST /internal/feedback", extras[0].feedback.handleIngest)
+		mux.HandleFunc("POST /internal/feedback", extras[0].feedback.HandleIngest)
 	}
 	if len(extras) > 0 && extras[0].track != nil {
 		mux.HandleFunc("GET /track/open/{token}", extras[0].track.HandleOpen)

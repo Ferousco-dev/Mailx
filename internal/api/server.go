@@ -8,6 +8,8 @@ import (
 	"net/http"
 	"time"
 
+	"github.com/Ferousco-dev/mailx/internal/api/feedbackapi"
+
 	"github.com/Ferousco-dev/mailx/internal/api/tracker"
 
 	"github.com/Ferousco-dev/mailx/internal/api/limits"
@@ -75,7 +77,7 @@ type Config struct {
 	Abuse *limits.AbuseControls
 	// Feedback configures the outbound feedback ingestion route (v0.32). Nil
 	// disables /internal/feedback entirely.
-	Feedback *FeedbackConfig
+	Feedback *feedbackapi.FeedbackConfig
 	// HumanAuth enables /v1/auth/* and /v1/orgs (v0.47 phase 1 human
 	// accounts/organizations). Nil disables those routes entirely; existing
 	// API-key-authenticated /v1 routes are unaffected either way.
@@ -151,9 +153,9 @@ func NewServer(cfg Config) (*Server, error) {
 	h.abuse = cfg.Abuse
 	h.trackingSecret = cfg.TrackingSecret
 	h.trackingBaseURL = cfg.TrackingBaseURL
-	var fbHandler *feedbackHandler
+	var fbHandler *feedbackapi.FeedbackHandler
 	if cfg.Feedback != nil {
-		fbHandler = &feedbackHandler{db: cfg.DB, correlator: cfg.Feedback.Correlator, ingestToken: cfg.Feedback.IngestToken, now: func() time.Time { return time.Now().UTC() }}
+		fbHandler = &feedbackapi.FeedbackHandler{DB: cfg.DB, Correlator: cfg.Feedback.Correlator, IngestToken: cfg.Feedback.IngestToken, Now: func() time.Time { return time.Now().UTC() }}
 	}
 	var trackH *tracker.TrackHandler
 	if len(cfg.TrackingSecret) > 0 {

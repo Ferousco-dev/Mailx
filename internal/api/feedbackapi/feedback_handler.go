@@ -1,4 +1,4 @@
-package api
+package feedbackapi
 
 import (
 	"crypto/subtle"
@@ -21,17 +21,17 @@ type FeedbackConfig struct {
 	Correlator  *feedback.Correlator
 }
 
-// feedbackHandler is the bounded feedback-ingestion boundary (v0.32): NOT a
+// FeedbackHandler is the bounded feedback-ingestion boundary (v0.32): NOT a
 // tenant-facing /v1 route, NOT general inbound email. It accepts exactly one
 // thing — feedback about a message MailX already sent — from an
 // operator-trusted caller (a bounce mailbox relay or provider webhook adapter
 // the operator runs; see docs/design/design-v0.32.md). Tenant is always resolved
 // server-side from the correlated message, never from the request.
-type feedbackHandler struct {
-	db          *database.DB
-	correlator  *feedback.Correlator
-	ingestToken string // constant-time compared; empty disables the route (see routes.go)
-	now         func() time.Time
+type FeedbackHandler struct {
+	DB          *database.DB
+	Correlator  *feedback.Correlator
+	IngestToken string // constant-time compared; empty disables the route (see routes.go)
+	Now         func() time.Time
 }
 
 type feedbackRequest struct {
@@ -43,8 +43,8 @@ type feedbackRequest struct {
 	ReceivedAt       *string `json:"received_at,omitempty"`
 }
 
-func (h *feedbackHandler) authenticate(r *http.Request) bool {
-	if h.ingestToken == "" {
+func (h *FeedbackHandler) authenticate(r *http.Request) bool {
+	if h.IngestToken == "" {
 		return false
 	}
 	raw := r.Header.Get("Authorization")
@@ -53,11 +53,11 @@ func (h *feedbackHandler) authenticate(r *http.Request) bool {
 		return false
 	}
 	got := []byte(strings.TrimPrefix(raw, prefix))
-	want := []byte(h.ingestToken)
+	want := []byte(h.IngestToken)
 	return len(got) == len(want) && subtle.ConstantTimeCompare(got, want) == 1
 }
 
-func (h *feedbackHandler) handleIngest(w http.ResponseWriter, r *http.Request) {
+func (h *FeedbackHandler) HandleIngest(w http.ResponseWriter, r *http.Request) {
 	if !h.authenticate(r) {
 		httpx.WriteError(w, r, httpx.NewError(httpx.ErrAuthentication, "invalid_ingest_token", "invalid or missing feedback ingestion credential"))
 		return
@@ -75,7 +75,7 @@ func (h *feedbackHandler) handleIngest(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	now := h.now
+	now := h.Now
 	if now == nil {
 		now = func() time.Time { return time.Now().UTC() }
 	}
@@ -120,7 +120,7 @@ func (h *feedbackHandler) handleIngest(w http.ResponseWriter, r *http.Request) {
 
 	processed := 0
 	for _, fb := range items {
-		if _, err := h.db.ProcessFeedback(r.Context(), messageID, fb); err != nil {
+		if _, err := h.DB.ProcessFeedback(r.Context(), messageID, fb); err != nil {
 			if errors.Is(err, database.ErrNotFound) || errors.Is(err, database.ErrRecipientNotFound) {
 				continue // this group didn't correlate to a real recipient; skip, not fatal
 			}
@@ -136,9 +136,9 @@ func (h *feedbackHandler) handleIngest(w http.ResponseWriter, r *http.Request) {
 // back to a bare message_id, which is safe here ONLY because this whole route
 // already requires the operator ingestion credential (see docs/design/design-v0.32.md
 // "Correlation" for why a public route could not make the same trade-off).
-func (h *feedbackHandler) resolveMessageID(req feedbackRequest) (string, bool) {
-	if req.CorrelationToken != "" && h.correlator != nil {
-		if id, ok := h.correlator.Verify(req.CorrelationToken); ok {
+func (h *FeedbackHandler) resolveMessageID(req feedbackRequest) (string, bool) {
+	if req.CorrelationToken != "" && h.Correlator != nil {
+		if id, ok := h.Correlator.Verify(req.CorrelationToken); ok {
 			return id, true
 		}
 		return "", false
