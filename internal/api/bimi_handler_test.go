@@ -7,6 +7,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Ferousco-dev/mailx/internal/api/senders"
+
 	"github.com/Ferousco-dev/mailx/internal/auth"
 	"github.com/Ferousco-dev/mailx/internal/bimi"
 	"github.com/Ferousco-dev/mailx/internal/database"
@@ -145,7 +147,7 @@ func TestBIMIHandleVerifyReadyEndToEnd(t *testing.T) {
 	if rec.Code != 200 {
 		t.Fatalf("status %d: %s", rec.Code, rec.Body.String())
 	}
-	var got bimiResource
+	var got senders.BIMIResource
 	if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
 		t.Fatal(err)
 	}

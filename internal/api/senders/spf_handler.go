@@ -1,4 +1,4 @@
-package api
+package senders
 
 import (
 	"context"
@@ -11,10 +11,10 @@ import (
 	"github.com/Ferousco-dev/mailx/internal/spf"
 )
 
-// spfHandler exposes SPF guidance and verification. SPF state is derived from
+// SPFHandler exposes SPF guidance and verification. SPF state is derived from
 // public DNS on demand and is never stored, so there is nothing to go stale.
 // Nothing here grants, changes or reads From-domain authorization or DKIM state.
-type spfHandler struct{ service *spf.Service }
+type SPFHandler struct{ Service *spf.Service }
 
 type spfRecordResource struct {
 	Action string `json:"action"`
@@ -28,7 +28,7 @@ type spfSendingResource struct {
 	RelayInclude string   `json:"relay_include,omitempty"`
 }
 
-type spfResource struct {
+type SPFResource struct {
 	DomainID    string             `json:"domain_id"`
 	Domain      string             `json:"domain"`
 	Mode        string             `json:"mode"`
@@ -42,8 +42,8 @@ type spfResource struct {
 	Unevaluated bool               `json:"unevaluated_mechanisms"`
 }
 
-func spfResourceFrom(id string, cfg spf.Config, res spf.Result) spfResource {
-	out := spfResource{
+func spfResourceFrom(id string, cfg spf.Config, res spf.Result) SPFResource {
+	out := SPFResource{
 		DomainID: id, Domain: res.Domain, Mode: string(res.Mode), Checked: res.Status != spf.StatusUnchecked &&
 			res.Status != spf.StatusSendingUnknown,
 		Status: string(res.Status), Reason: res.Reason, Published: res.Published, Warnings: res.Warnings,
@@ -60,7 +60,7 @@ func spfResourceFrom(id string, cfg spf.Config, res spf.Result) spfResource {
 	return out
 }
 
-func (h *spfHandler) fail(w http.ResponseWriter, r *http.Request, err error) {
+func (h *SPFHandler) fail(w http.ResponseWriter, r *http.Request, err error) {
 	switch {
 	case errors.Is(err, database.ErrNotFound):
 		// Another tenant's domain and a missing one are indistinguishable.
@@ -74,39 +74,39 @@ func (h *spfHandler) fail(w http.ResponseWriter, r *http.Request, err error) {
 	}
 }
 
-func (h *spfHandler) available(w http.ResponseWriter, r *http.Request) bool {
-	if h.service == nil {
+func (h *SPFHandler) available(w http.ResponseWriter, r *http.Request) bool {
+	if h.Service == nil {
 		httpx.WriteError(w, r, httpx.NewError(httpx.ErrTemporarilyUnavailable, "spf_not_configured", "SPF guidance is not configured on this server"))
 		return false
 	}
 	return true
 }
 
-// handleGet returns what to publish. It performs no DNS query.
-func (h *spfHandler) handleGet(w http.ResponseWriter, r *http.Request) {
+// HandleGet returns what to publish. It performs no DNS query.
+func (h *SPFHandler) HandleGet(w http.ResponseWriter, r *http.Request) {
 	if !h.available(w, r) {
 		return
 	}
 	id := r.PathValue("id")
-	res, err := h.service.Describe(r.Context(), httpx.TenantFromContext(r.Context()), id)
+	res, err := h.Service.Describe(r.Context(), httpx.TenantFromContext(r.Context()), id)
 	if err != nil {
 		h.fail(w, r, err)
 		return
 	}
-	httpx.WriteJSON(w, http.StatusOK, spfResourceFrom(id, h.service.Config(), res))
+	httpx.WriteJSON(w, http.StatusOK, spfResourceFrom(id, h.Service.Config(), res))
 }
 
-// handleVerify performs one bounded public TXT lookup and reports the result.
+// HandleVerify performs one bounded public TXT lookup and reports the result.
 // It changes no state.
-func (h *spfHandler) handleVerify(w http.ResponseWriter, r *http.Request) {
+func (h *SPFHandler) HandleVerify(w http.ResponseWriter, r *http.Request) {
 	if !h.available(w, r) {
 		return
 	}
 	id := r.PathValue("id")
-	res, err := h.service.Verify(r.Context(), httpx.TenantFromContext(r.Context()), id)
+	res, err := h.Service.Verify(r.Context(), httpx.TenantFromContext(r.Context()), id)
 	if err != nil {
 		h.fail(w, r, err)
 		return
 	}
-	httpx.WriteJSON(w, http.StatusOK, spfResourceFrom(id, h.service.Config(), res))
+	httpx.WriteJSON(w, http.StatusOK, spfResourceFrom(id, h.Service.Config(), res))
 }

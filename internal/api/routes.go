@@ -6,6 +6,8 @@ import (
 	"net/http"
 	"time"
 
+	"github.com/Ferousco-dev/mailx/internal/api/senders"
+
 	"github.com/Ferousco-dev/mailx/internal/api/blocklist"
 
 	"github.com/Ferousco-dev/mailx/internal/api/docs"
@@ -74,21 +76,21 @@ func newMux(h *emailHandler, authSvc authService, readiness func() error, extras
 	if len(extras) > 0 && extras[0].dkim != nil {
 		h.dkim = extras[0].dkim
 	}
-	dkimHandler := &dkimHandler{service: h.dkim}
+	dkimHandler := &senders.DKIMHandler{Service: h.dkim}
 	suppressions := &blocklist.SuppressionHandler{DB: h.db}
 	if len(extras) > 0 {
 		suppressions.Metrics = extras[0].metrics
 	}
-	spfHandler := &spfHandler{}
-	dmarcHandler := &dmarcHandler{}
-	bimiHandler := &bimiHandler{}
+	spfHandler := &senders.SPFHandler{}
+	dmarcHandler := &senders.DMARCHandler{}
+	bimiHandler := &senders.BIMIHandler{}
 	if len(extras) > 0 {
-		spfHandler.service = extras[0].spf
-		dmarcHandler.service = extras[0].dmarc
-		bimiHandler.service = extras[0].bimi
+		spfHandler.Service = extras[0].spf
+		dmarcHandler.Service = extras[0].dmarc
+		bimiHandler.Service = extras[0].bimi
 	}
-	domains := newDomainHandler(domainService)
-	domains.db = h.db
+	domains := senders.NewDomainHandler(domainService)
+	domains.DB = h.db
 	webhooks := &eventhooks.WebhookHandler{Service: webhookService, DB: h.db}
 
 	v1 := http.NewServeMux()
@@ -96,20 +98,20 @@ func newMux(h *emailHandler, authSvc authService, readiness func() error, extras
 	v1.HandleFunc("POST /v1/emails/batch", requireScope(auth.ScopeEmailsSend)(h.handleSendBatch))
 	v1.HandleFunc("GET /v1/emails/{id}", requireScope(auth.ScopeEmailsRead)(h.handleGet))
 	v1.HandleFunc("GET /v1/emails", requireScope(auth.ScopeEmailsRead)(h.handleList))
-	v1.HandleFunc("POST /v1/domains", requireScope(auth.ScopeDomainsWrite)(domains.handleCreate))
-	v1.HandleFunc("GET /v1/domains/{id}", requireScope(auth.ScopeDomainsRead)(domains.handleGet))
-	v1.HandleFunc("GET /v1/domains", requireScope(auth.ScopeDomainsRead)(domains.handleList))
-	v1.HandleFunc("POST /v1/domains/{id}/verify", requireScope(auth.ScopeDomainsWrite)(domains.handleVerify))
-	v1.HandleFunc("DELETE /v1/domains/{id}", requireScope(auth.ScopeDomainsWrite)(domains.handleDelete))
-	v1.HandleFunc("GET /v1/domains/{id}/dkim", requireScope(auth.ScopeDomainsRead)(dkimHandler.handleStatus))
-	v1.HandleFunc("POST /v1/domains/{id}/dkim", requireScope(auth.ScopeDomainsWrite)(dkimHandler.handleCreate))
-	v1.HandleFunc("POST /v1/domains/{id}/dkim/verify", requireScope(auth.ScopeDomainsWrite)(dkimHandler.handleVerify))
-	v1.HandleFunc("GET /v1/domains/{id}/spf", requireScope(auth.ScopeDomainsRead)(spfHandler.handleGet))
-	v1.HandleFunc("POST /v1/domains/{id}/spf/verify", requireScope(auth.ScopeDomainsWrite)(spfHandler.handleVerify))
-	v1.HandleFunc("GET /v1/domains/{id}/dmarc", requireScope(auth.ScopeDomainsRead)(dmarcHandler.handleGet))
-	v1.HandleFunc("POST /v1/domains/{id}/dmarc/verify", requireScope(auth.ScopeDomainsWrite)(dmarcHandler.handleVerify))
-	v1.HandleFunc("GET /v1/domains/{id}/bimi", requireScope(auth.ScopeDomainsRead)(bimiHandler.handleGet))
-	v1.HandleFunc("POST /v1/domains/{id}/bimi/verify", requireScope(auth.ScopeDomainsWrite)(bimiHandler.handleVerify))
+	v1.HandleFunc("POST /v1/domains", requireScope(auth.ScopeDomainsWrite)(domains.HandleCreate))
+	v1.HandleFunc("GET /v1/domains/{id}", requireScope(auth.ScopeDomainsRead)(domains.HandleGet))
+	v1.HandleFunc("GET /v1/domains", requireScope(auth.ScopeDomainsRead)(domains.HandleList))
+	v1.HandleFunc("POST /v1/domains/{id}/verify", requireScope(auth.ScopeDomainsWrite)(domains.HandleVerify))
+	v1.HandleFunc("DELETE /v1/domains/{id}", requireScope(auth.ScopeDomainsWrite)(domains.HandleDelete))
+	v1.HandleFunc("GET /v1/domains/{id}/dkim", requireScope(auth.ScopeDomainsRead)(dkimHandler.HandleStatus))
+	v1.HandleFunc("POST /v1/domains/{id}/dkim", requireScope(auth.ScopeDomainsWrite)(dkimHandler.HandleCreate))
+	v1.HandleFunc("POST /v1/domains/{id}/dkim/verify", requireScope(auth.ScopeDomainsWrite)(dkimHandler.HandleVerify))
+	v1.HandleFunc("GET /v1/domains/{id}/spf", requireScope(auth.ScopeDomainsRead)(spfHandler.HandleGet))
+	v1.HandleFunc("POST /v1/domains/{id}/spf/verify", requireScope(auth.ScopeDomainsWrite)(spfHandler.HandleVerify))
+	v1.HandleFunc("GET /v1/domains/{id}/dmarc", requireScope(auth.ScopeDomainsRead)(dmarcHandler.HandleGet))
+	v1.HandleFunc("POST /v1/domains/{id}/dmarc/verify", requireScope(auth.ScopeDomainsWrite)(dmarcHandler.HandleVerify))
+	v1.HandleFunc("GET /v1/domains/{id}/bimi", requireScope(auth.ScopeDomainsRead)(bimiHandler.HandleGet))
+	v1.HandleFunc("POST /v1/domains/{id}/bimi/verify", requireScope(auth.ScopeDomainsWrite)(bimiHandler.HandleVerify))
 	broadcasts := &broadcastHandler{db: h.db, now: func() time.Time { return time.Now().UTC() }}
 	v1.HandleFunc("POST /v1/broadcasts", requireScope(auth.ScopeBroadcastsWrite)(broadcasts.handleCreate))
 	v1.HandleFunc("GET /v1/broadcasts", requireScope(auth.ScopeBroadcastsRead)(broadcasts.handleList))

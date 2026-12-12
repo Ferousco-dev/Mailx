@@ -1,4 +1,4 @@
-package api
+package senders
 
 import (
 	"errors"
@@ -11,10 +11,10 @@ import (
 	"github.com/Ferousco-dev/mailx/internal/dkim"
 )
 
-// dkimHandler exposes tenant-scoped DKIM key management. It never returns
+// DKIMHandler exposes tenant-scoped DKIM key management. It never returns
 // private key material, in any response, ever: the service does not hand it
 // out, and the resource types below have no field that could carry it.
-type dkimHandler struct{ service *dkim.Service }
+type DKIMHandler struct{ Service *dkim.Service }
 
 type dkimDNS struct {
 	Type        string   `json:"type"`
@@ -75,7 +75,7 @@ func statusResource(dom database.Domain, keys []database.DKIMKey) dkimStatusReso
 
 // fail maps service errors to API errors. Another tenant's domain and a missing
 // one are indistinguishable (404).
-func (h *dkimHandler) fail(w http.ResponseWriter, r *http.Request, err error) {
+func (h *DKIMHandler) fail(w http.ResponseWriter, r *http.Request, err error) {
 	switch {
 	case errors.Is(err, database.ErrNotFound):
 		httpx.WriteError(w, r, httpx.NewError(httpx.ErrNotFoundType, "domain_not_found", "no domain found with that id"))
@@ -90,19 +90,19 @@ func (h *dkimHandler) fail(w http.ResponseWriter, r *http.Request, err error) {
 	}
 }
 
-func (h *dkimHandler) available(w http.ResponseWriter, r *http.Request) bool {
-	if h.service == nil {
+func (h *DKIMHandler) available(w http.ResponseWriter, r *http.Request) bool {
+	if h.Service == nil {
 		httpx.WriteError(w, r, httpx.NewError(httpx.ErrTemporarilyUnavailable, "dkim_not_configured", "DKIM is not configured on this server"))
 		return false
 	}
 	return true
 }
 
-func (h *dkimHandler) handleStatus(w http.ResponseWriter, r *http.Request) {
+func (h *DKIMHandler) HandleStatus(w http.ResponseWriter, r *http.Request) {
 	if !h.available(w, r) {
 		return
 	}
-	dom, keys, err := h.service.Keys(r.Context(), httpx.TenantFromContext(r.Context()), r.PathValue("id"))
+	dom, keys, err := h.Service.Keys(r.Context(), httpx.TenantFromContext(r.Context()), r.PathValue("id"))
 	if err != nil {
 		h.fail(w, r, err)
 		return
@@ -110,16 +110,16 @@ func (h *dkimHandler) handleStatus(w http.ResponseWriter, r *http.Request) {
 	httpx.WriteJSON(w, http.StatusOK, statusResource(dom, keys))
 }
 
-func (h *dkimHandler) handleCreate(w http.ResponseWriter, r *http.Request) {
+func (h *DKIMHandler) HandleCreate(w http.ResponseWriter, r *http.Request) {
 	if !h.available(w, r) {
 		return
 	}
 	tenantID := httpx.TenantFromContext(r.Context())
-	if _, _, err := h.service.CreateKey(r.Context(), tenantID, r.PathValue("id")); err != nil {
+	if _, _, err := h.Service.CreateKey(r.Context(), tenantID, r.PathValue("id")); err != nil {
 		h.fail(w, r, err)
 		return
 	}
-	dom, keys, err := h.service.Keys(r.Context(), tenantID, r.PathValue("id"))
+	dom, keys, err := h.Service.Keys(r.Context(), tenantID, r.PathValue("id"))
 	if err != nil {
 		h.fail(w, r, err)
 		return
@@ -127,16 +127,16 @@ func (h *dkimHandler) handleCreate(w http.ResponseWriter, r *http.Request) {
 	httpx.WriteJSON(w, http.StatusCreated, statusResource(dom, keys))
 }
 
-func (h *dkimHandler) handleVerify(w http.ResponseWriter, r *http.Request) {
+func (h *DKIMHandler) HandleVerify(w http.ResponseWriter, r *http.Request) {
 	if !h.available(w, r) {
 		return
 	}
 	tenantID := httpx.TenantFromContext(r.Context())
-	_, published, err := h.service.VerifyPending(r.Context(), tenantID, r.PathValue("id"))
+	_, published, err := h.Service.VerifyPending(r.Context(), tenantID, r.PathValue("id"))
 	if errors.Is(err, database.ErrNotFound) {
 		// Distinguish "no such domain" from "no pending key" without leaking
 		// other tenants' domains: the domain lookup is tenant-scoped.
-		_, _, kerr := h.service.Keys(r.Context(), tenantID, r.PathValue("id"))
+		_, _, kerr := h.Service.Keys(r.Context(), tenantID, r.PathValue("id"))
 		switch {
 		case kerr == nil:
 			httpx.WriteError(w, r, httpx.NewError(httpx.ErrConflictType, "dkim_no_pending_key", "there is no pending DKIM key to verify; create one first"))
@@ -151,7 +151,7 @@ func (h *dkimHandler) handleVerify(w http.ResponseWriter, r *http.Request) {
 		h.fail(w, r, err)
 		return
 	}
-	dom, keys, err := h.service.Keys(r.Context(), tenantID, r.PathValue("id"))
+	dom, keys, err := h.Service.Keys(r.Context(), tenantID, r.PathValue("id"))
 	if err != nil {
 		h.fail(w, r, err)
 		return

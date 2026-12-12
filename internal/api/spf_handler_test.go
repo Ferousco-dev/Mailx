@@ -10,6 +10,8 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/Ferousco-dev/mailx/internal/api/senders"
+
 	"github.com/Ferousco-dev/mailx/internal/database"
 	"github.com/Ferousco-dev/mailx/internal/spf"
 )
@@ -33,9 +35,9 @@ func directSPF() spf.Config {
 
 func decodeSPF(t *testing.T, rec interface {
 	Bytes() []byte
-}) spfResource {
+}) senders.SPFResource {
 	t.Helper()
-	var out spfResource
+	var out senders.SPFResource
 	if err := json.Unmarshal(rec.Bytes(), &out); err != nil {
 		t.Fatal(err)
 	}

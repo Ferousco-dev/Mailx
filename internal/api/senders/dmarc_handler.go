@@ -1,4 +1,4 @@
-package api
+package senders
 
 import (
 	"context"
@@ -11,11 +11,11 @@ import (
 	"github.com/Ferousco-dev/mailx/internal/dmarc"
 )
 
-// dmarcHandler exposes sender-side DMARC readiness. It is derived from public
+// DMARCHandler exposes sender-side DMARC readiness. It is derived from public
 // DNS and MailX's own DKIM/SPF facts on demand and stores nothing. It never
 // grants ownership, changes DKIM or SPF, blocks sending, or reports a receiver's
 // DMARC result (receiver_result is always "not_observed").
-type dmarcHandler struct{ service *dmarc.Service }
+type DMARCHandler struct{ Service *dmarc.Service }
 
 type dmarcPathResource struct {
 	Identity string `json:"identity"`
@@ -38,7 +38,7 @@ type dmarcDNSResource struct {
 	Published       string `json:"published_record,omitempty"`
 }
 
-type dmarcResource struct {
+type DMARCResource struct {
 	DomainID       string            `json:"domain_id"`
 	Domain         string            `json:"domain"`
 	OrgDomain      string            `json:"organizational_domain,omitempty"`
@@ -64,8 +64,8 @@ func mode(m dmarc.Mode) string {
 	return "relaxed"
 }
 
-func dmarcResourceFrom(id string, r dmarc.Result) dmarcResource {
-	out := dmarcResource{
+func dmarcResourceFrom(id string, r dmarc.Result) DMARCResource {
+	out := DMARCResource{
 		DomainID: id, Domain: r.Domain, OrgDomain: r.OrgDomain, Mode: r.Mode, Checked: r.Checked, Readiness: r.Readiness,
 		ReceiverResult: "not_observed",
 		DNS: dmarcDNSResource{Status: string(r.DNS.Status), Reason: r.DNS.Reason, Source: r.DNS.Source, RecordName: r.DNS.RecordName,
@@ -80,7 +80,7 @@ func dmarcResourceFrom(id string, r dmarc.Result) dmarcResource {
 	return out
 }
 
-func (h *dmarcHandler) fail(w http.ResponseWriter, r *http.Request, err error) {
+func (h *DMARCHandler) fail(w http.ResponseWriter, r *http.Request, err error) {
 	switch {
 	case errors.Is(err, database.ErrNotFound):
 		httpx.WriteError(w, r, httpx.NewError(httpx.ErrNotFoundType, "domain_not_found", "no domain found with that id"))
@@ -93,21 +93,21 @@ func (h *dmarcHandler) fail(w http.ResponseWriter, r *http.Request, err error) {
 	}
 }
 
-func (h *dmarcHandler) available(w http.ResponseWriter, r *http.Request) bool {
-	if h.service == nil {
+func (h *DMARCHandler) available(w http.ResponseWriter, r *http.Request) bool {
+	if h.Service == nil {
 		httpx.WriteError(w, r, httpx.NewError(httpx.ErrTemporarilyUnavailable, "dmarc_not_configured", "DMARC guidance is not configured on this server"))
 		return false
 	}
 	return true
 }
 
-// handleGet returns the recommendation and identity model with NO DNS query.
-func (h *dmarcHandler) handleGet(w http.ResponseWriter, r *http.Request) {
+// HandleGet returns the recommendation and identity model with NO DNS query.
+func (h *DMARCHandler) HandleGet(w http.ResponseWriter, r *http.Request) {
 	if !h.available(w, r) {
 		return
 	}
 	id := r.PathValue("id")
-	res, err := h.service.Describe(r.Context(), httpx.TenantFromContext(r.Context()), id)
+	res, err := h.Service.Describe(r.Context(), httpx.TenantFromContext(r.Context()), id)
 	if err != nil {
 		h.fail(w, r, err)
 		return
@@ -115,13 +115,13 @@ func (h *dmarcHandler) handleGet(w http.ResponseWriter, r *http.Request) {
 	httpx.WriteJSON(w, http.StatusOK, dmarcResourceFrom(id, res))
 }
 
-// handleVerify inspects public DNS (bounded) and reports readiness. It changes no state.
-func (h *dmarcHandler) handleVerify(w http.ResponseWriter, r *http.Request) {
+// HandleVerify inspects public DNS (bounded) and reports readiness. It changes no state.
+func (h *DMARCHandler) HandleVerify(w http.ResponseWriter, r *http.Request) {
 	if !h.available(w, r) {
 		return
 	}
 	id := r.PathValue("id")
-	res, err := h.service.Verify(r.Context(), httpx.TenantFromContext(r.Context()), id)
+	res, err := h.Service.Verify(r.Context(), httpx.TenantFromContext(r.Context()), id)
 	if err != nil {
 		h.fail(w, r, err)
 		return

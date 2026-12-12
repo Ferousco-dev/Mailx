@@ -1,4 +1,4 @@
-package api
+package senders
 
 import (
 	"encoding/base64"
@@ -20,10 +20,10 @@ import (
 
 type domainHandler struct {
 	service *maildomain.Service
-	db      *database.DB // for the plan domain cap; nil skips it
+	DB      *database.DB // for the plan domain cap; nil skips it
 }
 
-func newDomainHandler(service *maildomain.Service) *domainHandler {
+func NewDomainHandler(service *maildomain.Service) *domainHandler {
 	return &domainHandler{service: service}
 }
 
@@ -37,7 +37,7 @@ type dnsRecord struct {
 	Value string `json:"value"`
 }
 
-type domainResource struct {
+type DomainResource struct {
 	ID             string      `json:"id"`
 	Name           string      `json:"name"`
 	OwnershipState string      `json:"ownership_state"`
@@ -47,20 +47,20 @@ type domainResource struct {
 	LastCheckedAt  *time.Time  `json:"last_checked_at,omitempty"`
 }
 
-type domainList struct {
-	Data       []domainResource `json:"data"`
+type DomainList struct {
+	Data       []DomainResource `json:"data"`
 	NextCursor *string          `json:"next_cursor"`
 }
 
-func domainFromRow(d database.Domain) domainResource {
-	return domainResource{
+func domainFromRow(d database.Domain) DomainResource {
+	return DomainResource{
 		ID: d.ID, Name: d.Name, OwnershipState: string(d.VerificationStatus),
 		Records:   []dnsRecord{{Type: "TXT", Name: maildomain.RecordName(d.Name), Value: maildomain.RecordValue(d.VerificationToken)}},
 		CreatedAt: d.CreatedAt, VerifiedAt: d.VerifiedAt, LastCheckedAt: d.LastCheckedAt,
 	}
 }
 
-func (h *domainHandler) handleCreate(w http.ResponseWriter, r *http.Request) {
+func (h *domainHandler) HandleCreate(w http.ResponseWriter, r *http.Request) {
 	if !httpx.AcceptsJSONContentType(r.Header.Get("Content-Type")) {
 		httpx.WriteError(w, r, httpx.NewError(httpx.ErrUnsupportedMediaType, "unsupported_media_type", "Content-Type must be application/json"))
 		return
@@ -72,8 +72,8 @@ func (h *domainHandler) handleCreate(w http.ResponseWriter, r *http.Request) {
 		httpx.WriteError(w, r, httpx.NewError(httpx.ErrInvalidRequest, "malformed_json", "request body is not valid JSON"))
 		return
 	}
-	if h.db != nil {
-		if err := h.db.CheckDomainLimit(r.Context(), httpx.TenantFromContext(r.Context())); err != nil {
+	if h.DB != nil {
+		if err := h.DB.CheckDomainLimit(r.Context(), httpx.TenantFromContext(r.Context())); err != nil {
 			if aerr := subscriptions.PlanLimitAPIError(err, false); aerr != nil {
 				httpx.WriteError(w, r, aerr)
 				return
@@ -95,7 +95,7 @@ func (h *domainHandler) handleCreate(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-func (h *domainHandler) handleGet(w http.ResponseWriter, r *http.Request) {
+func (h *domainHandler) HandleGet(w http.ResponseWriter, r *http.Request) {
 	d, err := h.service.Get(r.Context(), httpx.TenantFromContext(r.Context()), r.PathValue("id"))
 	if errors.Is(err, database.ErrNotFound) {
 		httpx.WriteError(w, r, httpx.NewError(httpx.ErrNotFoundType, "domain_not_found", "no domain found with that id"))
@@ -108,7 +108,7 @@ func (h *domainHandler) handleGet(w http.ResponseWriter, r *http.Request) {
 	httpx.WriteJSON(w, http.StatusOK, domainFromRow(d))
 }
 
-func (h *domainHandler) handleList(w http.ResponseWriter, r *http.Request) {
+func (h *domainHandler) HandleList(w http.ResponseWriter, r *http.Request) {
 	limit := httpx.DefaultLimit
 	if raw := r.URL.Query().Get("limit"); raw != "" {
 		n, err := strconv.Atoi(raw)
@@ -132,7 +132,7 @@ func (h *domainHandler) handleList(w http.ResponseWriter, r *http.Request) {
 		httpx.WriteError(w, r, httpx.NewError(httpx.ErrInternal, "internal_error", "failed to list domains"))
 		return
 	}
-	resp := domainList{Data: make([]domainResource, 0, min(len(rows), limit))}
+	resp := DomainList{Data: make([]DomainResource, 0, min(len(rows), limit))}
 	for _, row := range rows[:min(len(rows), limit)] {
 		resp.Data = append(resp.Data, domainFromRow(row))
 	}
@@ -144,7 +144,7 @@ func (h *domainHandler) handleList(w http.ResponseWriter, r *http.Request) {
 	httpx.WriteJSON(w, http.StatusOK, resp)
 }
 
-func (h *domainHandler) handleVerify(w http.ResponseWriter, r *http.Request) {
+func (h *domainHandler) HandleVerify(w http.ResponseWriter, r *http.Request) {
 	d, err := h.service.Verify(r.Context(), httpx.TenantFromContext(r.Context()), r.PathValue("id"))
 	switch {
 	case errors.Is(err, database.ErrNotFound):
@@ -160,7 +160,7 @@ func (h *domainHandler) handleVerify(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-func (h *domainHandler) handleDelete(w http.ResponseWriter, r *http.Request) {
+func (h *domainHandler) HandleDelete(w http.ResponseWriter, r *http.Request) {
 	err := h.service.Delete(r.Context(), httpx.TenantFromContext(r.Context()), r.PathValue("id"))
 	if errors.Is(err, database.ErrNotFound) {
 		httpx.WriteError(w, r, httpx.NewError(httpx.ErrNotFoundType, "domain_not_found", "no domain found with that id"))

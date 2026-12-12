@@ -1,4 +1,4 @@
-package api
+package senders
 
 import (
 	"context"
@@ -11,13 +11,13 @@ import (
 	"github.com/Ferousco-dev/mailx/internal/database"
 )
 
-// bimiHandler exposes sender-side BIMI readiness. It is derived from public
+// BIMIHandler exposes sender-side BIMI readiness. It is derived from public
 // DNS, MailX's own DMARC readiness, and (only when requested) a fetched
 // logo/certificate, and stores nothing. It never grants ownership, changes
 // DMARC/DKIM/SPF, blocks sending, or claims that any mailbox provider will
 // actually display the logo — every response's disclaimer field says so
 // explicitly.
-type bimiHandler struct{ service *bimi.Service }
+type BIMIHandler struct{ Service *bimi.Service }
 
 type bimiDNSResource struct {
 	Status     string `json:"status"`
@@ -53,7 +53,7 @@ type bimiCertResource struct {
 	CurrentlyValid bool   `json:"currently_valid,omitempty"`
 }
 
-type bimiResource struct {
+type BIMIResource struct {
 	DomainID    string            `json:"domain_id"`
 	Domain      string            `json:"domain"`
 	Selector    string            `json:"selector"`
@@ -65,8 +65,8 @@ type bimiResource struct {
 	Disclaimer  string            `json:"disclaimer"`
 }
 
-func bimiResourceFrom(id string, r bimi.Result) bimiResource {
-	return bimiResource{
+func bimiResourceFrom(id string, r bimi.Result) BIMIResource {
+	return BIMIResource{
 		DomainID: id, Domain: r.Domain, Selector: r.Selector, Readiness: r.Readiness,
 		DNS: bimiDNSResource{
 			Status: string(r.DNS.Status), Reason: r.DNS.Reason, Source: r.DNS.Source, RecordName: r.DNS.RecordName,
@@ -82,7 +82,7 @@ func bimiResourceFrom(id string, r bimi.Result) bimiResource {
 	}
 }
 
-func (h *bimiHandler) fail(w http.ResponseWriter, r *http.Request, err error) {
+func (h *BIMIHandler) fail(w http.ResponseWriter, r *http.Request, err error) {
 	switch {
 	case errors.Is(err, database.ErrNotFound):
 		httpx.WriteError(w, r, httpx.NewError(httpx.ErrNotFoundType, "domain_not_found", "no domain found with that id"))
@@ -95,21 +95,21 @@ func (h *bimiHandler) fail(w http.ResponseWriter, r *http.Request, err error) {
 	}
 }
 
-func (h *bimiHandler) available(w http.ResponseWriter, r *http.Request) bool {
-	if h.service == nil {
+func (h *BIMIHandler) available(w http.ResponseWriter, r *http.Request) bool {
+	if h.Service == nil {
 		httpx.WriteError(w, r, httpx.NewError(httpx.ErrTemporarilyUnavailable, "bimi_not_configured", "BIMI guidance is not configured on this server"))
 		return false
 	}
 	return true
 }
 
-// handleGet returns the identity model with NO DNS query.
-func (h *bimiHandler) handleGet(w http.ResponseWriter, r *http.Request) {
+// HandleGet returns the identity model with NO DNS query.
+func (h *BIMIHandler) HandleGet(w http.ResponseWriter, r *http.Request) {
 	if !h.available(w, r) {
 		return
 	}
 	id := r.PathValue("id")
-	res, err := h.service.Describe(r.Context(), httpx.TenantFromContext(r.Context()), id)
+	res, err := h.Service.Describe(r.Context(), httpx.TenantFromContext(r.Context()), id)
 	if err != nil {
 		h.fail(w, r, err)
 		return
@@ -117,18 +117,18 @@ func (h *bimiHandler) handleGet(w http.ResponseWriter, r *http.Request) {
 	httpx.WriteJSON(w, http.StatusOK, bimiResourceFrom(id, res))
 }
 
-// handleVerify inspects public DNS (bounded) and reports readiness. Pass
+// HandleVerify inspects public DNS (bounded) and reports readiness. Pass
 // ?validate_assets=true to also fetch and structurally validate the
 // referenced logo (and certificate, if published) — this adds up to two
 // bounded outbound HTTPS fetches, so it is opt-in rather than the default.
 // It changes no state.
-func (h *bimiHandler) handleVerify(w http.ResponseWriter, r *http.Request) {
+func (h *BIMIHandler) HandleVerify(w http.ResponseWriter, r *http.Request) {
 	if !h.available(w, r) {
 		return
 	}
 	id := r.PathValue("id")
 	fetchAssets := r.URL.Query().Get("validate_assets") == "true"
-	res, err := h.service.Verify(r.Context(), httpx.TenantFromContext(r.Context()), id, fetchAssets)
+	res, err := h.Service.Verify(r.Context(), httpx.TenantFromContext(r.Context()), id, fetchAssets)
 	if err != nil {
 		h.fail(w, r, err)
 		return
