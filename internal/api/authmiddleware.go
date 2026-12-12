@@ -93,9 +93,18 @@ var errMissingAuth = errors.New("api: missing or malformed authorization")
 // distinct from every 401 case above — see the package doc's 401-vs-403
 // split.
 func requireScope(scope auth.Scope) func(http.HandlerFunc) http.HandlerFunc {
+	return requireAnyScope(scope)
+}
+
+// requireAnyScope passes when the key holds at least one of scopes.
+func requireAnyScope(scopes ...auth.Scope) func(http.HandlerFunc) http.HandlerFunc {
 	return func(next http.HandlerFunc) http.HandlerFunc {
 		return func(w http.ResponseWriter, r *http.Request) {
-			if !httpx.HasScope(r.Context(), string(scope)) {
+			allowed := false
+			for _, s := range scopes {
+				allowed = allowed || httpx.HasScope(r.Context(), string(s))
+			}
+			if !allowed {
 				httpx.WriteError(w, r, httpx.NewError(httpx.ErrForbidden, "insufficient_scope", "this API key does not have the required scope"))
 				return
 			}

@@ -261,3 +261,30 @@ func mustStore(t *testing.T) *storage.FileStore {
 	}
 	return s
 }
+
+// The event log is the delivery receipt (DEC-256), so a key that can read
+// emails can read it too; webhooks:read still works; a key with neither
+// is refused.
+func TestEventLogAllowsEmailsReadOrWebhooksRead(t *testing.T) {
+	db := newTestDB(t)
+	tenant := newTestTenant(t, db)
+	authSvc := auth.NewService(db, nil)
+	mux := newMux(emails.NewEmailHandler(db, mustStore(t)), authSvc, func() error { return nil })
+	for _, tc := range []struct {
+		scope auth.Scope
+		want  int
+	}{
+		{auth.ScopeEmailsRead, http.StatusOK},
+		{auth.ScopeWebhooksRead, http.StatusOK},
+		{auth.ScopeEmailsSend, http.StatusForbidden},
+	} {
+		gen, _, err := authSvc.Create(context.Background(), tenant.ID, "events-"+string(tc.scope), []string{string(tc.scope)}, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		rec := rawRequest(t, mux, "GET", "/v1/events", map[string]string{"Authorization": "Bearer " + gen.Raw})
+		if rec.Code != tc.want {
+			t.Errorf("%s key: GET /v1/events = %d, want %d: %s", tc.scope, rec.Code, tc.want, rec.Body.String())
+		}
+	}
+}
