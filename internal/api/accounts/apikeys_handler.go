@@ -1,4 +1,4 @@
-package api
+package accounts
 
 import (
 	"context"
@@ -17,23 +17,23 @@ import (
 	"github.com/Ferousco-dev/mailx/internal/ratelimit"
 )
 
-// apiKeyManager is the subset of *auth.Service the org API-key routes need.
+// APIKeyManager is the subset of *auth.Service the org API-key routes need.
 // These routes call the SAME Create/Rotate/Revoke/List the CLI
 // (cmd/mailx/apikeys.go) uses, so key generation, hashing, and storage exist
 // in exactly one place (DEC-245).
-type apiKeyManager interface {
+type APIKeyManager interface {
 	Create(ctx context.Context, tenantID, name string, scopes []string, ttl *time.Duration) (auth.Generated, database.APIKey, error)
 	Rotate(ctx context.Context, keyID string, grace time.Duration) (auth.Generated, database.APIKey, error)
 	Revoke(ctx context.Context, keyID string) error
 	List(ctx context.Context, tenantID string) ([]database.APIKey, error)
 }
 
-// orgAPIKeyHandler serves /v1/orgs/{id}/api-keys: human-JWT authenticated,
+// OrgAPIKeyHandler serves /v1/orgs/{id}/api-keys: human-JWT authenticated,
 // authorized with dashboardHandler.orgAccess (member for list, owner for
 // create/rotate/revoke — DEC-228 posture). The org is the tenant (DEC-205).
-type orgAPIKeyHandler struct {
-	dash *dashboardHandler
-	keys apiKeyManager
+type OrgAPIKeyHandler struct {
+	Dash *DashboardHandler
+	Keys APIKeyManager
 }
 
 const maxAPIKeyNameLen = 200
@@ -88,8 +88,8 @@ type createAPIKeyBody struct {
 	Scopes []string `json:"scopes"`
 }
 
-func (h *orgAPIKeyHandler) handleCreate(w http.ResponseWriter, r *http.Request) {
-	_, tenantID, ok := h.dash.orgAccess(w, r, true)
+func (h *OrgAPIKeyHandler) HandleCreate(w http.ResponseWriter, r *http.Request) {
+	_, tenantID, ok := h.Dash.orgAccess(w, r, true)
 	if !ok {
 		return
 	}
@@ -123,25 +123,25 @@ func (h *orgAPIKeyHandler) handleCreate(w http.ResponseWriter, r *http.Request) 
 		}
 		seen[s] = true
 	}
-	gen, rec, err := h.keys.Create(r.Context(), tenantID, name, b.Scopes, nil)
+	gen, rec, err := h.Keys.Create(r.Context(), tenantID, name, b.Scopes, nil)
 	if err != nil {
 		httpx.WriteError(w, r, httpx.NewError(httpx.ErrInternal, "internal_error", "failed to create api key"))
 		return
 	}
-	httpx.WriteJSON(w, http.StatusCreated, createdAPIKeyResource{apiKeyResource: toAPIKeyResource(rec, h.dash.now()), Key: gen.Raw})
+	httpx.WriteJSON(w, http.StatusCreated, createdAPIKeyResource{apiKeyResource: toAPIKeyResource(rec, h.Dash.Now()), Key: gen.Raw})
 }
 
-func (h *orgAPIKeyHandler) handleList(w http.ResponseWriter, r *http.Request) {
-	_, tenantID, ok := h.dash.orgAccess(w, r, false)
+func (h *OrgAPIKeyHandler) HandleList(w http.ResponseWriter, r *http.Request) {
+	_, tenantID, ok := h.Dash.orgAccess(w, r, false)
 	if !ok {
 		return
 	}
-	keys, err := h.keys.List(r.Context(), tenantID)
+	keys, err := h.Keys.List(r.Context(), tenantID)
 	if err != nil {
 		httpx.WriteError(w, r, httpx.NewError(httpx.ErrInternal, "internal_error", "failed to list api keys"))
 		return
 	}
-	now := h.dash.now()
+	now := h.Dash.Now()
 	out := make([]apiKeyResource, 0, len(keys))
 	for _, k := range keys {
 		out = append(out, toAPIKeyResource(k, now))
@@ -151,8 +151,8 @@ func (h *orgAPIKeyHandler) handleList(w http.ResponseWriter, r *http.Request) {
 
 // orgKey loads {keyId} and confirms it belongs to the {id} org. A key of
 // another tenant is indistinguishable from a nonexistent one (404).
-func (h *orgAPIKeyHandler) orgKey(w http.ResponseWriter, r *http.Request, tenantID string) (database.APIKey, bool) {
-	k, err := h.dash.db.GetAPIKeyByKeyID(r.Context(), r.PathValue("keyId"))
+func (h *OrgAPIKeyHandler) orgKey(w http.ResponseWriter, r *http.Request, tenantID string) (database.APIKey, bool) {
+	k, err := h.Dash.DB.GetAPIKeyByKeyID(r.Context(), r.PathValue("keyId"))
 	if errors.Is(err, database.ErrNotFound) || (err == nil && k.TenantID != tenantID) {
 		httpx.WriteError(w, r, httpx.NewError(httpx.ErrNotFoundType, "api_key_not_found", "api key not found"))
 		return database.APIKey{}, false
@@ -164,8 +164,8 @@ func (h *orgAPIKeyHandler) orgKey(w http.ResponseWriter, r *http.Request, tenant
 	return k, true
 }
 
-func (h *orgAPIKeyHandler) handleRotate(w http.ResponseWriter, r *http.Request) {
-	_, tenantID, ok := h.dash.orgAccess(w, r, true)
+func (h *OrgAPIKeyHandler) HandleRotate(w http.ResponseWriter, r *http.Request) {
+	_, tenantID, ok := h.Dash.orgAccess(w, r, true)
 	if !ok {
 		return
 	}
@@ -173,13 +173,13 @@ func (h *orgAPIKeyHandler) handleRotate(w http.ResponseWriter, r *http.Request) 
 	if !ok {
 		return
 	}
-	now := h.dash.now()
+	now := h.Dash.Now()
 	if k.RevokedAt != nil || (k.ExpiresAt != nil && !k.ExpiresAt.After(now)) {
 		httpx.WriteError(w, r, httpx.NewError(httpx.ErrConflictType, "api_key_not_active", "only an active api key can be rotated; create a new one instead"))
 		return
 	}
 	// Grace 0: the old key stops authenticating immediately (DEC-247).
-	gen, rec, err := h.keys.Rotate(r.Context(), k.KeyID, 0)
+	gen, rec, err := h.Keys.Rotate(r.Context(), k.KeyID, 0)
 	if err != nil {
 		if errors.Is(err, database.ErrConflict) || errors.Is(err, database.ErrNotFound) ||
 			errors.Is(err, auth.ErrRevoked) || errors.Is(err, auth.ErrExpired) {
@@ -198,11 +198,11 @@ func (h *orgAPIKeyHandler) handleRotate(w http.ResponseWriter, r *http.Request) 
 	httpx.WriteJSON(w, http.StatusOK, createdAPIKeyResource{apiKeyResource: toAPIKeyResource(rec, now), Key: gen.Raw})
 }
 
-// handleRevoke matches the CLI's revoke-api-key semantics exactly: revoking
+// HandleRevoke matches the CLI's revoke-api-key semantics exactly: revoking
 // an already-revoked key reports not-found (database.RevokeAPIKey only
 // updates rows WHERE revoked_at IS NULL) and changes nothing (DEC-247).
-func (h *orgAPIKeyHandler) handleRevoke(w http.ResponseWriter, r *http.Request) {
-	_, tenantID, ok := h.dash.orgAccess(w, r, true)
+func (h *OrgAPIKeyHandler) HandleRevoke(w http.ResponseWriter, r *http.Request) {
+	_, tenantID, ok := h.Dash.orgAccess(w, r, true)
 	if !ok {
 		return
 	}
@@ -210,7 +210,7 @@ func (h *orgAPIKeyHandler) handleRevoke(w http.ResponseWriter, r *http.Request) 
 	if !ok {
 		return
 	}
-	err := h.keys.Revoke(r.Context(), k.KeyID)
+	err := h.Keys.Revoke(r.Context(), k.KeyID)
 	switch {
 	case err == nil:
 		w.WriteHeader(http.StatusNoContent)
@@ -221,10 +221,10 @@ func (h *orgAPIKeyHandler) handleRevoke(w http.ResponseWriter, r *http.Request) 
 	}
 }
 
-// apiKeyMintLimitMiddleware bounds POST create/rotate per human, mirroring
+// APIKeyMintLimitMiddleware bounds POST create/rotate per human, mirroring
 // orgInviteLimitMiddleware (DEC-247): an authenticated, owner-gated,
 // occasional mutation keyed on the verified human ID rather than IP.
-func apiKeyMintLimitMiddleware(a *limits.AbuseControls) func(http.Handler) http.Handler {
+func APIKeyMintLimitMiddleware(a *limits.AbuseControls) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		if a == nil || a.Limiter == nil {
 			return next

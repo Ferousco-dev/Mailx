@@ -6,6 +6,8 @@ import (
 	"net/http"
 	"time"
 
+	"github.com/Ferousco-dev/mailx/internal/api/accounts"
+
 	"github.com/Ferousco-dev/mailx/internal/api/campaigns"
 
 	"github.com/Ferousco-dev/mailx/internal/api/emails"
@@ -203,57 +205,57 @@ func newMux(h *emails.EmailHandler, authSvc authService, readiness func() error,
 		// prefers the more specific "/v1/auth/" and "/v1/orgs" patterns
 		// over the "/v1/" catch-all, so these never pass through
 		// authenticateMiddleware/requireScope.
-		ha := &humanAuthHandler{svc: extras[0].humanAuth}
+		ha := &accounts.HumanAuthHandler{Svc: extras[0].humanAuth}
 		// IP-keyed rate limit: this surface is unauthenticated by
 		// definition (no tenant/API key exists yet), so it never passes
 		// through requestLimitMiddleware above — see authIPLimitMiddleware's
 		// doc for why that would otherwise leave password-guessing/
 		// signup-flooding completely unthrottled.
-		mux.Handle("POST /v1/auth/signup", httpx.Chain(http.HandlerFunc(ha.handleSignup), limits.AuthIPLimitMiddleware(abuse)))
-		mux.Handle("POST /v1/auth/login", httpx.Chain(http.HandlerFunc(ha.handleLogin), limits.AuthIPLimitMiddleware(abuse)))
-		mux.Handle("POST /v1/auth/refresh", httpx.Chain(http.HandlerFunc(ha.handleRefresh), limits.AuthIPLimitMiddleware(abuse)))
-		mux.HandleFunc("POST /v1/auth/logout", ha.handleLogout)
-		mux.Handle("POST /v1/auth/forgot-password", httpx.Chain(http.HandlerFunc(ha.handleForgotPassword), limits.PasswordResetIPLimitMiddleware(abuse)))
-		mux.Handle("POST /v1/auth/reset-password", httpx.Chain(http.HandlerFunc(ha.handleResetPassword), limits.PasswordResetIPLimitMiddleware(abuse)))
-		mux.Handle("POST /v1/auth/verify-email", httpx.Chain(http.HandlerFunc(ha.handleVerifyEmail), limits.AuthIPLimitMiddleware(abuse)))
-		mux.Handle("POST /v1/auth/resend-verification", httpx.Chain(http.HandlerFunc(ha.handleResendVerification), limits.EmailVerificationResendIPLimitMiddleware(abuse)))
-		orgsAuthenticated := humanAuthMiddleware(extras[0].humanAuth)
-		registerMFAAndOAuthRoutes(mux, ha, orgsAuthenticated, abuse)
-		mux.Handle("POST /v1/orgs", orgsAuthenticated(http.HandlerFunc(ha.handleCreateOrg)))
-		mux.Handle("GET /v1/orgs", orgsAuthenticated(http.HandlerFunc(ha.handleListOrgs)))
+		mux.Handle("POST /v1/auth/signup", httpx.Chain(http.HandlerFunc(ha.HandleSignup), limits.AuthIPLimitMiddleware(abuse)))
+		mux.Handle("POST /v1/auth/login", httpx.Chain(http.HandlerFunc(ha.HandleLogin), limits.AuthIPLimitMiddleware(abuse)))
+		mux.Handle("POST /v1/auth/refresh", httpx.Chain(http.HandlerFunc(ha.HandleRefresh), limits.AuthIPLimitMiddleware(abuse)))
+		mux.HandleFunc("POST /v1/auth/logout", ha.HandleLogout)
+		mux.Handle("POST /v1/auth/forgot-password", httpx.Chain(http.HandlerFunc(ha.HandleForgotPassword), limits.PasswordResetIPLimitMiddleware(abuse)))
+		mux.Handle("POST /v1/auth/reset-password", httpx.Chain(http.HandlerFunc(ha.HandleResetPassword), limits.PasswordResetIPLimitMiddleware(abuse)))
+		mux.Handle("POST /v1/auth/verify-email", httpx.Chain(http.HandlerFunc(ha.HandleVerifyEmail), limits.AuthIPLimitMiddleware(abuse)))
+		mux.Handle("POST /v1/auth/resend-verification", httpx.Chain(http.HandlerFunc(ha.HandleResendVerification), limits.EmailVerificationResendIPLimitMiddleware(abuse)))
+		orgsAuthenticated := accounts.HumanAuthMiddleware(extras[0].humanAuth)
+		accounts.RegisterMFAAndOAuthRoutes(mux, ha, orgsAuthenticated, abuse)
+		mux.Handle("POST /v1/orgs", orgsAuthenticated(http.HandlerFunc(ha.HandleCreateOrg)))
+		mux.Handle("GET /v1/orgs", orgsAuthenticated(http.HandlerFunc(ha.HandleListOrgs)))
 		// Owner-only, JWT-authenticated, then its own tighter per-human
 		// bucket (see orgInviteLimitMiddleware's doc) — chained in that
 		// order so the limiter always has a real human ID to key on.
-		mux.Handle("POST /v1/orgs/{id}/invites", orgsAuthenticated(httpx.Chain(http.HandlerFunc(ha.handleCreateInvite), limits.OrgInviteLimitMiddleware(abuse))))
+		mux.Handle("POST /v1/orgs/{id}/invites", orgsAuthenticated(httpx.Chain(http.HandlerFunc(ha.HandleCreateInvite), limits.OrgInviteLimitMiddleware(abuse))))
 		// Deliberately NOT behind orgsAuthenticated: the invitee may have no
 		// account yet, so a bearer token here is optional — see
 		// handleAcceptInvite's doc. Still rate-limited by IP
 		// (orgInviteAcceptIPLimitMiddleware) since this route is public and
 		// the no-account-yet path runs a full bcrypt hash per call.
-		mux.Handle("POST /v1/orgs/invites/accept", httpx.Chain(http.HandlerFunc(ha.handleAcceptInvite), limits.OrgInviteAcceptIPLimitMiddleware(abuse)))
+		mux.Handle("POST /v1/orgs/invites/accept", httpx.Chain(http.HandlerFunc(ha.HandleAcceptInvite), limits.OrgInviteAcceptIPLimitMiddleware(abuse)))
 
 		// Dashboard backend (v0.47 phase 3a, DEC-228..230): profile, org
 		// detail, members, pending invites, and org-scoped analytics that
 		// delegate to the same analyticsHandler the API-key routes use.
-		dh := &dashboardHandler{db: h.DB, now: func() time.Time { return time.Now().UTC() }}
-		mux.Handle("GET /v1/me", orgsAuthenticated(http.HandlerFunc(dh.handleGetMe)))
-		mux.Handle("PATCH /v1/me", orgsAuthenticated(http.HandlerFunc(dh.handlePatchMe)))
-		mux.Handle("GET /v1/orgs/{id}", orgsAuthenticated(http.HandlerFunc(dh.handleGetOrg)))
-		mux.Handle("PATCH /v1/orgs/{id}", orgsAuthenticated(http.HandlerFunc(dh.handlePatchOrg)))
-		mux.Handle("GET /v1/orgs/{id}/members", orgsAuthenticated(http.HandlerFunc(dh.handleListMembers)))
-		mux.Handle("DELETE /v1/orgs/{id}/members/{humanId}", orgsAuthenticated(http.HandlerFunc(dh.handleRemoveMember)))
-		mux.Handle("GET /v1/orgs/{id}/invites", orgsAuthenticated(http.HandlerFunc(dh.handleListInvites)))
-		mux.Handle("DELETE /v1/orgs/{id}/invites/{inviteId}", orgsAuthenticated(http.HandlerFunc(dh.handleRevokeInvite)))
-		mux.Handle("GET /v1/orgs/{id}/analytics/overview", orgsAuthenticated(dh.orgAnalytics(analytics.HandleOverview)))
-		mux.Handle("GET /v1/orgs/{id}/analytics/timeseries", orgsAuthenticated(dh.orgAnalytics(analytics.HandleTimeseries)))
+		dh := &accounts.DashboardHandler{DB: h.DB, Now: func() time.Time { return time.Now().UTC() }}
+		mux.Handle("GET /v1/me", orgsAuthenticated(http.HandlerFunc(dh.HandleGetMe)))
+		mux.Handle("PATCH /v1/me", orgsAuthenticated(http.HandlerFunc(dh.HandlePatchMe)))
+		mux.Handle("GET /v1/orgs/{id}", orgsAuthenticated(http.HandlerFunc(dh.HandleGetOrg)))
+		mux.Handle("PATCH /v1/orgs/{id}", orgsAuthenticated(http.HandlerFunc(dh.HandlePatchOrg)))
+		mux.Handle("GET /v1/orgs/{id}/members", orgsAuthenticated(http.HandlerFunc(dh.HandleListMembers)))
+		mux.Handle("DELETE /v1/orgs/{id}/members/{humanId}", orgsAuthenticated(http.HandlerFunc(dh.HandleRemoveMember)))
+		mux.Handle("GET /v1/orgs/{id}/invites", orgsAuthenticated(http.HandlerFunc(dh.HandleListInvites)))
+		mux.Handle("DELETE /v1/orgs/{id}/invites/{inviteId}", orgsAuthenticated(http.HandlerFunc(dh.HandleRevokeInvite)))
+		mux.Handle("GET /v1/orgs/{id}/analytics/overview", orgsAuthenticated(dh.OrgAnalytics(analytics.HandleOverview)))
+		mux.Handle("GET /v1/orgs/{id}/analytics/timeseries", orgsAuthenticated(dh.OrgAnalytics(analytics.HandleTimeseries)))
 		// Org API-key management (DEC-241..243): the same auth.Service the
 		// CLI uses; create/rotate additionally pass a per-human mint limit.
-		if km, ok := authSvc.(apiKeyManager); ok {
-			kh := &orgAPIKeyHandler{dash: dh, keys: km}
-			mux.Handle("POST /v1/orgs/{id}/api-keys", orgsAuthenticated(httpx.Chain(http.HandlerFunc(kh.handleCreate), apiKeyMintLimitMiddleware(abuse))))
-			mux.Handle("GET /v1/orgs/{id}/api-keys", orgsAuthenticated(http.HandlerFunc(kh.handleList)))
-			mux.Handle("POST /v1/orgs/{id}/api-keys/{keyId}/rotate", orgsAuthenticated(httpx.Chain(http.HandlerFunc(kh.handleRotate), apiKeyMintLimitMiddleware(abuse))))
-			mux.Handle("DELETE /v1/orgs/{id}/api-keys/{keyId}", orgsAuthenticated(http.HandlerFunc(kh.handleRevoke)))
+		if km, ok := authSvc.(accounts.APIKeyManager); ok {
+			kh := &accounts.OrgAPIKeyHandler{Dash: dh, Keys: km}
+			mux.Handle("POST /v1/orgs/{id}/api-keys", orgsAuthenticated(httpx.Chain(http.HandlerFunc(kh.HandleCreate), accounts.APIKeyMintLimitMiddleware(abuse))))
+			mux.Handle("GET /v1/orgs/{id}/api-keys", orgsAuthenticated(http.HandlerFunc(kh.HandleList)))
+			mux.Handle("POST /v1/orgs/{id}/api-keys/{keyId}/rotate", orgsAuthenticated(httpx.Chain(http.HandlerFunc(kh.HandleRotate), accounts.APIKeyMintLimitMiddleware(abuse))))
+			mux.Handle("DELETE /v1/orgs/{id}/api-keys/{keyId}", orgsAuthenticated(http.HandlerFunc(kh.HandleRevoke)))
 		}
 	}
 	if len(extras) > 0 && extras[0].billing != nil {
@@ -266,7 +268,7 @@ func newMux(h *emails.EmailHandler, authSvc authService, readiness func() error,
 		// HMAC-SHA512 signature inside the handler (DEC-225).
 		mux.HandleFunc("POST /v1/billing/webhook", bh.HandleWebhook)
 		if extras[0].humanAuth != nil {
-			billingAuthenticated := humanAuthMiddleware(extras[0].humanAuth)
+			billingAuthenticated := accounts.HumanAuthMiddleware(extras[0].humanAuth)
 			mux.Handle("POST /v1/billing/checkout", billingAuthenticated(http.HandlerFunc(bh.HandleCheckout)))
 			mux.Handle("GET /v1/billing/subscription", billingAuthenticated(http.HandlerFunc(bh.HandleSubscription)))
 			mux.Handle("PATCH /v1/billing/auto-renew", billingAuthenticated(http.HandlerFunc(bh.HandleAutoRenew)))

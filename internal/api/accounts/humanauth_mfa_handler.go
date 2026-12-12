@@ -1,4 +1,4 @@
-package api
+package accounts
 
 import (
 	"encoding/json"
@@ -16,7 +16,7 @@ import (
 
 // OAuth sign-in and TOTP MFA endpoints (v0.47 phase 3b, DEC-231..DEC-234).
 
-func registerMFAAndOAuthRoutes(mux *http.ServeMux, ha *humanAuthHandler, authenticated func(http.Handler) http.Handler, abuse *limits.AbuseControls) {
+func RegisterMFAAndOAuthRoutes(mux *http.ServeMux, ha *HumanAuthHandler, authenticated func(http.Handler) http.Handler, abuse *limits.AbuseControls) {
 	mux.Handle("GET /v1/auth/oauth/{provider}/start", httpx.Chain(http.HandlerFunc(ha.handleOAuthStart), limits.AuthIPLimitMiddleware(abuse)))
 	mux.Handle("GET /v1/auth/oauth/{provider}/callback", httpx.Chain(http.HandlerFunc(ha.handleOAuthCallback), limits.AuthIPLimitMiddleware(abuse)))
 	mux.Handle("POST /v1/auth/mfa/verify", httpx.Chain(http.HandlerFunc(ha.handleMFAVerify), limits.MFAVerifyIPLimitMiddleware(abuse)))
@@ -52,8 +52,8 @@ func decodeHumanJSON(w http.ResponseWriter, r *http.Request, dst any) bool {
 	return true
 }
 
-func (h *humanAuthHandler) handleOAuthStart(w http.ResponseWriter, r *http.Request) {
-	u, err := h.svc.StartOAuth(r.Context(), r.PathValue("provider"))
+func (h *HumanAuthHandler) handleOAuthStart(w http.ResponseWriter, r *http.Request) {
+	u, err := h.Svc.StartOAuth(r.Context(), r.PathValue("provider"))
 	if errors.Is(err, humanauth.ErrOAuthProviderNotConfigured) {
 		httpx.WriteError(w, r, httpx.NewError(httpx.ErrNotFoundType, "oauth_provider_not_configured", "this sign-in provider is not configured on this server"))
 		return
@@ -81,7 +81,7 @@ var oauthCallbackRefererHosts = map[string][]string{
 	"github": {"github.com"},
 }
 
-func (h *humanAuthHandler) handleOAuthCallback(w http.ResponseWriter, r *http.Request) {
+func (h *HumanAuthHandler) handleOAuthCallback(w http.ResponseWriter, r *http.Request) {
 	provider := r.PathValue("provider")
 	if ref := r.Referer(); ref != "" {
 		if u, err := url.Parse(ref); err == nil && u.Host != "" {
@@ -103,7 +103,7 @@ func (h *humanAuthHandler) handleOAuthCallback(w http.ResponseWriter, r *http.Re
 	if q.Get("error") != "" {
 		code = "" // consent denied: still consume the state, then report a provider error
 	}
-	session, err := h.svc.CompleteOAuth(r.Context(), provider, code, q.Get("state"))
+	session, err := h.Svc.CompleteOAuth(r.Context(), provider, code, q.Get("state"))
 	if writeMFARequired(w, err) {
 		return
 	}
@@ -129,7 +129,7 @@ type mfaCodeRequest struct {
 	Password string `json:"password"`
 }
 
-func (h *humanAuthHandler) handleMFAVerify(w http.ResponseWriter, r *http.Request) {
+func (h *HumanAuthHandler) handleMFAVerify(w http.ResponseWriter, r *http.Request) {
 	var req mfaCodeRequest
 	if !decodeHumanJSON(w, r, &req) {
 		return
@@ -138,7 +138,7 @@ func (h *humanAuthHandler) handleMFAVerify(w http.ResponseWriter, r *http.Reques
 		httpx.WriteError(w, r, httpx.NewError(httpx.ErrInvalidRequest, "invalid_json", "mfa_token and code are required"))
 		return
 	}
-	session, err := h.svc.VerifyMFA(r.Context(), req.MFAToken, req.Code)
+	session, err := h.Svc.VerifyMFA(r.Context(), req.MFAToken, req.Code)
 	switch {
 	case err == nil:
 		httpx.WriteJSON(w, http.StatusOK, sessionResponseFrom(session))
@@ -151,13 +151,13 @@ func (h *humanAuthHandler) handleMFAVerify(w http.ResponseWriter, r *http.Reques
 	}
 }
 
-func (h *humanAuthHandler) handleMFAEnroll(w http.ResponseWriter, r *http.Request) {
+func (h *HumanAuthHandler) handleMFAEnroll(w http.ResponseWriter, r *http.Request) {
 	humanID, ok := httpx.HumanIDFromContext(r.Context())
 	if !ok {
 		httpx.WriteError(w, r, httpx.NewError(httpx.ErrAuthentication, "invalid_access_token", "missing human session"))
 		return
 	}
-	enr, err := h.svc.EnrollMFA(r.Context(), humanID)
+	enr, err := h.Svc.EnrollMFA(r.Context(), humanID)
 	switch {
 	case err == nil:
 		httpx.WriteJSON(w, http.StatusOK, map[string]any{"secret": enr.Secret, "otpauth_uri": enr.OTPAuthURI, "backup_codes": enr.BackupCodes})
@@ -170,7 +170,7 @@ func (h *humanAuthHandler) handleMFAEnroll(w http.ResponseWriter, r *http.Reques
 	}
 }
 
-func (h *humanAuthHandler) handleMFAConfirm(w http.ResponseWriter, r *http.Request) {
+func (h *HumanAuthHandler) handleMFAConfirm(w http.ResponseWriter, r *http.Request) {
 	humanID, ok := httpx.HumanIDFromContext(r.Context())
 	if !ok {
 		httpx.WriteError(w, r, httpx.NewError(httpx.ErrAuthentication, "invalid_access_token", "missing human session"))
@@ -180,7 +180,7 @@ func (h *humanAuthHandler) handleMFAConfirm(w http.ResponseWriter, r *http.Reque
 	if !decodeHumanJSON(w, r, &req) {
 		return
 	}
-	err := h.svc.ConfirmMFA(r.Context(), humanID, req.Code)
+	err := h.Svc.ConfirmMFA(r.Context(), humanID, req.Code)
 	switch {
 	case err == nil:
 		httpx.WriteJSON(w, http.StatusOK, map[string]bool{"mfa_enabled": true})
@@ -195,7 +195,7 @@ func (h *humanAuthHandler) handleMFAConfirm(w http.ResponseWriter, r *http.Reque
 	}
 }
 
-func (h *humanAuthHandler) handleMFADisable(w http.ResponseWriter, r *http.Request) {
+func (h *HumanAuthHandler) handleMFADisable(w http.ResponseWriter, r *http.Request) {
 	humanID, ok := httpx.HumanIDFromContext(r.Context())
 	if !ok {
 		httpx.WriteError(w, r, httpx.NewError(httpx.ErrAuthentication, "invalid_access_token", "missing human session"))
@@ -205,7 +205,7 @@ func (h *humanAuthHandler) handleMFADisable(w http.ResponseWriter, r *http.Reque
 	if !decodeHumanJSON(w, r, &req) {
 		return
 	}
-	err := h.svc.DisableMFA(r.Context(), humanID, req.Password)
+	err := h.Svc.DisableMFA(r.Context(), humanID, req.Password)
 	switch {
 	case err == nil:
 		httpx.WriteJSON(w, http.StatusOK, map[string]bool{"mfa_enabled": false})
