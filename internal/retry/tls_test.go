@@ -92,6 +92,7 @@ func TestCoordinatorRetriesRealTLSHandshakeTimeout(t *testing.T) {
 
 	client, err := smtp.NewClient(smtp.ClientConfig{
 		Identity:     "mailx.local",
+		AllowPrivate: true, // the stalling server listens on loopback
 		DialTimeout:  time.Second,
 		ReadTimeout:  time.Second,
 		WriteTimeout: time.Second,
