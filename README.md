@@ -11,6 +11,7 @@
   <p>
     <a href="#quick-start">Quick start</a> ·
     <a href="#send-your-first-email">Send an email</a> ·
+    <a href="#use-the-cli">CLI</a> ·
     <a href="#architecture">Architecture</a> ·
     <a href="#broadcast-controls">Broadcasts</a> ·
     <a href="#development">Development</a>
@@ -172,6 +173,23 @@ curl --fail-with-body http://localhost:8080/v1/events \
 
 Each email's To, Cc and Bcc recipients must share one destination domain. Use separate messages or a broadcast to reach recipients across domains.
 
+## Use the CLI
+
+The `mailx` command line tool covers the everyday work: sign in once, add a domain, send, and watch results. It is stage 1 of the [developer CLI](./docs/vision.md); signing in through the browser and managing keys come next.
+
+```bash
+go build -o mailx ./cmd/mailxcli
+
+./mailx login                        # paste an API key; saved readable only by you
+./mailx domains add example.com      # prints the DNS records to publish
+./mailx domains verify example.com
+./mailx send --from hello@example.com --to you@example.net --subject "Hi" --text "It works"
+./mailx logs                         # recent emails and their status
+./mailx logs --follow                # watch delivery results as they happen
+```
+
+`mailx login --api-url URL` points the tool at your server (default `http://localhost:8080`). `MAILX_API_KEY` and `MAILX_API_URL` override the saved values, which suits CI. There is no separate delivery receipt: the email and event log is the record that a message went out.
+
 ## Architecture
 
 All outbound entry points share the same message, outbox and delivery pipeline. Broadcasts hand off one message per recipient in bounded batches.
@@ -323,6 +341,7 @@ Tests use isolated PostgreSQL schemas and Redis namespaces. Set `MAILX_TEST_DATA
 | --- | --- |
 | [`cmd/mailx`](./cmd/mailx) | Runtime wiring; [`config`](./cmd/mailx/internal/config) reads settings, [`admin`](./cmd/mailx/internal/admin) holds operator commands |
 | [`internal/api`](./internal/api) | Server and routes. One folder per feature: [`emails`](./internal/api/emails), [`senders`](./internal/api/senders) (domains, DKIM, SPF, DMARC, BIMI), [`contactbook`](./internal/api/contactbook), [`campaigns`](./internal/api/campaigns), [`mailtemplates`](./internal/api/mailtemplates), [`eventhooks`](./internal/api/eventhooks), [`blocklist`](./internal/api/blocklist), [`insights`](./internal/api/insights), [`tracker`](./internal/api/tracker), [`feedbackapi`](./internal/api/feedbackapi), [`accounts`](./internal/api/accounts), [`subscriptions`](./internal/api/subscriptions), [`limits`](./internal/api/limits), [`docs`](./internal/api/docs) (OpenAPI), shared helpers in [`httpx`](./internal/api/httpx) |
+| [`cmd/mailxcli`](./cmd/mailxcli) | The developer CLI, built as `mailx` |
 | [`internal/forget`](./internal/forget) | Deletes message content once delivery ends |
 | [`internal/database`](./internal/database) | PostgreSQL repositories and versioned migrations |
 | [`internal/smtp`](./internal/smtp) | SMTP protocol server and outbound client |

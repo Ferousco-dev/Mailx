@@ -472,6 +472,14 @@ Redis queue polling (200ms..2s), not blocking primitives (multi-condition wake-u
 - API: every email resource carries `content_deleted`; `GET /v1/emails/{id}` returns `html`/`text` only while in flight; after forgetting, `subject` is empty and `from` is the bare envelope address.
 - Out of scope: broadcast/template/contact content (customer-saved), retry window length (5 attempts, about 2h35m).
 
+## Developer CLI (stage 1; DEC-256, DEC-257)
+
+- `cmd/mailxcli` (built as `mailx`) is a client of the public v1 API only; it imports no server package except `internal/buildinfo`. `internal/client` is a stdlib HTTP client; `internal/config` stores `{api_url, api_key}` owner-only.
+- Commands: `login` validates the key with `GET /v1/emails?limit=1` (401 refuses and saves nothing; 403 saves with a note), `send` always sets a random `Idempotency-Key`, `logs` lists `/v1/emails`, `logs --follow` polls `/v1/events`, `domains add|list|verify` use `/v1/domains`.
+- The event log is the delivery receipt (DEC-256): `/v1/events` accepts `emails:read` or `webhooks:read` through `requireAnyScope` in `internal/api/authmiddleware.go`.
+- `logs --follow` polls every 2s and re-reads a 30s window behind the newest event seen, printing ids not yet shown (an event's `occurred_at` is its transaction start, so one that commits late can sort behind events already printed; found in PR #43 review). Limits: polling, not streaming; an event committing more than 30s after its `occurred_at` can still be missed (RSK-053; no enforced bound on event-writing transactions); at most 5 pages per check, with a warning.
+- `GET /v1/emails` returns `to`/`cc`/`bcc` for each email (one batched `ListRecipientsForMessages` query per page; before PR #43 the list returned no recipients).
+
 ## Data Retention & GDPR Tooling (v0.46; design decision DEC-205)
 
 - `tenants.retention_days` (nullable INTEGER, migration 000025): per-tenant retention window override. NULL means "use the default window", not "retain forever": the flat `database.DefaultRetentionDays` (30 since v0.48; was 90) when billing is not configured, or the tenant plan's RetentionDays (7/30/90) when plan enforcement is on (DEC-224) — set via `mailx set-retention -tenant <id> -days <n|default>`, read via `mailx show-retention -tenant <id>`.

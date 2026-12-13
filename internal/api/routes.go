@@ -167,7 +167,7 @@ func newMux(h *emails.EmailHandler, authSvc authService, readiness func() error,
 	v1.HandleFunc("DELETE /v1/webhooks/{id}", requireScope(auth.ScopeWebhooksWrite)(webhooks.HandleDelete))
 	v1.HandleFunc("POST /v1/webhooks/{id}/rotate-secret", requireScope(auth.ScopeWebhooksWrite)(webhooks.HandleRotate))
 	v1.HandleFunc("GET /v1/webhooks/{id}/deliveries", requireScope(auth.ScopeWebhooksRead)(webhooks.HandleDeliveries))
-	v1.HandleFunc("GET /v1/events", requireScope(auth.ScopeWebhooksRead)(webhooks.HandleEvents))
+	v1.HandleFunc("GET /v1/events", requireAnyScope(auth.ScopeEmailsRead, auth.ScopeWebhooksRead)(webhooks.HandleEvents))
 
 	var abuse *limits.AbuseControls
 	if len(extras) > 0 {

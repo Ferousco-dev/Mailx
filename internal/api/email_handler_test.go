@@ -487,6 +487,39 @@ func TestListMultipleAndPaginationAndStatusFilter(t *testing.T) {
 	}
 }
 
+// The list must show who each email went to, like GET /v1/emails/{id}
+// (the CLI's logs table relies on it). Recipients are loaded for the
+// whole page in one query, not one query per email.
+func TestListIncludesRecipients(t *testing.T) {
+	mux, _, _ := setupSendMux(t)
+	for _, to := range [][]string{{"b@example.com"}, {"c@example.com", "d@example.com"}} {
+		rec := doJSON(t, mux, "POST", "/v1/emails", map[string]any{
+			"from": "a@example.com", "to": to, "cc": []string{"cc@example.com"}, "bcc": []string{"hidden@example.com"}, "text": "x",
+		})
+		if rec.Code != http.StatusAccepted {
+			t.Fatalf("seed send failed: %d %s", rec.Code, rec.Body.String())
+		}
+	}
+	rec := doJSON(t, mux, "GET", "/v1/emails", nil)
+	var page emails.EmailList
+	_ = json.Unmarshal(rec.Body.Bytes(), &page)
+	if len(page.Data) != 2 {
+		t.Fatalf("want 2 emails, got %+v", page)
+	}
+	// newest first
+	if got := page.Data[0].To; len(got) != 2 || got[0] != "c@example.com" || got[1] != "d@example.com" {
+		t.Errorf("newest email to = %v", got)
+	}
+	if got := page.Data[1].To; len(got) != 1 || got[0] != "b@example.com" {
+		t.Errorf("older email to = %v", got)
+	}
+	for _, e := range page.Data {
+		if len(e.Cc) != 1 || len(e.Bcc) != 1 {
+			t.Errorf("email %s cc=%v bcc=%v", e.ID, e.Cc, e.Bcc)
+		}
+	}
+}
+
 func TestListInvalidCursor(t *testing.T) {
 	mux, _, _ := setupSendMux(t)
 	rec := doJSON(t, mux, "GET", "/v1/emails?cursor=not-valid-base64!!", nil)
