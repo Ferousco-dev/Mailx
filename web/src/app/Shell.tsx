@@ -47,8 +47,8 @@ export default function Shell({ children }: { children: ReactNode }) {
           type="button"
           className="side-link side-signout"
           onClick={async () => {
-            await logOut();
-            navigate("/login", true);
+            const ended = await logOut();
+            navigate(ended ? "/login" : "/login?signout=incomplete", true);
           }}
         >
           <Icon icon={Logout01Icon} size={18} /> Sign out

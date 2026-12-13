@@ -86,6 +86,8 @@ let refreshing: Promise<boolean> | null = null;
 // Bumped on logout. A refresh that started before it must not sign the tab
 // back in: it revokes the token it got instead.
 let epoch = 0;
+// Whether the token a late refresh got was revoked; logOut reports it.
+let lateRevokeOk = true;
 
 // Only a refused token ends the session. A network error or a server
 // outage keeps the refresh token so the next try can still use it.
@@ -110,7 +112,10 @@ export function restore(): Promise<boolean> {
       if (started !== epoch) {
         // Logged out while this was in flight: end the token it just got.
         // logOut waits for this, so logout only finishes once it is revoked.
-        return revoke(s.refresh_token).then(() => false);
+        return revoke(s.refresh_token).then((ok) => {
+          if (!ok) lateRevokeOk = false;
+          return false;
+        });
       }
       set(s);
       return true;
@@ -153,9 +158,11 @@ export async function logOut(): Promise<boolean> {
   }
   const pending = refreshing;
   epoch++;
+  lateRevokeOk = true;
   set(null);
   if (pending) await pending; // its handler revokes the rotated token
-  return token ? revoke(token) : true;
+  const own = token ? await revoke(token) : true;
+  return own && lateRevokeOk;
 }
 
 /** An authenticated call; on an expired access token it refreshes once. */

@@ -22,6 +22,8 @@ globalThis.sessionStorage = {
   removeItem: (k) => store.delete(k),
 };
 const revoked = [];
+const failRevoke = new Set(); // tokens whose revoke gets a 500
+let nextToken = "R2";
 let releaseRefresh;
 globalThis.fetch = async (url, init) => {
   const body = init?.body ? JSON.parse(init.body) : {};
@@ -29,9 +31,12 @@ globalThis.fetch = async (url, init) => {
   if (url.endsWith("/v1/auth/refresh")) {
     // The server rotates R1 to R2, but the answer arrives late.
     await new Promise((r) => (releaseRefresh = r));
-    return ok({ human: { id: "h1", name: "A", email: "a@example.com" }, access_token: "acc", refresh_token: "R2" });
+    return ok({ human: { id: "h1", name: "A", email: "a@example.com" }, access_token: "acc", refresh_token: nextToken });
   }
   if (url.endsWith("/v1/auth/logout")) {
+    if (failRevoke.has(body.refresh_token)) {
+      return { ok: false, status: 500, headers: new Headers({ "content-type": "application/json" }), json: async () => ({}), text: async () => "{}" };
+    }
     revoked.push(body.refresh_token);
     return { ok: true, status: 204, headers: new Headers(), json: async () => ({}), text: async () => "" };
   }
@@ -51,6 +56,22 @@ test("logout during a refresh revokes the rotated token before it finishes", asy
   await out;
   assert.equal(await restoring, false, "the late refresh must not sign the tab in");
   assert.ok(revoked.includes("R2"), "the rotated token R2 must be revoked");
+  assert.equal(await out.then(() => true), true);
   assert.equal(session.currentHuman(), null);
   assert.equal(store.get("mailx.refresh"), undefined);
+});
+
+test("logout reports failure when the rotated token could not be revoked", async () => {
+  store.set("mailx.refresh", "R3");
+  nextToken = "R4";
+  failRevoke.add("R4"); // the server can't be told to end R4, both tries
+  const restoring = session.restore();
+  const out = session.logOut();
+  await new Promise((r) => setTimeout(r, 10));
+  releaseRefresh();
+  assert.equal(await out, false, "R3 was revoked but R4 may still be live: logout is incomplete");
+  assert.equal(await restoring, false);
+  assert.ok(revoked.includes("R3"));
+  assert.ok(!revoked.includes("R4"));
+  assert.equal(session.currentHuman(), null, "the tab is still signed out");
 });

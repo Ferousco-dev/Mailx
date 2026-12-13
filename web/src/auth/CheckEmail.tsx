@@ -50,7 +50,7 @@ export default function CheckEmail() {
       title="Confirm your email"
       intro={<>We sent a link to <b>{me?.email ?? "your inbox"}</b>. Open it to finish setting up.</>}
       footer={
-        <button type="button" className="auth-linkbtn" onClick={async () => { await logOut(); navigate("/login", true); }}>
+        <button type="button" className="auth-linkbtn" onClick={async () => { const ended = await logOut(); navigate(ended ? "/login" : "/login?signout=incomplete", true); }}>
           Wrong email? Sign out
         </button>
       }
