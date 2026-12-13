@@ -277,6 +277,17 @@ func (e *Expander) materializeBatch(ctx context.Context, b database.Broadcast, f
 		releaseRemaining(0)
 		return // unknown suppression state: fail safe, retry next tick, no sends
 	}
+	if b.TopicID != nil && *b.TopicID != "" {
+		topicUnsubs, terr := e.db.TopicUnsubscribedForTenant(ctx, b.TenantID, *b.TopicID, keys)
+		if terr != nil {
+			e.onError(fmt.Errorf("broadcast %s: topic unsubscribe check: %w", b.ID, terr))
+			releaseRemaining(0)
+			return
+		}
+		for k := range topicUnsubs {
+			suppressed[k] = true
+		}
+	}
 
 	for i, r := range pending {
 		if ctx.Err() != nil {
@@ -410,11 +421,16 @@ func (e *Expander) materializeOne(ctx context.Context, b database.Broadcast, fro
 	now := e.now()
 	var unsubURL string
 	if e.unsubBaseURL != "" && len(e.unsubSecret) > 0 {
+		topicID := ""
+		if b.TopicID != nil {
+			topicID = *b.TopicID
+		}
 		tok, err := tracking.Sign(e.unsubSecret, tracking.Payload{
 			Kind:      tracking.KindUnsubscribe,
 			TenantID:  b.TenantID,
 			MessageID: r.ID,
 			Recipient: r.Email,
+			TopicID:   topicID,
 			ExpiresAt: now.Add(tracking.DefaultUnsubscribeTTL).Unix(),
 		})
 		if err == nil {

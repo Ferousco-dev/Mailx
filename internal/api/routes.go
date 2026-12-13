@@ -145,6 +145,13 @@ func newMux(h *emails.EmailHandler, authSvc authService, readiness func() error,
 	v1.HandleFunc("GET /v1/audiences", requireScope(auth.ScopeAudiencesRead)(audiences.HandleList))
 	v1.HandleFunc("GET /v1/audiences/{id}", requireScope(auth.ScopeAudiencesRead)(audiences.HandleGet))
 	v1.HandleFunc("PATCH /v1/audiences/{id}", requireScope(auth.ScopeAudiencesWrite)(audiences.HandleUpdate))
+	topics := &contactbook.TopicHandler{DB: h.DB}
+	v1.HandleFunc("POST /v1/topics", requireScope(auth.ScopeAudiencesWrite)(topics.HandleCreate))
+	v1.HandleFunc("GET /v1/topics", requireScope(auth.ScopeAudiencesRead)(topics.HandleList))
+	v1.HandleFunc("DELETE /v1/topics/{id}", requireScope(auth.ScopeAudiencesWrite)(topics.HandleDelete))
+	v1.HandleFunc("POST /v1/topics/{id}/unsubscribes", requireScope(auth.ScopeAudiencesWrite)(topics.HandleUnsubscribe))
+	v1.HandleFunc("GET /v1/topics/{id}/unsubscribes", requireScope(auth.ScopeAudiencesRead)(topics.HandleListUnsubscribes))
+	v1.HandleFunc("DELETE /v1/topics/{id}/unsubscribes/{email}", requireScope(auth.ScopeAudiencesWrite)(topics.HandleResubscribe))
 	v1.HandleFunc("DELETE /v1/audiences/{id}", requireScope(auth.ScopeAudiencesWrite)(audiences.HandleDelete))
 	v1.HandleFunc("POST /v1/audiences/{id}/contacts", requireScope(auth.ScopeAudiencesWrite)(audiences.HandleAddMember))
 	v1.HandleFunc("GET /v1/audiences/{id}/contacts", requireScope(auth.ScopeAudiencesRead)(audiences.HandleListMembers))

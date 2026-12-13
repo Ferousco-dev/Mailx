@@ -46,6 +46,7 @@ type sendEmailRequest struct {
 	Attachments       []AttachmentInput     `json:"attachments,omitempty"`
 	Headers           map[string]string     `json:"headers,omitempty"`
 	Tags              []database.MessageTag `json:"tags,omitempty"`
+	TopicID           string                `json:"topic_id,omitempty"`
 
 	// Internal-only fields populated by SMTP submission (never decoded from JSON).
 	envelopeRecipients []string

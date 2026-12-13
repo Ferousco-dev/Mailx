@@ -218,6 +218,14 @@ func (h *EmailHandler) acceptOne(ctx context.Context, tenantID string, req sendE
 	// with the same Idempotency-Key does not change the fingerprint — the retry
 	// correctly replays the ORIGINAL accepted (already-rendered) message rather
 	// than re-rendering or conflicting.
+	if req.TopicID != "" {
+		if _, err := h.DB.GetTopic(ctx, tenantID, req.TopicID); err != nil {
+			if errors.Is(err, database.ErrNotFound) {
+				return Email{}, false, httpx.NewError(httpx.ErrNotFoundType, "topic_not_found", "no topic found with that id")
+			}
+			return Email{}, false, httpx.NewError(httpx.ErrInternal, "internal_error", "failed to load topic")
+		}
+	}
 	var unsubURL, unsubMailto string
 	if req.Unsubscribe {
 		if req.UnsubscribeMailto != "" {
@@ -231,6 +239,7 @@ func (h *EmailHandler) acceptOne(ctx context.Context, tenantID string, req sendE
 				TenantID:  tenantID,
 				MessageID: id,
 				Recipient: req.To[0],
+				TopicID:   req.TopicID,
 				ExpiresAt: now.Add(tracking.DefaultUnsubscribeTTL).Unix(),
 			})
 			if terr != nil {
@@ -272,7 +281,7 @@ func (h *EmailHandler) acceptOne(ctx context.Context, tenantID string, req sendE
 	if aerr != nil {
 		return Email{}, false, aerr
 	}
-	deliverable, aerr := h.checkRecipientsForAcceptance(ctx, tenantID, built.Envelope)
+	deliverable, aerr := h.checkRecipientsForAcceptance(ctx, tenantID, built.Envelope, req.TopicID)
 	if aerr != nil {
 		return Email{}, false, aerr
 	}
