@@ -215,3 +215,15 @@ export function verifyEmail(token: string) {
 export function resendVerification(email: string) {
   return request("/v1/auth/resend-verification", { method: "POST", body: { email } });
 }
+
+/** Schedules account deletion in 30 days and clears this tab's session. */
+export async function deleteAccount(email: string, password: string, code: string) {
+  await authed("/v1/me/delete", { method: "POST", body: { email, password, code } });
+  epoch++;
+  set(null);
+}
+
+/** Cancels a pending account deletion using the single-use email link token. */
+export function cancelDeletion(token: string) {
+  return request("/v1/auth/cancel-deletion", { method: "POST", body: { token } });
+}

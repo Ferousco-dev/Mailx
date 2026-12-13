@@ -461,6 +461,20 @@
         }
       }
     },
+    "/auth/cancel-deletion": {
+      "post": {
+        "summary": "Cancel a pending account deletion",
+        "description": "Public (no auth required). Consumes the single-use link emailed when deletion was requested and restores the account and its solo workspaces if the 30-day window has not passed. Rate-limited per client IP.",
+        "security": [],
+        "requestBody": {"required": true, "content": {"application/json": {"schema": {"type": "object", "required": ["token"], "properties": {"token": {"type": "string"}}}}}},
+        "responses": {
+          "200": {"description": "Account restored", "content": {"application/json": {"schema": {"type": "object", "properties": {"restored": {"type": "boolean"}}}}}},
+          "400": {"description": "Missing token or invalid JSON", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/APIError"}}}},
+          "422": {"description": "Invalid or expired undo link (invalid_deletion_token)", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/APIError"}}}},
+          "429": {"description": "Rate limited", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/APIError"}}}}
+        }
+      }
+    },
     "/orgs": {
       "post": {
         "summary": "Create an organization",
@@ -509,14 +523,29 @@
         "summary": "Get the caller's profile and organizations",
         "description": "Requires a human access token (HumanAuth).",
         "security": [{"HumanAuth": []}],
-        "responses": { "200": {"description": "OK", "content": {"application/json": {"schema": {"type": "object", "properties": {"id": {"type": "string"}, "name": {"type": "string"}, "email": {"type": "string"}, "avatar_url": {"type": "string", "nullable": true}, "last_login_at": {"type": "string", "format": "date-time", "nullable": true}, "email_verified_at": {"type": "string", "format": "date-time", "nullable": true, "description": "Null until the account's email is verified. When email_verification_required is true, the account cannot act on an organization (dashboard API, owner actions, CLI approval) until it is set (DEC-265)."}, "email_verification_required": {"type": "boolean", "description": "True when this server can send confirmation emails, so a confirmed email is required. False on a server with no system mailer: nothing is gated."}, "mfa_enabled": {"type": "boolean", "description": "True once two-step sign-in (TOTP) is confirmed for this account."}, "created_at": {"type": "string", "format": "date-time"}, "organizations": {"type": "array", "items": {"$ref": "#/components/schemas/Organization"}}}}}}}, "401": {"description": "Missing or invalid access token", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/APIError"}}}} }
+        "responses": { "200": {"description": "OK", "content": {"application/json": {"schema": {"type": "object", "properties": {"id": {"type": "string"}, "name": {"type": "string"}, "email": {"type": "string"}, "avatar_url": {"type": "string", "nullable": true}, "last_login_at": {"type": "string", "format": "date-time", "nullable": true}, "email_verified_at": {"type": "string", "format": "date-time", "nullable": true, "description": "Null until the account's email is verified. When email_verification_required is true, the account cannot act on an organization (dashboard API, owner actions, CLI approval) until it is set (DEC-265)."}, "email_verification_required": {"type": "boolean", "description": "True when this server can send confirmation emails, so a confirmed email is required. False on a server with no system mailer: nothing is gated."}, "mfa_enabled": {"type": "boolean", "description": "True once two-step sign-in (TOTP) is confirmed for this account."}, "has_password": {"type": "boolean", "description": "True when the account has a password set (false for OAuth-only accounts)."}, "created_at": {"type": "string", "format": "date-time"}, "organizations": {"type": "array", "items": {"$ref": "#/components/schemas/Organization"}}}}}}}, "401": {"description": "Missing or invalid access token", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/APIError"}}}} }
       },
       "patch": {
         "summary": "Update the caller's name and/or avatar_url",
         "description": "Requires a human access token (HumanAuth). Omitted fields are unchanged. Email cannot be changed here.",
         "security": [{"HumanAuth": []}],
         "requestBody": {"required": true, "content": {"application/json": {"schema": {"type": "object", "properties": {"name": {"type": "string", "minLength": 1, "maxLength": 200}, "avatar_url": {"type": "string", "description": "Absolute http(s) URL, max 2048 chars; empty string clears it."}}}}}},
-        "responses": { "200": {"description": "OK", "content": {"application/json": {"schema": {"type": "object", "properties": {"id": {"type": "string"}, "name": {"type": "string"}, "email": {"type": "string"}, "avatar_url": {"type": "string", "nullable": true}, "last_login_at": {"type": "string", "format": "date-time", "nullable": true}, "email_verified_at": {"type": "string", "format": "date-time", "nullable": true, "description": "Null until the account's email is verified. When email_verification_required is true, the account cannot act on an organization (dashboard API, owner actions, CLI approval) until it is set (DEC-265)."}, "email_verification_required": {"type": "boolean", "description": "True when this server can send confirmation emails, so a confirmed email is required. False on a server with no system mailer: nothing is gated."}, "created_at": {"type": "string", "format": "date-time"}, "organizations": {"type": "array", "items": {"$ref": "#/components/schemas/Organization"}}}}}}}, "401": {"description": "Missing or invalid access token", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/APIError"}}}}, "422": {"description": "Invalid name or URL", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/APIError"}}}} }
+        "responses": { "200": {"description": "OK", "content": {"application/json": {"schema": {"type": "object", "properties": {"id": {"type": "string"}, "name": {"type": "string"}, "email": {"type": "string"}, "avatar_url": {"type": "string", "nullable": true}, "last_login_at": {"type": "string", "format": "date-time", "nullable": true}, "email_verified_at": {"type": "string", "format": "date-time", "nullable": true, "description": "Null until the account's email is verified. When email_verification_required is true, the account cannot act on an organization (dashboard API, owner actions, CLI approval) until it is set (DEC-265)."}, "email_verification_required": {"type": "boolean", "description": "True when this server can send confirmation emails, so a confirmed email is required. False on a server with no system mailer: nothing is gated."}, "has_password": {"type": "boolean", "description": "True when the account has a password set (false for OAuth-only accounts)."}, "created_at": {"type": "string", "format": "date-time"}, "organizations": {"type": "array", "items": {"$ref": "#/components/schemas/Organization"}}}}}}}, "401": {"description": "Missing or invalid access token", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/APIError"}}}}, "422": {"description": "Invalid name or URL", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/APIError"}}}} }
+      }
+    },
+    "/me/delete": {
+      "post": {
+        "summary": "Schedule the caller's account for deletion in 30 days",
+        "description": "Requires a human access token (HumanAuth). Confirms the caller's email address, password (when set), and two-step code (when MFA is enabled), then atomically marks the account and any solo workspaces for permanent deletion in 30 days, ends all sessions, revokes CLI sessions and human-created API keys, cancels pending tokens and invitations, and emails a 30-day undo link. Blocked if the caller owns a workspace with other members.",
+        "security": [{"HumanAuth": []}],
+        "requestBody": {"required": true, "content": {"application/json": {"schema": {"type": "object", "required": ["email"], "properties": {"email": {"type": "string"}, "password": {"type": "string"}, "code": {"type": "string"}}}}}},
+        "responses": {
+          "200": {"description": "Deletion scheduled", "content": {"application/json": {"schema": {"type": "object", "properties": {"deletion_requested_at": {"type": "string", "format": "date-time"}, "purge_after": {"type": "string", "format": "date-time"}}}}}},
+          "401": {"description": "Invalid access token or incorrect password", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/APIError"}}}},
+          "409": {"description": "Owns a shared workspace (must_transfer_ownership) or already requested (deletion_already_requested)", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/APIError"}}}},
+          "422": {"description": "Confirmation email mismatch or invalid two-step code", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/APIError"}}}},
+          "429": {"description": "Rate limited", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/APIError"}}}}
+        }
       }
     },
     "/me/avatar": {

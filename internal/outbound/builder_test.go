@@ -186,3 +186,53 @@ func TestBuildToCcReplyToHeaders(t *testing.T) {
 		t.Fatalf("expected 3 envelope recipients (to+cc), got %v", built.Envelope)
 	}
 }
+
+func TestBuildEnvelopeRecipientsOverrideAndAttachments(t *testing.T) {
+	// Header To lists two different domains, while RCPT TO (EnvelopeRecipients)
+	// only routes to one recipient. Built.Envelope must contain ONLY RCPT TO,
+	// while the visible To header still shows both addresses, Reply-To is kept,
+	// and attachments are preserved as multipart/mixed.
+	built, err := Build(Request{
+		From:               "sender@example.com",
+		To:                 []string{`"Doe, Jane" <jane@example.com>`, "bystander@other.com"},
+		EnvelopeRecipients: []string{"<jane@example.com>"},
+		ReplyTo:            "reply@example.com",
+		Subject:            "report",
+		Text:               "see attached",
+		Attachments: []Attachment{
+			{Filename: "report.txt", ContentType: "text/plain", Content: []byte("hello attachment")},
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(built.Envelope) != 1 || built.Envelope[0] != "<jane@example.com>" {
+		t.Fatalf("Envelope = %v, want strictly [<jane@example.com>]", built.Envelope)
+	}
+	if !strings.Contains(built.Raw, "bystander@other.com") {
+		t.Fatalf("visible To header should still preserve bystander@other.com:\n%s", built.Raw)
+	}
+	if !strings.Contains(built.Raw, "Reply-To: <reply@example.com>\r\n") {
+		t.Fatalf("missing Reply-To:\n%s", built.Raw)
+	}
+	if !strings.Contains(built.Raw, "multipart/mixed") || !strings.Contains(built.Raw, `filename=report.txt`) {
+		t.Fatalf("missing multipart/mixed attachment:\n%s", built.Raw)
+	}
+
+	// BCC-only submission with empty To header must succeed when EnvelopeRecipients is set.
+	bccOnly, err := Build(Request{
+		From:               "sender@example.com",
+		EnvelopeRecipients: []string{"<secret@example.com>"},
+		Subject:            "bcc only",
+		Text:               "hi",
+	})
+	if err != nil {
+		t.Fatalf("bcc-only build failed: %v", err)
+	}
+	if len(bccOnly.Envelope) != 1 || bccOnly.Envelope[0] != "<secret@example.com>" || len(bccOnly.Bcc) != 1 {
+		t.Fatalf("unexpected bcc-only envelope: %+v", bccOnly)
+	}
+	if strings.Contains(bccOnly.Raw, "secret@example.com") {
+		t.Fatalf("bcc recipient leaked into headers:\n%s", bccOnly.Raw)
+	}
+}

@@ -23,6 +23,7 @@ type Message struct {
 	To                      []string
 	Cc                      []string
 	Bcc                     []string
+	ReplyTo                 string
 	Subject                 string
 	Date                    string
 	MessageID               string

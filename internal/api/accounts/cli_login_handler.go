@@ -108,7 +108,7 @@ func (h *CLILoginHandler) HandleToken(w http.ResponseWriter, r *http.Request) {
 		httpx.WriteError(w, r, httpx.NewError(httpx.ErrInvalidRequest, "expired_token", "this login is unknown or has expired; run mailx login again"))
 		return
 	}
-	tenantID, client, err := h.DB.ClaimCLILogin(r.Context(), req.DeviceCode, h.now())
+	tenantID, humanID, client, err := h.DB.ClaimCLILogin(r.Context(), req.DeviceCode, h.now())
 	switch {
 	case errors.Is(err, database.ErrCLILoginPending):
 		httpx.WriteError(w, r, httpx.NewError(httpx.ErrInvalidRequest, "authorization_pending", "waiting for approval in the browser"))
@@ -131,7 +131,12 @@ func (h *CLILoginHandler) HandleToken(w http.ResponseWriter, r *http.Request) {
 		httpx.WriteError(w, r, httpx.NewError(httpx.ErrInternal, "internal_error", "failed to load the organization"))
 		return
 	}
-	gen, _, err := h.Keys.Create(r.Context(), tenantID, "CLI on "+client, CLIKeyScopes, nil)
+	var gen auth.Generated
+	if hc, ok := h.Keys.(humanKeyCreator); ok && humanID != "" {
+		gen, _, err = hc.CreateByHuman(r.Context(), tenantID, humanID, "CLI on "+client, CLIKeyScopes, nil)
+	} else {
+		gen, _, err = h.Keys.Create(r.Context(), tenantID, "CLI on "+client, CLIKeyScopes, nil)
+	}
 	if err != nil {
 		httpx.WriteError(w, r, httpx.NewError(httpx.ErrInternal, "internal_error", "failed to create the CLI key; run mailx login again"))
 		return

@@ -227,6 +227,7 @@ func newMux(h *emails.EmailHandler, authSvc authService, readiness func() error,
 		mux.Handle("POST /v1/auth/reset-password", httpx.Chain(http.HandlerFunc(ha.HandleResetPassword), limits.PasswordResetIPLimitMiddleware(abuse)))
 		mux.Handle("POST /v1/auth/verify-email", httpx.Chain(http.HandlerFunc(ha.HandleVerifyEmail), limits.AuthIPLimitMiddleware(abuse)))
 		mux.Handle("POST /v1/auth/resend-verification", httpx.Chain(http.HandlerFunc(ha.HandleResendVerification), limits.EmailVerificationResendIPLimitMiddleware(abuse)))
+		mux.Handle("POST /v1/auth/cancel-deletion", httpx.Chain(http.HandlerFunc(ha.HandleCancelAccountDeletion), limits.AuthIPLimitMiddleware(abuse)))
 		orgsAuthenticated := accounts.HumanAuthMiddleware(extras[0].humanAuth)
 		accounts.RegisterMFAAndOAuthRoutes(mux, ha, orgsAuthenticated, abuse)
 		mux.Handle("POST /v1/orgs", orgsAuthenticated(http.HandlerFunc(ha.HandleCreateOrg)))
@@ -248,6 +249,7 @@ func newMux(h *emails.EmailHandler, authSvc authService, readiness func() error,
 		dh := &accounts.DashboardHandler{DB: h.DB, Now: func() time.Time { return time.Now().UTC() }, RequireVerifiedEmail: extras[0].humanAuth.RequiresEmailVerification()}
 		mux.Handle("GET /v1/me", orgsAuthenticated(http.HandlerFunc(dh.HandleGetMe)))
 		mux.Handle("PATCH /v1/me", orgsAuthenticated(http.HandlerFunc(dh.HandlePatchMe)))
+		mux.Handle("POST /v1/me/delete", orgsAuthenticated(httpx.Chain(http.HandlerFunc(ha.HandleRequestAccountDeletion), limits.AuthIPLimitMiddleware(abuse))))
 		mux.Handle("PUT /v1/me/avatar", orgsAuthenticated(accounts.AvatarUploadLimitMiddleware(abuse)(http.HandlerFunc(dh.HandlePutAvatar))))
 		mux.Handle("DELETE /v1/me/avatar", orgsAuthenticated(http.HandlerFunc(dh.HandleDeleteAvatar)))
 		mux.Handle("GET /v1/avatars/{id}", http.HandlerFunc(dh.HandleGetAvatar))
