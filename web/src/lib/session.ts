@@ -88,6 +88,11 @@ let refreshing: Promise<boolean> | null = null;
 let epoch = 0;
 // Whether the token a late refresh got was revoked; logOut reports it.
 let lateRevokeOk = true;
+// A refresh that failed without a clear answer (network error, 5xx) may
+// still have rotated the token on the server, to a token this tab never
+// saw and so can't revoke. Until a later refresh settles it, sign-out
+// can't promise the session is over.
+let unsure = false;
 
 // Only a refused token ends the session. A network error or a server
 // outage keeps the refresh token so the next try can still use it.
@@ -117,11 +122,18 @@ export function restore(): Promise<boolean> {
           return false;
         });
       }
+      unsure = false;
       set(s);
       return true;
     })
     .catch((e) => {
-      if (started === epoch && isDefinitive(e)) set(null);
+      if (isDefinitive(e)) {
+        if (started === epoch) {
+          unsure = false;
+          set(null);
+        }
+      } else if (started === epoch) unsure = true;
+      else lateRevokeOk = false; // logout is waiting on this one
       return false;
     })
     .finally(() => {
@@ -162,7 +174,9 @@ export async function logOut(): Promise<boolean> {
   set(null);
   if (pending) await pending; // its handler revokes the rotated token
   const own = token ? await revoke(token) : true;
-  return own && lateRevokeOk;
+  const wasUnsure = unsure;
+  unsure = false;
+  return own && lateRevokeOk && !wasUnsure;
 }
 
 /** An authenticated call; on an expired access token it refreshes once. */
