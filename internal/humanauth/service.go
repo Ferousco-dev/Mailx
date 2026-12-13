@@ -217,7 +217,7 @@ func (s *Service) SignUp(ctx context.Context, name, email, password string) (Ses
 	}
 	h, err := s.db.CreateHuman(ctx, name, email, string(hash))
 	if err != nil {
-		if errors.Is(err, database.ErrConflict) {
+		if errors.Is(err, database.ErrConflict) || errors.Is(err, database.ErrEmailPermanentlyBlocked) {
 			return Session{}, ErrEmailTaken
 		}
 		return Session{}, fmt.Errorf("humanauth: create human: %w", err)
@@ -266,6 +266,10 @@ func (s *Service) Login(ctx context.Context, email, password string) (Session, e
 			return Session{}, ErrInvalidCredentials
 		}
 		return Session{}, fmt.Errorf("humanauth: get human: %w", err)
+	}
+	if h.DeletionRequestedAt != nil {
+		_ = bcrypt.CompareHashAndPassword(dummyBcryptHash, []byte(password))
+		return Session{}, ErrInvalidCredentials
 	}
 	if err := bcrypt.CompareHashAndPassword([]byte(h.PasswordHash), []byte(password)); err != nil {
 		return Session{}, ErrInvalidCredentials
@@ -339,6 +343,9 @@ func (s *Service) Refresh(ctx context.Context, rawRefreshToken string) (Session,
 	if err != nil {
 		return Session{}, fmt.Errorf("humanauth: get human: %w", err)
 	}
+	if h.DeletionRequestedAt != nil {
+		return Session{}, ErrRefreshTokenInvalid
+	}
 
 	raw, err := generateRawToken()
 	if err != nil {
@@ -398,6 +405,9 @@ func (s *Service) ForgotPassword(ctx context.Context, email string) error {
 		}
 		return fmt.Errorf("humanauth: get human: %w", err)
 	}
+	if h.DeletionRequestedAt != nil {
+		return nil
+	}
 	raw, err := generateRawToken()
 	if err != nil {
 		return err
@@ -448,6 +458,16 @@ func (s *Service) ResetPassword(ctx context.Context, rawToken, newPassword strin
 			return ErrPasswordResetTokenInvalid
 		}
 		return fmt.Errorf("humanauth: get password reset token: %w", err)
+	}
+	h, err := s.db.GetHuman(ctx, rec.HumanID)
+	if err != nil {
+		if errors.Is(err, database.ErrNotFound) {
+			return ErrInvalidCredentials
+		}
+		return fmt.Errorf("humanauth: get human for reset: %w", err)
+	}
+	if h.DeletionRequestedAt != nil {
+		return ErrInvalidCredentials
 	}
 	now := s.now()
 	if rec.UsedAt != nil || !rec.ExpiresAt.After(now) {
@@ -661,16 +681,28 @@ func (s *Service) AcceptOrgInvitation(ctx context.Context, rawToken, existingHum
 		if err != nil {
 			return AcceptOrgInvitationResult{}, fmt.Errorf("humanauth: get human: %w", err)
 		}
+		if h.DeletionRequestedAt != nil {
+			return AcceptOrgInvitationResult{}, ErrInvalidCredentials
+		}
 		if normalizeEmailForCompare(h.Email) != inv.NormalizedEmail {
 			return AcceptOrgInvitationResult{}, ErrOrgInvitationEmailMismatch
 		}
 		if err := s.db.AcceptOrgInvitationForExistingHuman(ctx, inv.ID, inv.TenantID, existingHumanID, now); err != nil {
+			if errors.Is(err, database.ErrAccountDeleted) {
+				return AcceptOrgInvitationResult{}, ErrInvalidCredentials
+			}
 			if errors.Is(err, database.ErrOrgInvitationConsumed) {
 				return AcceptOrgInvitationResult{}, ErrOrgInvitationInvalid
 			}
 			return AcceptOrgInvitationResult{}, fmt.Errorf("humanauth: accept org invitation: %w", err)
 		}
 		return AcceptOrgInvitationResult{Tenant: tenant}, nil
+	}
+
+	// Refuse invite-signup if an existing account for this email is pending
+	// deletion so the deleted state is never revealed.
+	if existing, gerr := s.db.GetHumanByEmail(ctx, inv.RawEmail); gerr == nil && existing.DeletionRequestedAt != nil {
+		return AcceptOrgInvitationResult{}, ErrInvalidCredentials
 	}
 
 	name := strings.TrimSpace(signupName)
@@ -686,6 +718,9 @@ func (s *Service) AcceptOrgInvitation(ctx context.Context, rawToken, existingHum
 	}
 	h, err := s.db.AcceptOrgInvitationWithSignup(ctx, inv.ID, inv.TenantID, name, inv.RawEmail, string(hash), now)
 	if err != nil {
+		if errors.Is(err, database.ErrEmailPermanentlyBlocked) {
+			return AcceptOrgInvitationResult{}, ErrInvalidCredentials
+		}
 		if errors.Is(err, database.ErrOrgInvitationConsumed) {
 			return AcceptOrgInvitationResult{}, ErrOrgInvitationInvalid
 		}

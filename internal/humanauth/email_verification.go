@@ -78,7 +78,7 @@ func (s *Service) ResendVerification(ctx context.Context, email string) error {
 		}
 		return fmt.Errorf("humanauth: get human: %w", err)
 	}
-	if h.EmailVerifiedAt != nil {
+	if h.EmailVerifiedAt != nil || h.DeletionRequestedAt != nil {
 		return nil
 	}
 	return s.sendVerificationEmail(ctx, h)
@@ -96,6 +96,10 @@ func (s *Service) VerifyEmail(ctx context.Context, rawToken string) error {
 	}
 	now := s.now()
 	if rec.UsedAt != nil || !rec.ExpiresAt.After(now) {
+		return ErrEmailVerificationTokenInvalid
+	}
+	h, err := s.db.GetHuman(ctx, rec.HumanID)
+	if err != nil || h.DeletionRequestedAt != nil {
 		return ErrEmailVerificationTokenInvalid
 	}
 	if err := s.db.VerifyEmail(ctx, rec.ID, rec.HumanID, now); err != nil {

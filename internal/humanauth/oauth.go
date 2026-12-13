@@ -216,6 +216,9 @@ func (s *Service) CompleteOAuth(ctx context.Context, provider, code, state strin
 		avatar = &u.AvatarURL
 	}
 	h, _, err := s.db.ResolveOAuthHuman(ctx, provider, u.ID, u.Email, name, avatar, strings.HasSuffix(state, termsMark))
+	if errors.Is(err, database.ErrAccountDeleted) || errors.Is(err, database.ErrEmailPermanentlyBlocked) {
+		return Session{}, ErrInvalidCredentials
+	}
 	if errors.Is(err, database.ErrOAuthAccountRequiresPasswordLogin) {
 		return Session{}, ErrOAuthAccountRequiresPasswordLogin
 	}

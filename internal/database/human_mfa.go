@@ -192,6 +192,37 @@ func (db *DB) CompleteMFAChallenge(ctx context.Context, challengeID, humanID str
 	return normalizeErr(tx.Commit(ctx))
 }
 
+// ConsumeMFASecondFactor atomically consumes either a TOTP step (strictly
+// greater than mfa_last_used_step) or a single-use backup code for an
+// already-authenticated human action such as account deletion.
+func (db *DB) ConsumeMFASecondFactor(ctx context.Context, humanID string, now time.Time, totpStep *int64, backupCodeHash string) error {
+	var (
+		tag interface{ RowsAffected() int64 }
+		err error
+	)
+	if totpStep != nil {
+		tag, err = db.pool.Exec(ctx, `
+			UPDATE humans
+			SET mfa_last_used_step = $2
+			WHERE id = $1 AND mfa_enabled AND deletion_requested_at IS NULL
+			  AND (mfa_last_used_step IS NULL OR mfa_last_used_step < $2)`,
+			humanID, *totpStep)
+	} else {
+		tag, err = db.pool.Exec(ctx, `
+			UPDATE mfa_backup_codes
+			SET used_at = $3
+			WHERE human_id = $1 AND code_hash = $2 AND used_at IS NULL`,
+			humanID, backupCodeHash, now)
+	}
+	if err != nil {
+		return normalizeErr(err)
+	}
+	if tag.RowsAffected() == 0 {
+		return ErrMFAConsumed
+	}
+	return nil
+}
+
 // CreateOAuthState stores a hashed OAuth state value.
 func (db *DB) CreateOAuthState(ctx context.Context, stateHash, provider string, expiresAt time.Time) error {
 	_, err := db.pool.Exec(ctx, `INSERT INTO oauth_states (state_hash, provider, expires_at) VALUES ($1, $2, $3)`, stateHash, provider, expiresAt)
@@ -252,13 +283,31 @@ func (db *DB) ResolveOAuthHuman(ctx context.Context, provider, providerUserID, e
 	err = tx.QueryRow(ctx, `SELECT human_id FROM human_oauth_identities WHERE provider = $1 AND provider_user_id = $2`, provider, providerUserID).Scan(&humanID)
 	switch {
 	case err == nil:
+		var deleting *time.Time
+		if err := tx.QueryRow(ctx, `SELECT deletion_requested_at FROM humans WHERE id = $1 FOR UPDATE`, humanID).Scan(&deleting); err != nil {
+			return Human{}, false, normalizeErr(err)
+		}
+		if deleting != nil {
+			return Human{}, false, ErrAccountDeleted
+		}
 	case errors.Is(err, pgx.ErrNoRows):
 		var existingPasswordHash string
-		err = tx.QueryRow(ctx, `SELECT id, password_hash FROM humans WHERE normalized_email = $1`, normalizeEmail(email)).Scan(&humanID, &existingPasswordHash)
+		var deleting *time.Time
+		err = tx.QueryRow(ctx, `SELECT id, password_hash, deletion_requested_at FROM humans WHERE normalized_email = $1 FOR UPDATE`, normalizeEmail(email)).Scan(&humanID, &existingPasswordHash, &deleting)
+		if err == nil && deleting != nil {
+			return Human{}, false, ErrAccountDeleted
+		}
 		if err == nil && existingPasswordHash != unusablePasswordHash {
 			return Human{}, false, ErrOAuthAccountRequiresPasswordLogin
 		}
 		if errors.Is(err, pgx.ErrNoRows) {
+			blocked, berr := db.emailPermanentlyBlockedTx(ctx, tx, email)
+			if berr != nil {
+				return Human{}, false, berr
+			}
+			if blocked {
+				return Human{}, false, ErrEmailPermanentlyBlocked
+			}
 			if !mayCreate {
 				return Human{}, false, ErrOAuthNewAccountNeedsTerms
 			}

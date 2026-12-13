@@ -185,6 +185,14 @@ func (db *DB) AcceptOrgInvitationForExistingHuman(ctx context.Context, invitatio
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
 
+	var deleting *time.Time
+	if err := tx.QueryRow(ctx, `SELECT deletion_requested_at FROM humans WHERE id = $1 FOR UPDATE`, humanID).Scan(&deleting); err != nil {
+		return fmt.Errorf("database: lock human for invite accept: %w", normalizeErr(err))
+	}
+	if deleting != nil {
+		return ErrAccountDeleted
+	}
+
 	tag, err := tx.Exec(ctx, `UPDATE org_invitations SET accepted_at = $2 WHERE id = $1 AND accepted_at IS NULL AND expires_at > $2`, invitationID, now)
 	if err != nil {
 		return fmt.Errorf("database: consume org invitation: %w", normalizeErr(err))
@@ -224,6 +232,14 @@ func (db *DB) AcceptOrgInvitationWithSignup(ctx context.Context, invitationID, t
 		return Human{}, fmt.Errorf("database: begin accept invitation with signup: %w", normalizeErr(err))
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
+
+	blocked, err := db.emailPermanentlyBlockedTx(ctx, tx, email)
+	if err != nil {
+		return Human{}, err
+	}
+	if blocked {
+		return Human{}, ErrEmailPermanentlyBlocked
+	}
 
 	tag, err := tx.Exec(ctx, `UPDATE org_invitations SET accepted_at = $2 WHERE id = $1 AND accepted_at IS NULL AND expires_at > $2`, invitationID, now)
 	if err != nil {

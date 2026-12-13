@@ -61,6 +61,16 @@ func NewService(db apiKeyStore, pepper []byte) *Service {
 // returned Generated.Raw is the ONLY time the raw key ever exists outside
 // the caller's own memory — see apikey.go's Generate doc.
 func (s *Service) Create(ctx context.Context, tenantID, name string, scopes []string, ttl *time.Duration) (Generated, database.APIKey, error) {
+	return s.createWithCreator(ctx, tenantID, "", name, scopes, ttl)
+}
+
+// CreateByHuman creates an API key and records the human who minted it so
+// account deletion can revoke all keys created by that person.
+func (s *Service) CreateByHuman(ctx context.Context, tenantID, humanID, name string, scopes []string, ttl *time.Duration) (Generated, database.APIKey, error) {
+	return s.createWithCreator(ctx, tenantID, humanID, name, scopes, ttl)
+}
+
+func (s *Service) createWithCreator(ctx context.Context, tenantID, humanID, name string, scopes []string, ttl *time.Duration) (Generated, database.APIKey, error) {
 	if err := validateScopes(scopes); err != nil {
 		return Generated{}, database.APIKey{}, err
 	}
@@ -75,7 +85,7 @@ func (s *Service) Create(ctx context.Context, tenantID, name string, scopes []st
 	}
 	record, err := s.db.InsertAPIKey(ctx, database.NewAPIKey{
 		TenantID: tenantID, Name: name, KeyID: gen.KeyID, SecretHash: gen.SecretHash,
-		Scopes: scopes, ExpiresAt: expiresAt,
+		Scopes: scopes, ExpiresAt: expiresAt, CreatedByHumanID: humanID,
 	})
 	if err != nil {
 		// Nothing durable references gen.Raw — it is simply discarded; the
@@ -144,22 +154,21 @@ func (s *Service) Revoke(ctx context.Context, keyID string) error {
 // for immediate invalidation) — see database.DB.RotateAPIKey's doc for
 // the crash-safety guarantee (one transaction, both effects or neither).
 func (s *Service) Rotate(ctx context.Context, keyID string, grace time.Duration) (Generated, database.APIKey, error) {
+	return s.rotateWithCreator(ctx, keyID, "", grace)
+}
+
+// RotateByHuman rotates keyID and records humanID as the replacement key's creator.
+func (s *Service) RotateByHuman(ctx context.Context, keyID, humanID string, grace time.Duration) (Generated, database.APIKey, error) {
+	return s.rotateWithCreator(ctx, keyID, humanID, grace)
+}
+
+func (s *Service) rotateWithCreator(ctx context.Context, keyID, humanID string, grace time.Duration) (Generated, database.APIKey, error) {
 	old, err := s.db.GetAPIKeyByKeyID(ctx, keyID)
 	if err != nil {
 		return Generated{}, database.APIKey{}, err
 	}
 	now := s.now()
-	// Rotating an already-dead key is meaningless and dangerous to do
-	// silently: copying its expiry to the replacement would hand back an
-	// immediately-expired credential, and moving ITS OWN expiry forward
-	// by `grace` would revive an already-expired (or revoked) secret for
-	// the grace window - exactly the opposite of what grace is for.
-	// Create a fresh key instead.
 	if old.RevokedAt != nil {
-		// Wrapped in ErrRevoked (CodeRabbit, PR #28) so a caller like the
-		// HTTP rotate handler can distinguish "key is dead" from a generic
-		// failure and answer 409, not 500, for the race where a key is
-		// revoked/expired between an unlocked pre-check and this call.
 		return Generated{}, database.APIKey{}, fmt.Errorf("auth: cannot rotate a revoked key; create a new one instead: %w", ErrRevoked)
 	}
 	if old.ExpiresAt != nil && !old.ExpiresAt.After(now) {
@@ -171,12 +180,9 @@ func (s *Service) Rotate(ctx context.Context, keyID string, grace time.Duration)
 	}
 	created, err := s.db.RotateAPIKey(ctx, old.ID, database.NewAPIKey{
 		TenantID: old.TenantID, Name: old.Name, KeyID: gen.KeyID, SecretHash: gen.SecretHash,
-		Scopes: old.Scopes, ExpiresAt: old.ExpiresAt,
+		Scopes: old.Scopes, ExpiresAt: old.ExpiresAt, CreatedByHumanID: humanID,
 	}, now, now.Add(grace))
 	if err != nil {
-		// The old key is untouched (transaction rolled back) — it remains
-		// valid, and gen.Raw was never persisted, so it simply cannot
-		// authenticate; nothing ambiguous survives a failed rotation.
 		return Generated{}, database.APIKey{}, fmt.Errorf("auth: rotate api key: %w", err)
 	}
 	return gen, created, nil

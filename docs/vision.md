@@ -37,7 +37,8 @@ Now
 - Own API reference at `/docs` (no Swagger), developer endpoints only.
 - Test month: free plan only; paid plans show "Coming soon". A trust section comes after the test month, from real results.
 - Metrics page in the dashboard; required Terms box at sign-up; email and password rules on server and forms.
-- Next up (2026-12-14): the owner's audit findings, delete account, the argon2id decision, and a study of the problems Resend and similar services face, fixed on our side.
+- Self-service account deletion in Settings: immediate sign-out and credential revocation, 30-day undo link by email, solo workspaces purged after 30 days, and deleted emails permanently retired.
+- Next up (2026-12-14): the owner's remaining audit findings, the argon2id decision, and a study of the problems Resend and similar services face, fixed on our side.
 - One-line CLI install with no runtime needed (`install.sh`, `install.ps1`) and `mailx update`, from tagged GitHub releases. Before the first release: set the `MAILX_API_URL` repository variable and push a `v*` tag.
 - Animating the logo (the founder's design is in; it is drawn so its parts can move).
 
