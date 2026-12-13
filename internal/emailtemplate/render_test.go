@@ -97,7 +97,7 @@ func TestRenderManyRepeatsIsLinearNotQuadratic(t *testing.T) {
 		tpl = append(tpl, []byte("{{a}}")...)
 	}
 	vars := map[string]string{"a": "x"}
-	if _, err := Render(string(tpl), "", "", vars); err != nil {
+	if _, err := Render("", string(tpl), "", vars); err != nil {
 		t.Fatal(err)
 	}
 }

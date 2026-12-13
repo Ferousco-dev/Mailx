@@ -224,7 +224,7 @@ func validateBroadcastRequest(req createBroadcastRequest, now time.Time) (sendAt
 	if strings.TrimSpace(req.From) == "" {
 		return nil, httpx.NewError(httpx.ErrValidation, "missing_from", "from is required")
 	}
-	if err := emailtemplate.ValidateVariables(req.Variables); err != nil {
+	if err := emailtemplate.ValidateBroadcastVariables(req.Variables); err != nil {
 		return nil, httpx.NewError(httpx.ErrValidation, "invalid_variables", err.Error())
 	}
 	return httpx.ParseSendAt(req.SendAt, now)
