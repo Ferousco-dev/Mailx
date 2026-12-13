@@ -27,6 +27,9 @@ const (
 	bookkeepingTimeout = 5 * time.Second
 	// claimRetryDelay is the pause after a failed queue claim.
 	claimRetryDelay = time.Second
+	// defaultErrorReleaseBackoff prevents a failing/unloadable job from
+	// spinning in a 0ms Redis/DB hot-loop when released.
+	defaultErrorReleaseBackoff = time.Second
 )
 
 // Loader and Coordinator are narrow interfaces so tests can substitute
@@ -103,7 +106,56 @@ type Pool struct {
 	permitPolicy PermitPolicy
 	// forgetter (optional) deletes a message's content once its outcome is
 	// terminal (v0.48 deliver and forget). Production always sets it.
-	forgetter Forgetter
+	forgetter           Forgetter
+	errorReleaseBackoff time.Duration
+	renewInterval       time.Duration
+}
+
+// WithErrorReleaseBackoff overrides the delay before a job released due to a
+// transient load/bookkeeping error or panic becomes claimable again.
+func WithErrorReleaseBackoff(d time.Duration) Option {
+	return func(p *Pool) {
+		if d > 0 {
+			p.errorReleaseBackoff = d
+		}
+	}
+}
+
+// WithRenewInterval overrides how often an in-flight delivery attempt renews
+// its queue claim lease. By default it derives lease/3 from ClaimLease().
+func WithRenewInterval(d time.Duration) Option {
+	return func(p *Pool) {
+		if d > 0 {
+			p.renewInterval = d
+		}
+	}
+}
+
+func (p *Pool) errorReleaseDelay() time.Duration {
+	if p.errorReleaseBackoff > 0 {
+		return p.errorReleaseBackoff
+	}
+	return defaultErrorReleaseBackoff
+}
+
+func (p *Pool) claimRenewInterval() time.Duration {
+	if p.renewInterval > 0 {
+		return p.renewInterval
+	}
+	if lq, ok := p.q.(interface{ ClaimLease() time.Duration }); ok {
+		lease := lq.ClaimLease()
+		if lease > 0 {
+			d := lease / 3
+			if d < 50*time.Millisecond {
+				d = 50 * time.Millisecond
+			}
+			if d > 30*time.Second {
+				d = 30 * time.Second
+			}
+			return d
+		}
+	}
+	return 0
 }
 
 func NewPool(q queue.Queue, loader Loader, coordinator Coordinator, outcomes OutcomeStore, cfg Config, opts ...Option) (*Pool, error) {
@@ -205,7 +257,7 @@ func (p *Pool) safeProcess(ctx context.Context, c queue.Claim) {
 					return
 				}
 			}
-			p.release(c, p.now())
+			p.release(c, p.now().Add(p.errorReleaseDelay()))
 		}
 	}()
 	p.processOne(ctx, c, &activeState)

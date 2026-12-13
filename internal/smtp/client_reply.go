@@ -6,25 +6,31 @@ import (
 	"io"
 	"strconv"
 	"strings"
-	"time"
 )
 
 // readReply parses one SMTP reply, single- or multi-line, and returns the
 // final code plus the accumulated text with an optional enhanced-status
-// stripped from the LAST line (per RFC 2034). It refreshes the read deadline
-// on every continuation line so a slow but progressing server does not
-// timeout while a runaway server is still bounded by MaxReplyLines.
+// stripped from the LAST line (per RFC 2034). One overall deadline bounds the
+// entire multiline reply (never reset per continuation line) so a tarpit
+// server cannot stretch a single reply across hours.
 func (s *clientSession) readReply() (int, string, string, error) {
 	var (
 		lastCode int
 		enhanced string
 		texts    []string
 	)
+	deadline, err := s.effectiveDeadline(s.config.ReadTimeout)
+	if err != nil {
+		return 0, "", "", err
+	}
+	if !deadline.IsZero() {
+		if err := s.conn.SetReadDeadline(deadline); err != nil {
+			return 0, "", "", err
+		}
+	}
 	for i := 0; i < s.config.MaxReplyLines; i++ {
-		if s.config.ReadTimeout > 0 {
-			if err := s.conn.SetReadDeadline(time.Now().Add(s.config.ReadTimeout)); err != nil {
-				return 0, "", "", err
-			}
+		if s.ctx != nil && s.ctx.Err() != nil {
+			return 0, "", "", s.ctx.Err()
 		}
 		line, err := readBoundedLine(s.reader, s.config.MaxReplyLineBytes)
 		if err != nil {

@@ -80,7 +80,7 @@ func newTestRedisQueueNS(t *testing.T, ns string, capacity int, lease time.Durat
 			del = append(del, keys.job(id))
 		}
 		client.Del(ctx, del...)
-		_ = q.Close()
+		_ = q.CloseClient()
 	})
 	return q
 }

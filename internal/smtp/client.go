@@ -129,6 +129,10 @@ func (c *Client) Send(ctx context.Context, req DeliveryRequest) (DeliveryResult,
 	session := &clientSession{
 		raw: conn, conn: conn, config: c.config, serverName: hostOf(req.Address), creds: creds,
 		reader: bufio.NewReaderSize(conn, c.config.MaxReplyLineBytes*2),
+		ctx:    ctx,
+	}
+	if c.config.SessionTimeout > 0 {
+		session.sessionDeadline = time.Now().Add(c.config.SessionTimeout)
 	}
 	defer session.close()
 
@@ -167,10 +171,35 @@ type clientSession struct {
 	serverName string
 	// caps holds the extensions from the most recent EHLO only; it is cleared
 	// when a TLS handshake begins.
-	caps  capabilities
-	tls   TLSInfo
-	creds *Credentials // nil for direct delivery
-	auth  AuthInfo
+	caps            capabilities
+	tls             TLSInfo
+	creds           *Credentials // nil for direct delivery
+	auth            AuthInfo
+	ctx             context.Context
+	sessionDeadline time.Time
+}
+
+// effectiveDeadline returns the tightest active deadline across perOp,
+// sessionDeadline, and ctx.Deadline(), failing immediately if ctx is already
+// canceled (so post-cancellation calls such as QUIT never overwrite the
+// socket deadline with a fresh 5-minute timeout).
+func (s *clientSession) effectiveDeadline(perOp time.Duration) (time.Time, error) {
+	if s.ctx != nil && s.ctx.Err() != nil {
+		return time.Time{}, s.ctx.Err()
+	}
+	var d time.Time
+	if perOp > 0 {
+		d = time.Now().Add(perOp)
+	}
+	if !s.sessionDeadline.IsZero() && (d.IsZero() || s.sessionDeadline.Before(d)) {
+		d = s.sessionDeadline
+	}
+	if s.ctx != nil {
+		if cd, ok := s.ctx.Deadline(); ok && (d.IsZero() || cd.Before(d)) {
+			d = cd
+		}
+	}
+	return d, nil
 }
 
 func (s *clientSession) close() {
@@ -310,13 +339,20 @@ func (s *clientSession) command(line string) (int, string, string, error) {
 }
 
 func (s *clientSession) write(payload string) error {
-	if s.config.WriteTimeout > 0 {
-		if err := s.conn.SetWriteDeadline(time.Now().Add(s.config.WriteTimeout)); err != nil {
+	deadline, err := s.effectiveDeadline(s.config.WriteTimeout)
+	if err != nil {
+		return err
+	}
+	if !deadline.IsZero() {
+		if err := s.conn.SetWriteDeadline(deadline); err != nil {
 			return err
 		}
 	}
 	buf := []byte(payload)
 	for len(buf) > 0 {
+		if s.ctx != nil && s.ctx.Err() != nil {
+			return s.ctx.Err()
+		}
 		n, err := s.conn.Write(buf)
 		if err != nil {
 			return err

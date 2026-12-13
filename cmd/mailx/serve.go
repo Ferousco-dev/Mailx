@@ -86,7 +86,7 @@ func runFull() error {
 	if err != nil {
 		return err
 	}
-	defer q.Close()
+	defer q.CloseClient()
 
 	store, err := storage.NewFileStore(env.StorageRoot())
 	if err != nil {
