@@ -8,7 +8,7 @@ export type Usage = {
   free_daily: number; free_left_today: number; daily_cap: number;
 };
 export type OrgKey = { id: string; name: string; scopes: string[]; created_at: string; last_used_at?: string | null; revoked_at?: string | null; expires_at?: string | null; status?: string };
-export type Email = { id: string; from: string; to: string[]; subject: string; status: string; created_at: string; content_deleted?: boolean };
+export type Email = { id: string; from: string; to: string[] | null; subject: string; status: string; created_at: string; content_deleted?: boolean };
 
 export const PLAN_NAME: Record<string, string> = { free: "Free", payg: "Pay as you go", plus: "Plus", pro: "Pro" };
 

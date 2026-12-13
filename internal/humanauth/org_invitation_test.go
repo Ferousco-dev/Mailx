@@ -35,6 +35,7 @@ func TestMemberCapEnforcedAtInviteAndAccept(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	confirmEmail(t, db, owner.Human.ID)
 	tenant, err := svc.CreateOrganization(ctx, owner.Human.ID, "Acme Inc", "")
 	if err != nil {
 		t.Fatal(err)
@@ -66,6 +67,7 @@ func TestInviteOwnerOnly(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	confirmEmail(t, db, owner.Human.ID)
 	tenant, err := svc.CreateOrganization(ctx, owner.Human.ID, "Acme Inc", "")
 	if err != nil {
 		t.Fatal(err)
@@ -102,6 +104,7 @@ func TestAcceptInviteExistingAccountMustMatchEmail(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	confirmEmail(t, db, owner.Human.ID)
 	tenant, err := svc.CreateOrganization(ctx, owner.Human.ID, "Acme Inc", "")
 	if err != nil {
 		t.Fatal(err)
@@ -162,6 +165,7 @@ func TestAcceptInviteSignsUpUnknownInvitee(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	confirmEmail(t, db, owner.Human.ID)
 	tenant, err := svc.CreateOrganization(ctx, owner.Human.ID, "Acme Inc", "")
 	if err != nil {
 		t.Fatal(err)
@@ -216,6 +220,7 @@ func TestAcceptInviteExpiredToken(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	confirmEmail(t, db, owner.Human.ID)
 	tenant, err := svc.CreateOrganization(ctx, owner.Human.ID, "Acme Inc", "")
 	if err != nil {
 		t.Fatal(err)
@@ -243,6 +248,7 @@ func TestAcceptInviteEmailAlreadyTaken(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	confirmEmail(t, db, owner.Human.ID)
 	tenant, err := svc.CreateOrganization(ctx, owner.Human.ID, "Acme Inc", "")
 	if err != nil {
 		t.Fatal(err)
@@ -294,6 +300,7 @@ func TestInviteEmailHTMLIsEscaped(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	confirmEmail(t, db, owner.Human.ID)
 	tenant, err := svc.CreateOrganization(ctx, owner.Human.ID, `Acme <script>alert(1)</script>`, "")
 	if err != nil {
 		t.Fatal(err)
@@ -322,6 +329,7 @@ func TestInviteRefusesToSendWithoutDashboardURL(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	confirmEmail(t, db, owner.Human.ID)
 	tenant, err := svc.CreateOrganization(ctx, owner.Human.ID, "Acme Inc", "")
 	if err != nil {
 		t.Fatal(err)
@@ -350,6 +358,7 @@ func TestReInvitingSameAddressInvalidatesThePriorLink(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	confirmEmail(t, db, owner.Human.ID)
 	tenant, err := svc.CreateOrganization(ctx, owner.Human.ID, "Acme Inc", "")
 	if err != nil {
 		t.Fatal(err)
@@ -389,6 +398,7 @@ func TestFailedResendDoesNotInvalidateTheWorkingLink(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	confirmEmail(t, db, owner.Human.ID)
 	tenant, err := svc.CreateOrganization(ctx, owner.Human.ID, "Acme Inc", "")
 	if err != nil {
 		t.Fatal(err)
@@ -426,6 +436,7 @@ func TestConcurrentResendsNeverInvalidateBothLinks(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	confirmEmail(t, db, owner.Human.ID)
 	tenant, err := svc.CreateOrganization(ctx, owner.Human.ID, "Acme Inc", "")
 	if err != nil {
 		t.Fatal(err)
@@ -460,5 +471,19 @@ func TestConcurrentResendsNeverInvalidateBothLinks(t *testing.T) {
 	}
 	if working != 1 {
 		t.Fatalf("expected exactly 1 working invitation link out of %d sent, got %d", len(mailer.calls), working)
+	}
+}
+
+// confirmEmail marks a test human's email confirmed, as clicking the link
+// would. Owners must be confirmed to invite when a mailer is set (DEC-265).
+func confirmEmail(t *testing.T, db *database.DB, humanID string) {
+	t.Helper()
+	ctx := context.Background()
+	tok, err := db.CreateEmailVerificationToken(ctx, humanID, "confirm-"+humanID, time.Now().Add(time.Hour))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := db.VerifyEmail(ctx, tok.ID, humanID, time.Now()); err != nil {
+		t.Fatal(err)
 	}
 }

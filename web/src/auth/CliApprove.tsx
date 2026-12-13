@@ -7,6 +7,7 @@ import Icon from "../components/Icon";
 import { ApiError } from "../lib/api";
 import { authed } from "../lib/session";
 import { navigate } from "../lib/router";
+import { createOrg } from "../lib/account";
 
 type Pending = { user_code: string; client_name: string; expires_at: string };
 type Org = { id: string; name: string };
@@ -14,6 +15,7 @@ type State =
   | { kind: "enter" }
   | { kind: "loading" }
   | { kind: "gone" }
+  | { kind: "error"; message: string }
   | { kind: "ready"; login: Pending; orgs: Org[] }
   | { kind: "approved"; org: string }
   | { kind: "denied" };
@@ -36,6 +38,7 @@ export default function CliApprove({ code }: { code: string | null }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
+  const [attempt, setAttempt] = useState(0);
   useEffect(() => {
     if (!code) {
       setState({ kind: "enter" });
@@ -56,15 +59,12 @@ export default function CliApprove({ code }: { code: string | null }) {
         if (!live) return;
         if (e instanceof ApiError && e.status === 404) setState({ kind: "gone" });
         else if (e instanceof ApiError && e.status === 401) navigate(`/login?next=${encodeURIComponent(`/cli?code=${code}`)}`, true);
-        else {
-          setError(errText(e));
-          setState({ kind: "gone" });
-        }
+        else setState({ kind: "error", message: errText(e) }); // server or network trouble: the code may still be good
       });
     return () => {
       live = false;
     };
-  }, [code]);
+  }, [code, attempt]);
 
   if (state.kind === "enter") {
     return (
@@ -95,6 +95,17 @@ export default function CliApprove({ code }: { code: string | null }) {
     return (
       <AuthLayout mark={mark} title="This code has expired" intro={<>Codes expire after 10 minutes and work only once. Run <b>mailx login</b> to get a new one.</>}>
         <div className="auth-form"><AuthAlert message={error} /></div>
+      </AuthLayout>
+    );
+  }
+
+  if (state.kind === "error") {
+    return (
+      <AuthLayout mark={mark} title="Connect the CLI" intro="We couldn't check your code just now.">
+        <div className="auth-form">
+          <AuthAlert message={state.message} />
+          <button className="btn btn-primary auth-submit" type="button" onClick={() => setAttempt((n) => n + 1)}>Try again</button>
+        </div>
       </AuthLayout>
     );
   }
@@ -133,9 +144,13 @@ export default function CliApprove({ code }: { code: string | null }) {
       let id = orgID;
       let name = orgs.find((o) => o.id === id)?.name ?? "";
       if (orgs.length === 0) {
-        const created = await authed<Org>("/v1/orgs", { method: "POST", body: { name: newOrg.trim() } });
+        // Keep the new workspace in this page, so a retry approves it
+        // instead of making a second one. createOrg also refreshes the app.
+        const created = await createOrg(newOrg.trim());
         id = created.id;
         name = created.name;
+        setOrgID(id);
+        setState({ kind: "ready", login, orgs: [created] });
       }
       await authed(`/v1/cli/login/${encodeURIComponent(login.user_code)}/approve`, { method: "POST", body: { tenant_id: id } });
       setState({ kind: "approved", org: name });

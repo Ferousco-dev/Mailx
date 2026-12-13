@@ -9,6 +9,14 @@ import type { OrgKey } from "./types";
 
 const date = (iso?: string | null) => (iso ? new Date(iso).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" }) : "Never");
 
+/** What a key may do, in words. Anything unusual shows its scopes as they are. */
+function canDo(scopes: string[]) {
+  const set = [...scopes].sort().join(" ");
+  if (set === "emails:send") return "Send only";
+  if (scopes.includes("emails:send") && scopes.includes("domains:write")) return "Send and manage";
+  return scopes.join(", ") || "Nothing";
+}
+
 export default function ApiKeys() {
   const org = currentOrg()?.id ?? "";
   const { data, error, reload } = useApi(() => authed<{ data: OrgKey[] }>(`/v1/orgs/${org}/api-keys`), [org]);
@@ -63,12 +71,12 @@ export default function ApiKeys() {
         {error && <p className="empty">{error}</p>}
         {data && live.length === 0 && <p className="empty">No keys yet.</p>}
         {live.length > 0 && (
-          <div className="table" role="table">
+          <div className="table keys" role="table">
             <div className="tr th" role="row"><span>Name</span><span>Can</span><span>Last used</span><span /></div>
             {live.map((k) => (
               <div className="tr" role="row" key={k.id}>
                 <span className="truncate"><b>{k.name}</b></span>
-                <span className="muted truncate">{k.scopes.includes("domains:write") ? "Send and manage" : "Send only"}</span>
+                <span className="muted truncate">{canDo(k.scopes)}</span>
                 <span className="muted">{date(k.last_used_at)}</span>
                 <span><button type="button" className="text-link danger" onClick={() => revoke(k.id)}>Revoke</button></span>
               </div>

@@ -14,8 +14,11 @@ export default function Domains() {
       <PageHead title="Domains" action={!adding && <button className="btn btn-primary" type="button" onClick={() => setAdding(true)}>Add domain</button>} />
       {adding && (
         <section className="card">
-          <h2>Add a domain</h2>
-          <DomainSetup onVerified={() => reload()} />
+          <div className="card-head">
+            <h2>Add a domain</h2>
+            <button className="text-link" type="button" onClick={() => { setAdding(false); reload(); }}>Close</button>
+          </div>
+          <DomainSetup onVerified={() => reload()} onDone={() => { setAdding(false); reload(); }} doneLabel="Done" />
         </section>
       )}
       <section className="card">

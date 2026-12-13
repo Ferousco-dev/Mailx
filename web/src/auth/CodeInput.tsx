@@ -34,17 +34,20 @@ export default function CodeInput({ id, label, value, onChange, groups, kind, er
   }
 
   function type(i: number, raw: string) {
-    const got = clean(raw, kind);
+    let got = clean(raw, kind);
     if (!got) return;
-    const head = value.slice(0, i);
-    set(head + got, i + got.length);
+    // Typing into a filled box whose text was not selected gives old+new:
+    // keep only the new character.
+    if (i < value.length && got.length === 2) got = got[0] === value[i] ? got[1] : got[0];
+    // Replace from i, and keep whatever already follows the typed part.
+    set(value.slice(0, i) + got + value.slice(i + got.length), i + got.length);
   }
 
   function key(i: number, e: KeyboardEvent<HTMLInputElement>) {
     if (e.key === "Backspace") {
       e.preventDefault();
       const at = value.length > i ? i : Math.max(0, i - 1);
-      latest.current = value.slice(0, at);
+      latest.current = value.slice(0, at) + value.slice(at + 1); // the rest moves up a box
       onChange(latest.current);
       refs.current[at]?.focus();
     } else if (e.key === "ArrowLeft" && i > 0) refs.current[i - 1]?.focus();

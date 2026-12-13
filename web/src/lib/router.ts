@@ -8,8 +8,12 @@ window.addEventListener("popstate", () => listeners.forEach((fn) => fn()));
 export function navigate(to: string, replace = false) {
   if (replace) history.replaceState(null, "", to);
   else history.pushState(null, "", to);
-  window.scrollTo(0, 0);
   listeners.forEach((fn) => fn());
+  // The dashboard scrolls inside its panel, the auth pages scroll the window.
+  requestAnimationFrame(() => {
+    window.scrollTo(0, 0);
+    document.querySelector(".panel")?.scrollTo(0, 0);
+  });
 }
 
 export function useLocation() {

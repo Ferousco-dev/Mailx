@@ -30,14 +30,19 @@ export function CopyButton({ text, label = "Copy" }: { text: string; label?: str
   );
 }
 
-type DnsState = { records: DNSRecord[]; signing: boolean };
+// spf: "ok" (published and covers MailX), "add" (the record to publish is in
+// records), "fix" (a record exists that MailX can't merge into automatically),
+// "owner" (only an owner can run the check), "unknown" (DNS failed, or the
+// server can't say yet; nothing for the person to do).
+type SpfState = "ok" | "add" | "fix" | "owner" | "unknown";
+type DnsState = { records: DNSRecord[]; signing: boolean; spf: SpfState };
 
 /**
  * The records the domain needs right now. Ownership comes first; once it
  * passes, MailX makes the DKIM key and the SPF record to add.
  */
 async function recordsFor(d: Domain): Promise<DnsState> {
-  if (d.ownership_state !== "verified") return { records: d.records, signing: false };
+  if (d.ownership_state !== "verified") return { records: d.records, signing: false, spf: "unknown" };
   const out: DNSRecord[] = [];
   let dkim = await orgApi<DkimStatus>(`/v1/domains/${d.id}/dkim`).catch(() => null);
   if (dkim && !dkim.active && !dkim.pending) {
@@ -46,12 +51,26 @@ async function recordsFor(d: Domain): Promise<DnsState> {
       .catch(() => orgApi<DkimStatus>(`/v1/domains/${d.id}/dkim`))
       .catch(() => dkim);
   }
+  const signing = Boolean(dkim?.signing && !dkim.pending);
   const key = dkim?.pending ?? dkim?.active;
-  if (key) out.push(key.dns);
-  const spf = await orgApi<Spf>(`/v1/domains/${d.id}/spf`).catch(() => null);
+  if (key && !signing) out.push(key.dns); // once DKIM signs, its record is done
+  // The check reads the domain's live SPF record, so a domain that already
+  // has one is told to update it, never to publish a second (that breaks
+  // SPF). The plain GET makes no DNS lookup, so it is never shown as a
+  // record to add. The check needs domains:write (owners).
+  let forbidden = false;
+  const spf = await orgApi<Spf>(`/v1/domains/${d.id}/spf/verify`, { method: "POST" }).catch((err) => {
+    forbidden = err instanceof ApiError && err.status === 403;
+    return null;
+  });
   const e = spf?.expected;
-  if (e && e.action !== "none" && e.type && e.name && e.value) out.push({ type: e.type, name: e.name, value: e.value });
-  return { records: out, signing: Boolean(dkim?.signing && !dkim.pending) };
+  let spfState: SpfState = forbidden ? "owner" : "unknown";
+  if (spf?.status === "verified" || e?.action === "none") spfState = "ok";
+  else if (e && (e.action === "create" || e.action === "update_existing") && e.type && e.name && e.value) {
+    out.push({ type: e.type, name: e.name, value: e.value });
+    spfState = "add";
+  } else if (spf && ["mismatch", "conflict", "invalid"].includes(spf.status)) spfState = "fix"; // their record needs a hand edit
+  return { records: out, signing, spf: spfState };
 }
 
 /**
@@ -62,7 +81,7 @@ async function recordsFor(d: Domain): Promise<DnsState> {
 export function DomainSetup({ initial, onVerified, onDone, doneLabel }: { initial?: Domain | null; onVerified?: (d: Domain) => void; onDone?: () => void; doneLabel?: string }) {
   const [name, setName] = useState("");
   const [domain, setDomain] = useState<Domain | null>(initial ?? null);
-  const [dns, setDns] = useState<DnsState>({ records: initial?.records ?? [], signing: false });
+  const [dns, setDns] = useState<DnsState>({ records: initial?.records ?? [], signing: false, spf: "unknown" });
   const [busy, setBusy] = useState(false);
   const [checking, setChecking] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -101,8 +120,10 @@ export function DomainSetup({ initial, onVerified, onDone, doneLabel }: { initia
     }
   }
 
-  // Keep checking DNS while the page is open, until everything passes.
-  const pending = Boolean(domain) && (!owned || !dns.signing);
+  // Keep checking DNS while the page is open, until DKIM signs and SPF
+  // passes. SPF never blocks sending; it only helps the inbox.
+  const ready = dns.signing && (dns.spf === "ok" || dns.spf === "unknown");
+  const pending = Boolean(domain) && (!owned || !ready);
   useEffect(() => {
     if (!pending) return;
     const id = window.setInterval(check, 15000);
@@ -116,7 +137,7 @@ export function DomainSetup({ initial, onVerified, onDone, doneLabel }: { initia
     try {
       const d = await orgApi<Domain>("/v1/domains", { method: "POST", body: { name: name.trim().toLowerCase() } });
       setDomain(d);
-      setDns({ records: d.records, signing: false });
+      setDns({ records: d.records, signing: false, spf: "unknown" });
     } catch (err) {
       setError(msg(err));
     } finally {
@@ -139,9 +160,11 @@ export function DomainSetup({ initial, onVerified, onDone, doneLabel }: { initia
 
   const status = !owned
     ? <span>Waiting for DNS on <b>{domain.name}</b>. We check every few seconds.</span>
-    : dns.signing
+    : ready
       ? <span><b>{domain.name}</b> is ready to send.</span>
-      : <span><b>{domain.name}</b> is verified. Add {dns.records.length === 1 ? "this record" : "these records"} so your email lands in the inbox.</span>;
+      : dns.records.length > 0
+        ? <span><b>{domain.name}</b> is verified. Add {dns.records.length === 1 ? "this record" : "these records"} so your email lands in the inbox.</span>
+        : <span><b>{domain.name}</b> is {dns.signing ? "signing email" : "verified"}.</span>;
   return (
     <div className="dns">
       <AuthAlert message={error} />
@@ -150,7 +173,9 @@ export function DomainSetup({ initial, onVerified, onDone, doneLabel }: { initia
         {status}
       </div>
       {!owned && <p className="dns-help">Add this record at your DNS host. Changes can take a few minutes to show up.</p>}
-      {dns.records.length > 0 && !dns.signing && (
+      {owned && dns.spf === "fix" && <p className="dns-help">Your domain's SPF record needs a manual fix before it can include MailX. Check it at your DNS host.</p>}
+      {owned && dns.spf === "owner" && <p className="dns-help">A workspace owner can check this domain's SPF record here.</p>}
+      {dns.records.length > 0 && (
         <div className="dns-table" role="table" aria-label="DNS records">
           <div className="dns-row dns-headrow" role="row">
             <span role="columnheader">Type</span><span role="columnheader">Name</span><span role="columnheader">Value</span><span />

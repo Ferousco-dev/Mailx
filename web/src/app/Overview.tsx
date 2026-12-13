@@ -40,7 +40,7 @@ export default function Overview() {
       <div className="stats">
         <Stat label="Sent today" value={usage.data ? fmt(usage.data.used_today) : "-"} />
         <Stat label="Domains" value={domains.data ? String(domains.data.data.length) : "-"} sub={verified ? <><Icon icon={CheckmarkCircle02Icon} size={14} /> {verified.name}</> : undefined} />
-        <Stat label="Emails" value={emails.data ? String(emails.data.data.length) : "-"} />
+        <Stat label="Recent" value={emails.data ? String(emails.data.data.length) : "-"} />
       </div>
 
       {verified && (

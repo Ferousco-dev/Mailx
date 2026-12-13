@@ -83,6 +83,15 @@ export async function finishOAuth(provider: "github", search: string): Promise<{
 }
 
 let refreshing: Promise<boolean> | null = null;
+// Bumped on logout. A refresh that started before it must not sign the tab
+// back in: it revokes the token it got instead.
+let epoch = 0;
+
+// Only a refused token ends the session. A network error or a server
+// outage keeps the refresh token so the next try can still use it.
+function isDefinitive(e: unknown) {
+  return e instanceof ApiError && e.status >= 400 && e.status < 500 && e.status !== 429;
+}
 
 /** Restores the session from the refresh token, once at a time. */
 export function restore(): Promise<boolean> {
@@ -95,19 +104,28 @@ export function restore(): Promise<boolean> {
     token = null;
   }
   if (!token) return Promise.resolve(false);
+  const started = epoch;
   refreshing = request<SessionResponse>("/v1/auth/refresh", { method: "POST", body: { refresh_token: token } })
     .then((s) => {
+      if (started !== epoch) {
+        revoke(s.refresh_token);
+        return false;
+      }
       set(s);
       return true;
     })
-    .catch(() => {
-      set(null);
+    .catch((e) => {
+      if (started === epoch && isDefinitive(e)) set(null);
       return false;
     })
     .finally(() => {
       refreshing = null;
     });
   return refreshing;
+}
+
+function revoke(token: string) {
+  return request("/v1/auth/logout", { method: "POST", body: { refresh_token: token } }).catch(() => undefined);
 }
 
 export async function logOut() {
@@ -117,8 +135,9 @@ export async function logOut() {
   } catch {
     token = null;
   }
+  epoch++;
   set(null);
-  if (token) await request("/v1/auth/logout", { method: "POST", body: { refresh_token: token } }).catch(() => undefined);
+  if (token) await revoke(token);
 }
 
 /** An authenticated call; on an expired access token it refreshes once. */
@@ -139,8 +158,11 @@ export function forgotPassword(email: string) {
   return request("/v1/auth/forgot-password", { method: "POST", body: { email } });
 }
 
-export function resetPassword(token: string, password: string) {
-  return request("/v1/auth/reset-password", { method: "POST", body: { token, new_password: password, confirm_password: password } });
+/** A reset ends every session on the server, so this tab signs out too. */
+export async function resetPassword(token: string, password: string) {
+  await request("/v1/auth/reset-password", { method: "POST", body: { token, new_password: password, confirm_password: password } });
+  epoch++;
+  set(null);
 }
 
 export function verifyEmail(token: string) {

@@ -105,3 +105,19 @@ func TestCLILoginClaimedOnce(t *testing.T) {
 		t.Fatalf("%d racers collected the login, want 1", won)
 	}
 }
+
+// A login approved between the claim and the status read is still live:
+// the CLI keeps polling and claims it next time, instead of being told it
+// expired.
+func TestCLILoginPollStateApprovedIsPending(t *testing.T) {
+	now := time.Now()
+	if err := cliLoginPollState("approved", now.Add(time.Minute), nil, now); !errors.Is(err, ErrCLILoginPending) {
+		t.Fatalf("live approval: want pending, got %v", err)
+	}
+	if err := cliLoginPollState("approved", now.Add(-time.Second), nil, now); !errors.Is(err, ErrCLILoginExpired) {
+		t.Fatalf("expired approval: want expired, got %v", err)
+	}
+	if err := cliLoginPollState("consumed", now.Add(time.Minute), nil, now); !errors.Is(err, ErrCLILoginExpired) {
+		t.Fatalf("consumed: want expired, got %v", err)
+	}
+}

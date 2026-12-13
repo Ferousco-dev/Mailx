@@ -325,6 +325,9 @@ func (s *Service) Refresh(ctx context.Context, rawRefreshToken string) (Session,
 	}
 
 	h, err := s.db.GetHuman(ctx, rec.HumanID)
+	if errors.Is(err, database.ErrNotFound) {
+		return Session{}, ErrRefreshTokenInvalid // account deleted
+	}
 	if err != nil {
 		return Session{}, fmt.Errorf("humanauth: get human: %w", err)
 	}
@@ -527,6 +530,9 @@ func (s *Service) InviteToOrganization(ctx context.Context, inviterHumanID, tena
 	inviter, err := s.db.GetHuman(ctx, inviterHumanID)
 	if err != nil {
 		return fmt.Errorf("humanauth: get inviter: %w", err)
+	}
+	if s.RequiresEmailVerification() && inviter.EmailVerifiedAt == nil {
+		return ErrEmailNotVerified // inviting is an owner action (DEC-265)
 	}
 	raw, err := generateRawToken()
 	if err != nil {

@@ -400,3 +400,7 @@ User set a new product direction (trust-first, developer-first, CLI-first; `docs
 
 ## 2026-12-13 web auth flows, onboarding, dashboard (DEC-265, DEC-266)
 - User asked for forgot password, required email confirmation, very simple onboarding (domain, auto-configure, test key, test email) and a stokk-studio style dashboard with a plan-based usage card; CLI stays first. Built server gate and dashboard session, web pages, tests; checked sign-up to dashboard live. Found and fixed: gate would lock out servers without a mailer; GitHub accounts were never marked confirmed; DKIM records only exist after ownership passes.
+
+## 2026-12-13 PR #45 review fixes
+- CodeRabbit raised 9 inline and about 24 summary findings. Fixed the server ones with tests, each broken on purpose first (invite and members verification gate, CLI approve mint limit, poll race DEF-034, 503 on lookup failure). Also made `POST /v1/auth/refresh` return 503 instead of 401 on a lookup failure, which the web fix depends on.
+- Web: fixed every finding except the Vite upgrade, which needs a download and the owner's OK (RSK-061). Gates: gofmt, go vet, `go test -race -p 1 ./...` exit 0, `npm run build` ok. Live check in the browser at desktop and phone width.

@@ -130,6 +130,7 @@ function KeyStep({ domain, to }: { domain: string; to: string }) {
         <button className="btn btn-ghost auth-submit" type="button" onClick={make} disabled={busy}>{busy ? "Creating..." : "You have a test key. Make a new one"}</button>
       )}
       {!key && !existing && busy && <p className="muted small">Creating your key...</p>}
+      {!key && !existing && !busy && error && <button className="btn btn-ghost auth-submit" type="button" onClick={make}>Try again</button>}
       <div className="onb-test">
         <p className="onb-label">Send a test email</p>
         <TestSend domain={domain} to={to} />

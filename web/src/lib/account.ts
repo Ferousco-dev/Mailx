@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { ApiError } from "./api";
-import { authed, onSessionChange } from "./session";
+import { authed, currentHuman, onSessionChange } from "./session";
 
 // The signed-in person's account and the organization the app is acting for.
 
@@ -10,10 +10,16 @@ export type Me = { id: string; name: string; email: string; email_verified_at: s
 const ORG_KEY = "mailx.org"; // which org was open last; an id, not a secret
 let me: Me | null = null;
 let loading: Promise<Me> | null = null;
+let gen = 0; // bumped when the signed-in person changes
 const listeners = new Set<() => void>();
 const emit = () => listeners.forEach((fn) => fn());
 
 onSessionChange(() => {
+  // A token renewal for the same person keeps the account. Sign-out or a
+  // different sign-in drops it, and any load still in flight is ignored.
+  const h = currentHuman();
+  if (me && h && me.id === h.id) return;
+  gen++;
   me = null;
   loading = null;
   emit();
@@ -22,16 +28,19 @@ onSessionChange(() => {
 export function loadMe(force = false): Promise<Me> {
   if (me && !force) return Promise.resolve(me);
   if (loading && !force) return loading;
-  loading = authed<Me>("/v1/me")
+  const mine = gen;
+  const p: Promise<Me> = authed<Me>("/v1/me")
     .then((m) => {
+      if (mine !== gen) throw new ApiError(401, "signed_out", "Please sign in again.");
       me = { ...m, organizations: m.organizations ?? [] };
       emit();
       return me;
     })
     .finally(() => {
-      loading = null;
+      if (loading === p) loading = null;
     });
-  return loading;
+  loading = p;
+  return p;
 }
 
 export function currentOrg(): Org | null {

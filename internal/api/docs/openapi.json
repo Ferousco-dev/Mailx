@@ -198,7 +198,7 @@
     "/cli/login/{code}/approve": {
       "post": {
         "summary": "Approve a CLI login for an organization",
-        "description": "Signed-in person (JWT) who owns the organization: approving mints an API key, which only owners may do. Non-members get 404, members who are not owners 403 not_org_owner, and an owner whose email is unconfirmed 403 email_not_verified when the server requires it (DEC-265).",
+        "description": "Signed-in person (JWT) who owns the organization: approving mints an API key, which only owners may do. Non-members get 404, members who are not owners 403 not_org_owner, and an owner whose email is unconfirmed 403 email_not_verified when the server requires it (DEC-265). Approving draws from the same per-person key-creation limit as POST /orgs/{id}/api-keys (429 when it is spent).",
         "security": [
           {
             "HumanAuth": []
@@ -394,7 +394,8 @@
         "requestBody": {"required": true, "content": {"application/json": {"schema": {"$ref": "#/components/schemas/RefreshRequest"}}}},
         "responses": {
           "200": {"description": "OK", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Session"}}}},
-          "401": {"description": "Invalid, expired, or revoked refresh token", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/APIError"}}}}
+          "401": {"description": "Invalid, expired, or revoked refresh token", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/APIError"}}}},
+          "503": {"description": "The token could not be checked right now (authentication_unavailable). Keep the refresh token and retry.", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/APIError"}}}}
         }
       }
     },
@@ -483,7 +484,7 @@
     "/orgs/{id}/invites": {
       "post": {
         "summary": "Invite someone to join the organization by email",
-        "description": "Requires a human access token (HumanAuth) belonging to an OWNER of this organization (403 not_org_owner otherwise). No separate invite-code flow: only the invitee's email is needed. Sends an email (via MailX's own outbound pipeline) showing the org name, org logo and inviter avatar when set, and an accept link. The token is single-use and expires 5 hours after issuance. Rate-limited per inviting human, separately from and tighter than ordinary API traffic, since it triggers a real outbound email send.",
+        "description": "Requires a human access token (HumanAuth) belonging to an OWNER of this organization (403 not_org_owner otherwise) whose email is confirmed when the server requires it (403 email_not_verified, DEC-265). No separate invite-code flow: only the invitee's email is needed. Sends an email (via MailX's own outbound pipeline) showing the org name, org logo and inviter avatar when set, and an accept link. The token is single-use and expires 5 hours after issuance. Rate-limited per inviting human, separately from and tighter than ordinary API traffic, since it triggers a real outbound email send.",
         "security": [{"HumanAuth": []}],
         "parameters": [
           {"name": "id", "in": "path", "required": true, "schema": {"type": "string"}, "description": "Organization (tenant) ID."}
@@ -491,7 +492,7 @@
         "requestBody": {"required": true, "content": {"application/json": {"schema": {"$ref": "#/components/schemas/InviteRequest"}}}},
         "responses": {
           "200": {"description": "OK", "content": {"application/json": {"schema": {"type": "object", "properties": {"message": {"type": "string"}}}}}},
-          "403": {"description": "Caller is not an owner of this organization", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/APIError"}}}}
+          "403": {"description": "Caller is not an owner of this organization (not_org_owner), or has not confirmed their email (email_not_verified)", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/APIError"}}}}
         }
       },
       "get": {
@@ -537,10 +538,10 @@
     "/orgs/{id}/members": {
       "get": {
         "summary": "List an organization's members",
-        "description": "Any member may call it; non-members get 404.",
+        "description": "Any member with a confirmed email may call it (403 email_not_verified when the server requires one, DEC-265); non-members get 404.",
         "security": [{"HumanAuth": []}],
         "parameters": [{"name": "id", "in": "path", "required": true, "schema": {"type": "string"}, "description": "Organization (tenant) ID."}],
-        "responses": { "200": {"description": "OK", "content": {"application/json": {"schema": {"type": "object", "properties": {"data": {"type": "array", "items": {"type": "object", "properties": {"human_id": {"type": "string"}, "name": {"type": "string"}, "email": {"type": "string"}, "avatar_url": {"type": "string", "nullable": true}, "role": {"type": "string"}, "joined_at": {"type": "string", "format": "date-time"}}}}}}}}}, "401": {"description": "Missing or invalid access token", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/APIError"}}}}, "404": {"description": "Organization not found or caller is not a member", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/APIError"}}}} }
+        "responses": { "200": {"description": "OK", "content": {"application/json": {"schema": {"type": "object", "properties": {"data": {"type": "array", "items": {"type": "object", "properties": {"human_id": {"type": "string"}, "name": {"type": "string"}, "email": {"type": "string"}, "avatar_url": {"type": "string", "nullable": true}, "role": {"type": "string"}, "joined_at": {"type": "string", "format": "date-time"}}}}}}}}}, "401": {"description": "Missing or invalid access token", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/APIError"}}}}, "403": {"description": "Email not confirmed (email_not_verified)", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/APIError"}}}}, "404": {"description": "Organization not found or caller is not a member", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/APIError"}}}} }
       }
     },
     "/orgs/{id}/members/{humanId}": {

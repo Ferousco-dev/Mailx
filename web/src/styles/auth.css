@@ -90,6 +90,7 @@
 .code-box.is-filled { background: #fff; box-shadow: inset 0 0 0 1.5px var(--line); }
 .code-box.is-filled:focus { box-shadow: var(--focus-ring); }
 .code.is-error .code-box { box-shadow: inset 0 0 0 2px #e5484d; }
+.code.is-error .code-box:focus-visible { box-shadow: inset 0 0 0 2px #e5484d, 0 0 0 3px rgba(11, 11, 12, .3); }
 .code-show { margin-top: 26px; }
 .code-show .code-box { height: 52px; }
 

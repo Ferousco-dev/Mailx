@@ -41,29 +41,22 @@ func (h *DashboardHandler) orgAccess(w http.ResponseWriter, r *http.Request, own
 		return "", "", false
 	}
 	tenantID = r.PathValue("id")
-	member, err := h.DB.IsTenantMember(r.Context(), tenantID, humanID)
-	if err != nil {
-		httpx.WriteError(w, r, httpx.NewError(httpx.ErrInternal, "internal_error", "failed to check organization membership"))
-		return "", "", false
-	}
-	if !member {
+	role, verified, err := h.DB.DashboardAccess(r.Context(), tenantID, humanID)
+	if errors.Is(err, database.ErrNotFound) {
 		httpx.WriteError(w, r, httpx.NewError(httpx.ErrNotFoundType, "organization_not_found", "organization not found"))
 		return "", "", false
 	}
-	if ownerOnly {
-		role, verified, err := h.DB.DashboardAccess(r.Context(), tenantID, humanID)
-		if err != nil {
-			httpx.WriteError(w, r, httpx.NewError(httpx.ErrInternal, "internal_error", "failed to check organization ownership"))
-			return "", "", false
-		}
-		if role != "owner" {
-			httpx.WriteError(w, r, httpx.NewError(httpx.ErrForbidden, "not_org_owner", "only an organization owner can do this"))
-			return "", "", false
-		}
-		if !verified && h.RequireVerifiedEmail { // owner actions (keys, invites, settings) need a confirmed email (DEC-265)
-			httpx.WriteError(w, r, httpx.NewError(httpx.ErrForbidden, "email_not_verified", "confirm your email to continue"))
-			return "", "", false
-		}
+	if err != nil {
+		httpx.WriteError(w, r, httpx.NewError(httpx.ErrInternal, "internal_error", "failed to check organization access"))
+		return "", "", false
+	}
+	if ownerOnly && role != "owner" {
+		httpx.WriteError(w, r, httpx.NewError(httpx.ErrForbidden, "not_org_owner", "only an organization owner can do this"))
+		return "", "", false
+	}
+	if !verified && h.RequireVerifiedEmail { // every organization action needs a confirmed email (DEC-265)
+		httpx.WriteError(w, r, httpx.NewError(httpx.ErrForbidden, "email_not_verified", "confirm your email to continue"))
+		return "", "", false
 	}
 	return humanID, tenantID, true
 }

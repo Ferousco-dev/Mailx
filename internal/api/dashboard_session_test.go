@@ -7,6 +7,11 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"testing"
+
+	"github.com/Ferousco-dev/mailx/internal/api/emails"
+	"github.com/Ferousco-dev/mailx/internal/api/limits"
+	"github.com/Ferousco-dev/mailx/internal/humanauth"
+	"github.com/Ferousco-dev/mailx/internal/storage"
 )
 
 // doOrg is d.do for the web app: a browser session acting for org.
@@ -112,5 +117,58 @@ func TestNoMailerMeansNoVerificationGate(t *testing.T) {
 	}
 	if rec := d.do(t, "POST", "/v1/orgs/"+org.ID+"/api-keys", s.AccessToken, map[string]any{"name": "k", "scopes": []string{"emails:send"}}); rec.Code != http.StatusCreated {
 		t.Fatalf("api key without a mailer: %d %s", rec.Code, rec.Body)
+	}
+}
+
+// An unconfirmed member can't read organization data, and an unconfirmed
+// owner can't invite people (DEC-265).
+func TestUnverifiedCannotReadMembersOrInvite(t *testing.T) {
+	d := newDashAPI(t)
+	ctx := context.Background()
+	s, err := d.svc.SignUp(ctx, "New", "fresh@example.com", "hunter22hunter")
+	if err != nil {
+		t.Fatal(err)
+	}
+	org, err := d.svc.CreateOrganization(ctx, s.Human.ID, "Fresh", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rec := d.do(t, "GET", "/v1/orgs/"+org.ID+"/members", s.AccessToken, nil); rec.Code != http.StatusForbidden || errCode(t, rec) != "email_not_verified" {
+		t.Fatalf("members: want 403 email_not_verified, got %d %s", rec.Code, rec.Body)
+	}
+	if rec := d.do(t, "POST", "/v1/orgs/"+org.ID+"/invites", s.AccessToken, map[string]any{"email": "pal@example.com"}); rec.Code != http.StatusForbidden || errCode(t, rec) != "email_not_verified" {
+		t.Fatalf("invite: want 403 email_not_verified, got %d %s", rec.Code, rec.Body)
+	}
+	markVerified(t, d.db, s.Human.ID)
+	if rec := d.do(t, "GET", "/v1/orgs/"+org.ID+"/members", s.AccessToken, nil); rec.Code != http.StatusOK {
+		t.Fatalf("members after verifying: %d %s", rec.Code, rec.Body)
+	}
+}
+
+// Approving a CLI login mints a key, so it draws from the same per-human
+// bucket as creating keys directly.
+func TestCLIApproveCountsAgainstKeyMintLimit(t *testing.T) {
+	p := testPolicy()
+	p.APIKeyMintRate, p.APIKeyMintBurst = 0.001, 1
+	rig := newAbuseRig(t, p)
+	svc, err := humanauth.NewService(rig.db, []byte("test-secret-at-least-32-bytes-long!!"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	store, err := storage.NewFileStore(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	mux := newMux(emails.NewEmailHandler(rig.db, store), rig.auth, func() error { return nil }, routeServices{humanAuth: svc, abuse: &limits.AbuseControls{Limiter: rig.limit, Policy: p}})
+	d := dashAPI{mux: mux, db: rig.db, svc: svc}
+	f := newDashFixture(t, d)
+
+	if rec := d.do(t, "POST", "/v1/orgs/"+f.orgID+"/api-keys", f.owner.AccessToken, map[string]any{"name": "k", "scopes": []string{"emails:send"}}); rec.Code != http.StatusCreated {
+		t.Fatalf("first key: %d %s", rec.Code, rec.Body)
+	}
+	code := startCLILogin(t, d)["user_code"].(string)
+	rec := d.do(t, "POST", "/v1/cli/login/"+code+"/approve", f.owner.AccessToken, map[string]any{"tenant_id": f.orgID})
+	if rec.Code != http.StatusTooManyRequests {
+		t.Fatalf("approve with the mint bucket empty: want 429, got %d %s", rec.Code, rec.Body)
 	}
 }

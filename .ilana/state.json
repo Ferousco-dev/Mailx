@@ -15,9 +15,9 @@
     "DOM": 0,
     "DES": 8,
     "TC": 0,
-    "DEF": 33,
+    "DEF": 34,
     "CR": 25,
-    "RSK": 60,
+    "RSK": 61,
     "DEC": 266,
     "MET": 72,
     "ETH": 1
@@ -37,8 +37,8 @@
     "last_completed_milestone": "Developer CLI stage 2: browser login and web sign-in (DEC-260, DEC-261)",
     "ilana_current_through": "Developer CLI stage 2",
     "current_milestone": "Web app dashboard",
-    "current_milestone_status": "Sign in, sign up and CLI approval pages built in web/; dashboard not started.",
-    "next_milestone": "Auto top-up (RSK-056); user logo in web/; dashboard pages in web/; mailx keys commands; new-account warm-up; v0.49 stress test; deploy.",
+    "current_milestone_status": "Auth flows, onboarding and dashboard pages built in web/ (DEC-265, DEC-266); PR #45 review fixes applied.",
+    "next_milestone": "Serve web/dist from the Go server; one-click DNS setup; auto top-up (RSK-056); user logo in web/; mailx keys commands; new-account warm-up; v0.49 stress test; deploy.",
     "broadcast_controls": {
       "status": "implemented in PR #30; pending review",
       "decision": "DEC-250",

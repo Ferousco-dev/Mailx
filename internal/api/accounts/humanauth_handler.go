@@ -125,8 +125,12 @@ func (h *HumanAuthHandler) HandleRefresh(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	session, err := h.Svc.Refresh(r.Context(), req.RefreshToken)
-	if err != nil {
+	if errors.Is(err, humanauth.ErrRefreshTokenInvalid) {
 		httpx.WriteError(w, r, httpx.NewError(httpx.ErrAuthentication, "invalid_refresh_token", "refresh token is invalid, expired, or revoked"))
+		return
+	}
+	if err != nil { // lookup failed: keep the client's token, it may still be good
+		httpx.WriteError(w, r, httpx.NewError(httpx.ErrTemporarilyUnavailable, "authentication_unavailable", "authentication is temporarily unavailable"))
 		return
 	}
 	httpx.WriteJSON(w, http.StatusOK, sessionResponseFrom(session))
@@ -349,6 +353,10 @@ func (h *HumanAuthHandler) HandleCreateInvite(w http.ResponseWriter, r *http.Req
 		return
 	}
 	if err := h.Svc.InviteToOrganization(r.Context(), humanID, tenantID, req.Email); err != nil {
+		if errors.Is(err, humanauth.ErrEmailNotVerified) {
+			httpx.WriteError(w, r, httpx.NewError(httpx.ErrForbidden, "email_not_verified", "confirm your email to continue"))
+			return
+		}
 		if errors.Is(err, humanauth.ErrNotOrgOwner) {
 			httpx.WriteError(w, r, httpx.NewError(httpx.ErrForbidden, "not_org_owner", "only an organization owner can send invitations"))
 			return
@@ -393,7 +401,7 @@ func (h *HumanAuthHandler) HandleAcceptInvite(w http.ResponseWriter, r *http.Req
 	if token, ok := extractBearerHumanToken(r); ok {
 		claims, err := h.Svc.VerifyAccessToken(r.Context(), token)
 		if err != nil {
-			httpx.WriteError(w, r, httpx.NewError(httpx.ErrAuthentication, "invalid_access_token", "access token is invalid or expired"))
+			writeTokenError(w, r, err)
 			return
 		}
 		existingHumanID = claims.HumanID
@@ -448,10 +456,22 @@ func HumanAuthMiddleware(svc *humanauth.Service) func(http.Handler) http.Handler
 			}
 			claims, err := svc.VerifyAccessToken(r.Context(), token)
 			if err != nil {
-				httpx.WriteError(w, r, httpx.NewError(httpx.ErrAuthentication, "invalid_access_token", "access token is invalid or expired"))
+				writeTokenError(w, r, err)
 				return
 			}
 			next.ServeHTTP(w, httpx.WithHumanID(r, claims.HumanID))
 		})
 	}
+}
+
+// writeTokenError answers a failed access-token check: 401 only when the
+// token is bad or its session ended. A failed session lookup (database
+// down) is 503, so the web app keeps its refresh token instead of signing
+// the person out.
+func writeTokenError(w http.ResponseWriter, r *http.Request, err error) {
+	if errors.Is(err, humanauth.ErrInvalidToken) {
+		httpx.WriteError(w, r, httpx.NewError(httpx.ErrAuthentication, "invalid_access_token", "access token is invalid or expired"))
+		return
+	}
+	httpx.WriteError(w, r, httpx.NewError(httpx.ErrTemporarilyUnavailable, "authentication_unavailable", "authentication is temporarily unavailable"))
 }

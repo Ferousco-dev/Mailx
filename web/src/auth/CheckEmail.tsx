@@ -8,6 +8,9 @@ import { logOut, resendVerification } from "../lib/session";
 import { loadMe, useMe } from "../lib/account";
 import { navigate } from "../lib/router";
 
+// Confirmed: show the page this tab was opened on (a /cli link keeps its code).
+const stay = () => navigate(location.pathname + location.search, true);
+
 /** Shown after sign-up until the email is confirmed. */
 export default function CheckEmail() {
   const { me } = useMe();
@@ -18,12 +21,12 @@ export default function CheckEmail() {
   // Confirming in another tab moves this one on by itself.
   useEffect(() => {
     const id = window.setInterval(() => {
-      loadMe(true).then((m) => m.email_verified_at && navigate("/", true)).catch(() => undefined);
+      loadMe(true).then((m) => m.email_verified_at && stay()).catch(() => undefined);
     }, 5000);
     return () => window.clearInterval(id);
   }, []);
   useEffect(() => {
-    if (me?.email_verified_at) navigate("/", true);
+    if (me?.email_verified_at) stay();
   }, [me]);
 
   async function resend() {

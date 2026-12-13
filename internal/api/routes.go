@@ -272,7 +272,9 @@ func newMux(h *emails.EmailHandler, authSvc authService, readiness func() error,
 			mux.Handle("POST /v1/cli/login", httpx.Chain(http.HandlerFunc(ch.HandleStart), limits.AuthIPLimitMiddleware(abuse)))
 			mux.Handle("POST /v1/cli/login/token", httpx.Chain(http.HandlerFunc(ch.HandleToken), limits.AuthIPLimitMiddleware(abuse)))
 			mux.Handle("GET /v1/cli/login/{code}", orgsAuthenticated(http.HandlerFunc(ch.HandleGet)))
-			mux.Handle("POST /v1/cli/login/{code}/approve", orgsAuthenticated(http.HandlerFunc(ch.HandleApprove)))
+			// Approving mints a key at collection, so it draws from the
+			// same per-human mint bucket as creating a key directly.
+			mux.Handle("POST /v1/cli/login/{code}/approve", orgsAuthenticated(httpx.Chain(http.HandlerFunc(ch.HandleApprove), accounts.APIKeyMintLimitMiddleware(abuse))))
 			mux.Handle("POST /v1/cli/login/{code}/deny", orgsAuthenticated(http.HandlerFunc(ch.HandleDeny)))
 		}
 	}

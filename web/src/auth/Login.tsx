@@ -19,6 +19,7 @@ export default function Login({ next, initialMfaToken }: { next: string | null; 
   const [password, setPassword] = useState("");
   const [mfaToken, setMfaToken] = useState<string | null>(initialMfaToken ?? null);
   const [code, setCode] = useState("");
+  const [backup, setBackup] = useState(false); // typing a backup code instead of an app code
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -28,7 +29,7 @@ export default function Login({ next, initialMfaToken }: { next: string | null; 
     setError(null);
     try {
       if (mfaToken) {
-        await verifyMFA(mfaToken, code.trim());
+        await verifyMFA(mfaToken, code.trim().toLowerCase());
         navigate(target, true);
         return;
       }
@@ -40,20 +41,51 @@ export default function Login({ next, initialMfaToken }: { next: string | null; 
       }
       navigate(target, true);
     } catch (err) {
-      setError(message(err));
+      const mfaFailed = mfaToken && err instanceof ApiError && err.status === 401;
+      setError(mfaFailed ? "That code didn't work. Check it and try again, or start over." : message(err));
       setBusy(false);
     }
   }
 
+  function switchCode() {
+    setBackup((b) => !b);
+    setCode("");
+    setError(null);
+  }
+
+  // A challenge that keeps failing (expired, or too many tries) can't be
+  // saved: start sign-in again, which for GitHub means a fresh GitHub trip.
+  function startOver() {
+    setMfaToken(null);
+    setCode("");
+    setBackup(false);
+    setError(null);
+  }
+
   if (mfaToken) {
+    const ready = backup ? code.replace(/[\s-]/g, "").length === 16 : code.trim().length === 6;
     return (
-      <AuthLayout title="Enter your code" intro="Open your authenticator app and type the 6-digit code.">
+      <AuthLayout
+        title="Enter your code"
+        intro={backup ? "Type one of the backup codes you saved when you turned on two-step sign-in." : "Open your authenticator app and type the 6-digit code."}
+      >
         <form className="auth-form" onSubmit={submit} noValidate>
           <AuthAlert message={error} />
-          <CodeInput id="code" label="6-digit code" value={code} onChange={setCode} groups={[3, 3]} kind="digits" autoFocus error={Boolean(error)} />
-          <button className="btn btn-primary auth-submit" type="submit" disabled={busy || code.trim().length < 6}>
+          {backup ? (
+            <TextField
+              id="backup" label="Backup code" placeholder="xxxx-xxxx-xxxx-xxxx" autoComplete="off" spellCheck={false}
+              maxLength={19} value={code} onChange={(e) => setCode(e.target.value)} autoFocus
+            />
+          ) : (
+            <CodeInput id="code" label="6-digit code" value={code} onChange={setCode} groups={[3, 3]} kind="digits" autoFocus error={Boolean(error)} />
+          )}
+          <button className="btn btn-primary auth-submit" type="submit" disabled={busy || !ready}>
             {busy ? "Checking..." : "Continue"}
           </button>
+          <p className="auth-forgot">
+            <button type="button" className="auth-linkbtn" onClick={switchCode}>{backup ? "Use your app instead" : "Use a backup code"}</button>
+            {error && <> · <button type="button" className="auth-linkbtn" onClick={startOver}>Start over</button></>}
+          </p>
         </form>
       </AuthLayout>
     );

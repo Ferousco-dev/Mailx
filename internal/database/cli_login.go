@@ -215,15 +215,24 @@ func (db *DB) ClaimCLILogin(ctx context.Context, deviceCode string, now time.Tim
 	if err != nil {
 		return "", "", fmt.Errorf("database: poll cli login: %w", normalizeErr(err))
 	}
+	return "", "", cliLoginPollState(status, expires, lastPoll, now)
+}
+
+// cliLoginPollState says why a login could not be claimed, from the row as
+// it was before this poll.
+func cliLoginPollState(status string, expires time.Time, lastPoll *time.Time, now time.Time) error {
 	switch {
-	case !expires.After(now), status == "consumed", status == "approved":
-		// approved here means it expired before collection.
-		return "", "", ErrCLILoginExpired
+	case !expires.After(now), status == "consumed":
+		return ErrCLILoginExpired
+	case status == "approved":
+		// Approved after the claim looked, and not yet expired: the next
+		// poll claims it, so the CLI keeps polling.
+		return ErrCLILoginPending
 	case status == "denied":
-		return "", "", ErrCLILoginDenied
+		return ErrCLILoginDenied
 	case lastPoll != nil && now.Sub(*lastPoll) < CLILoginPollInterval-time.Second:
-		return "", "", ErrCLILoginSlowDown
+		return ErrCLILoginSlowDown
 	default:
-		return "", "", ErrCLILoginPending
+		return ErrCLILoginPending
 	}
 }
