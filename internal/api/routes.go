@@ -311,6 +311,8 @@ func newMux(h *emails.EmailHandler, authSvc authService, readiness func() error,
 	if len(extras) > 0 && extras[0].track != nil {
 		mux.Handle("GET /track/open/{token}", httpx.Chain(http.HandlerFunc(extras[0].track.HandleOpen), limits.TrackIPLimitMiddleware(abuse)))
 		mux.Handle("GET /track/click/{token}", httpx.Chain(http.HandlerFunc(extras[0].track.HandleClick), limits.TrackIPLimitMiddleware(abuse)))
+		mux.Handle("GET /unsubscribe/{token}", httpx.Chain(http.HandlerFunc(extras[0].track.HandleUnsubscribeGet), limits.TrackIPLimitMiddleware(abuse)))
+		mux.Handle("POST /unsubscribe/{token}", httpx.Chain(http.HandlerFunc(extras[0].track.HandleUnsubscribePost), limits.TrackIPLimitMiddleware(abuse)))
 	}
 	mux.HandleFunc("GET /openapi.json", docs.ServeOpenAPI)
 	mux.HandleFunc("GET /docs", docs.ServeDocs)

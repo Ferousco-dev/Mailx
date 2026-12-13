@@ -11,11 +11,14 @@ import (
 )
 
 const (
-	KindOpen  = "open"
-	KindClick = "click"
+	KindOpen        = "open"
+	KindClick       = "click"
+	KindUnsubscribe = "unsubscribe"
 
 	// DefaultTokenTTL bounds how long a signed tracking token stays valid.
 	DefaultTokenTTL = 30 * 24 * time.Hour
+	// DefaultUnsubscribeTTL keeps one-click unsubscribe links valid for 90 days.
+	DefaultUnsubscribeTTL = 90 * 24 * time.Hour
 )
 
 type Payload struct {
@@ -24,6 +27,7 @@ type Payload struct {
 	MessageID string `json:"m"`
 	Recipient string `json:"r"`
 	URL       string `json:"u,omitempty"`
+	TopicID   string `json:"tp,omitempty"`
 	ExpiresAt int64  `json:"e,omitempty"`
 }
 
@@ -82,6 +86,10 @@ func VerifyAt(secret []byte, token, expectedKind string, now time.Time) (Payload
 		}
 	case KindClick:
 		if p.URL == "" || (p.Kind != "" && p.Kind != KindClick) {
+			return Payload{}, ErrInvalidToken
+		}
+	case KindUnsubscribe:
+		if p.Kind != KindUnsubscribe || p.Recipient == "" {
 			return Payload{}, ErrInvalidToken
 		}
 	default:

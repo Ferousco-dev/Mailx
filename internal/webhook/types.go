@@ -15,9 +15,10 @@ const (
 	EventBounced         = "email.bounced"
 	EventSuppressed      = "email.suppressed"
 	EventComplained      = "email.complained" // v0.32: a verified complaint report matched a recipient
+	EventUnsubscribed    = "email.unsubscribed"
 )
 
-var EventTypes = []string{EventQueued, EventDelivered, EventDeliveryDelayed, EventFailed, EventBounced, EventSuppressed, EventComplained}
+var EventTypes = []string{EventQueued, EventDelivered, EventDeliveryDelayed, EventFailed, EventBounced, EventSuppressed, EventComplained, EventUnsubscribed}
 
 func normalizeEventTypes(in []string) ([]string, error) {
 	if len(in) == 0 {
