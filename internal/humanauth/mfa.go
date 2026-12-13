@@ -239,61 +239,43 @@ func (s *Service) newMFAChallenge(ctx context.Context, h database.Human) error {
 // factor are consumed atomically and a full session is minted through the same
 // path as a password-only Login.
 func (s *Service) VerifyMFA(ctx context.Context, challengeToken, code string) (Session, error) {
-	c, err := s.db.GetMFAChallengeByHash(ctx, hashRawToken(challengeToken))
+	now := s.now()
+	trimmed := strings.TrimSpace(code)
+
+	humanID, err := s.db.AttemptMFAChallenge(ctx, hashRawToken(challengeToken), MFAChallengeMaxAttempts, now, func(c database.MFAChallenge, m database.MFASecrets) (*int64, string, error) {
+		if len(trimmed) == totpDigits {
+			if s.mfaBox == nil {
+				return nil, "", ErrMFANotConfigured
+			}
+			if !m.Enabled || m.SecretCiphertext == nil {
+				return nil, "", database.ErrMFAConsumed
+			}
+			key, err := s.mfaBox.Decrypt(m.SecretCiphertext, m.SecretNonce, mfaAD(c.HumanID))
+			if err != nil {
+				return nil, "", fmt.Errorf("humanauth: open mfa secret: %w", err)
+			}
+			st, ok := verifyTOTP(key, trimmed, now)
+			if !ok {
+				return nil, "", database.ErrMFAConsumed
+			}
+			return &st, "", nil
+		}
+		n := normalizeBackupCode(trimmed)
+		if len(n) != 16 {
+			return nil, "", database.ErrMFAConsumed
+		}
+		return nil, hashRawToken(n), nil
+	})
 	if err != nil {
-		if errors.Is(err, database.ErrNotFound) {
+		if errors.Is(err, database.ErrNotFound) || errors.Is(err, database.ErrMFAConsumed) {
 			return Session{}, ErrMFAChallengeInvalid
 		}
-		return Session{}, fmt.Errorf("humanauth: get mfa challenge: %w", err)
-	}
-	now := s.now()
-	if c.UsedAt != nil || !c.ExpiresAt.After(now) {
-		return Session{}, ErrMFAChallengeInvalid
-	}
-	fail := func() (Session, error) {
-		if err := s.db.RecordMFAChallengeFailure(ctx, c.ID, MFAChallengeMaxAttempts, now); err != nil {
-			return Session{}, fmt.Errorf("humanauth: record mfa failure: %w", err)
-		}
-		return Session{}, ErrMFAChallengeInvalid
-	}
-	code = strings.TrimSpace(code)
-	var step *int64
-	backupHash := ""
-	if len(code) == totpDigits {
-		if s.mfaBox == nil {
+		if errors.Is(err, ErrMFANotConfigured) {
 			return Session{}, ErrMFANotConfigured
 		}
-		m, err := s.db.GetMFASecrets(ctx, c.HumanID)
-		if err != nil {
-			return Session{}, fmt.Errorf("humanauth: get mfa: %w", err)
-		}
-		if !m.Enabled || m.SecretCiphertext == nil {
-			return Session{}, ErrMFAChallengeInvalid
-		}
-		key, err := s.mfaBox.Decrypt(m.SecretCiphertext, m.SecretNonce, mfaAD(c.HumanID))
-		if err != nil {
-			return Session{}, fmt.Errorf("humanauth: open mfa secret: %w", err)
-		}
-		st, ok := verifyTOTP(key, code, now)
-		if !ok {
-			return fail()
-		}
-		step = &st
-	} else {
-		n := normalizeBackupCode(code)
-		if len(n) != 16 {
-			return fail()
-		}
-		backupHash = hashRawToken(n)
+		return Session{}, fmt.Errorf("humanauth: verify mfa: %w", err)
 	}
-	if err := s.db.CompleteMFAChallenge(ctx, c.ID, c.HumanID, now, step, backupHash); err != nil {
-		if errors.Is(err, database.ErrMFAConsumed) {
-			// Replayed TOTP step, unknown/used backup code, or a lost race.
-			return fail()
-		}
-		return Session{}, fmt.Errorf("humanauth: complete mfa challenge: %w", err)
-	}
-	h, err := s.db.GetHuman(ctx, c.HumanID)
+	h, err := s.db.GetHuman(ctx, humanID)
 	if err != nil {
 		return Session{}, fmt.Errorf("humanauth: get human: %w", err)
 	}
