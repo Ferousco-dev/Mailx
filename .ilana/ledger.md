@@ -392,3 +392,4 @@ User set a new product direction (trust-first, developer-first, CLI-first; `docs
 
 ## 2026-12-13 pay as you go (DEC-259)
 - User chose Twilio-style prepaid pricing over the $20 plan. Built balance, per-recipient charging past 500 free a day, top-ups, usage endpoint and `mailx balance` on the same branch. Auto top-up deferred to the next PR. Recorded RSK-055, RSK-056.
+- 2026-12-13, PR #44 review (CodeRabbit, 12 findings): fixed top-up expiry and lapse (payg never lapses), late monthly payments keep payg (DEC-264), retired Plus/Pro keep their paid sending, guarded 000037 rollback, webhook cap race (tenant lock, forced-overlap test), broadcast no_credit reason and fairness, CLI balance text, OpenAPI plan enums. Every fix was broken on purpose and its test failed. Open: RSK-059 (needs product call), RSK-060. IDs skip DEC-260..263 and RSK-057/058, used on feat/cli-browser-login.

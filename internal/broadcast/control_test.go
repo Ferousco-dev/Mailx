@@ -15,7 +15,7 @@ func TestCancelledBroadcastStalePollerDoesNotSnapshotOrQueue(t *testing.T) {
 	e := newTestExpander(t, db)
 	ctx := context.Background()
 	tn, b := setupBroadcastReady(t, db, 3)
-	claimed, err := db.ClaimActiveBroadcasts(ctx, 10)
+	claimed, err := db.ClaimActiveBroadcasts(ctx, 10, nil)
 	if err != nil || len(claimed) != 1 {
 		t.Fatalf("claim: %+v %v", claimed, err)
 	}

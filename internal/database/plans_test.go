@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -640,5 +641,189 @@ func TestDowngradeLapsedPlans(t *testing.T) {
 	}
 	if n, _ := db.DowngradeLapsedPlans(ctx, now); n != 0 {
 		t.Fatalf("second run downgraded %d; want 0 (idempotent)", n)
+	}
+}
+
+// A monthly tenant that tops up becomes pay as you go for good: the old
+// monthly expiry is cleared and the lapse job never moves payg to free.
+func TestTopUpEndsMonthlyExpiry(t *testing.T) {
+	db := newTestDB(t)
+	ctx := context.Background()
+	tn := newTestTenant(t, db)
+	if err := db.ApplyPlanPayment(ctx, Payment{Reference: "m", TenantID: tn.ID, Plan: "pro", Amount: 2000, Currency: "USD"}, -time.Minute); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.ApplyTopUp(ctx, TopUp{Reference: "t", TenantID: tn.ID, AmountCents: 1000, Currency: "USD"}); err != nil {
+		t.Fatal(err)
+	}
+	if n, err := db.DowngradeLapsedPlans(ctx, time.Now().UTC()); err != nil || n != 0 {
+		t.Fatalf("lapse job changed %d tenants, err %v; want 0", n, err)
+	}
+	tp, _ := db.GetTenantPlan(ctx, tn.ID)
+	if tp.Plan != "payg" || tp.Status != "active" || tp.CurrentPeriodEnd != nil {
+		t.Fatalf("after top-up: %+v", tp)
+	}
+}
+
+// A monthly payment settled after the tenant moved to pay as you go (a
+// renewal still in flight during a top-up) becomes balance; it must not put
+// the tenant back on an expiring monthly plan.
+func TestLateMonthlyPaymentKeepsPayg(t *testing.T) {
+	db := newTestDB(t)
+	ctx := context.Background()
+	tn := newTestTenant(t, db)
+	if err := db.ApplyTopUp(ctx, TopUp{Reference: "t", TenantID: tn.ID, AmountCents: 1000, Currency: "USD"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.ApplyPlanPayment(ctx, Payment{Reference: "late", TenantID: tn.ID, Plan: "pro", Amount: 2000, Currency: "USD"}, time.Hour); err != nil {
+		t.Fatal(err)
+	}
+	tp, _ := db.GetTenantPlan(ctx, tn.ID)
+	if tp.Plan != "payg" || tp.CurrentPeriodEnd != nil || tp.CreditEmails != 30_000 {
+		t.Fatalf("after late $20 payment: %+v; want payg, no expiry, 30,000 emails", tp)
+	}
+	var recorded int64
+	if err := db.pool.QueryRow(ctx, `SELECT credits FROM billing_payments WHERE reference = 'late'`).Scan(&recorded); err != nil || recorded != 20_000 {
+		t.Fatalf("payment record credits = %d, err %v; want 20000", recorded, err)
+	}
+	if err := db.ApplyPlanPayment(ctx, Payment{Reference: "late", TenantID: tn.ID, Plan: "pro", Amount: 2000, Currency: "USD"}, time.Hour); !errors.Is(err, ErrPaymentAlreadyApplied) {
+		t.Fatalf("replay: want ErrPaymentAlreadyApplied, got %v", err)
+	}
+	if creditsOf(t, db, tn.ID) != 30_000 {
+		t.Fatal("replay changed the balance")
+	}
+	if err := db.ApplyPlanPayment(ctx, Payment{Reference: "x", TenantID: "no-such-tenant", Plan: "pro", Amount: 2000, Currency: "USD"}, time.Hour); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("unknown tenant: want ErrNotFound, got %v", err)
+	}
+}
+
+// Tenants who paid for a retired monthly plan keep what they bought until it
+// ends: sending past the free 500 needs no credits, only the plan's daily
+// cap applies. Plus payments started before the switch still settle.
+func TestRetiredMonthlyPlansSendWithoutCredit(t *testing.T) {
+	db := newTestDB(t)
+	db.EnablePlanEnforcement()
+	ctx := context.Background()
+	for _, plan := range []string{"plus", "pro"} {
+		tn := newTestTenant(t, db)
+		if err := db.ApplyPlanPayment(ctx, Payment{Reference: "r-" + plan, TenantID: tn.ID, Plan: plan, Amount: billing.PlanFor(plan).PriceUSDCents, Currency: "USD"}, time.Hour); err != nil {
+			t.Fatalf("%s payment: %v", plan, err)
+		}
+		setUsageToday(t, db, tn.ID, 600)
+		if err := db.CheckDailySendLimit(ctx, tn.ID, 100); err != nil {
+			t.Fatalf("%s past the free 500 refused: %v", plan, err)
+		}
+		cap := int64(billing.PlanFor(plan).DailySends)
+		setUsageToday(t, db, tn.ID, cap)
+		if err := db.CheckDailySendLimit(ctx, tn.ID, 1); !errors.Is(err, ErrPlanLimit) {
+			t.Fatalf("%s past its daily cap: want ErrPlanLimit, got %v", plan, err)
+		}
+	}
+}
+
+// Rolling back 000037 would drop paid balances, so it is refused once any
+// exist, and the balance survives the refusal.
+func TestPayAsYouGoRollbackRefusedWithBalances(t *testing.T) {
+	db := newTestDB(t)
+	ctx := context.Background()
+	tn := newTestTenant(t, db)
+	if err := db.ApplyTopUp(ctx, TopUp{Reference: "t", TenantID: tn.ID, AmountCents: 1000, Currency: "USD"}); err != nil {
+		t.Fatal(err)
+	}
+	var latest int
+	if err := db.pool.QueryRow(ctx, `SELECT max(version) FROM schema_migrations`).Scan(&latest); err != nil {
+		t.Fatal(err)
+	}
+	for v := latest; v > 37; v-- {
+		if err := db.MigrateDownOne(ctx); err != nil {
+			t.Fatalf("down from %d: %v", v, err)
+		}
+	}
+	if err := db.MigrateDownOne(ctx); err == nil || !strings.Contains(err.Error(), "refusing to roll back 000037") {
+		t.Fatalf("rollback with balances: want refusal, got %v", err)
+	}
+	if creditsOf(t, db, tn.ID) != 10_000 {
+		t.Fatal("refused rollback changed the balance")
+	}
+}
+
+// Many creates racing on a Free tenant with no endpoints: exactly one wins
+// the single slot, the rest get ErrPlanLimit.
+func TestWebhookEndpointCapConcurrent(t *testing.T) {
+	db := newTestDB(t)
+	db.EnablePlanEnforcement()
+	ctx := context.Background()
+	tn := newTestTenant(t, db)
+	var wg sync.WaitGroup
+	var mu sync.Mutex
+	const racers = 40
+	won, refused := 0, 0
+	start := make(chan struct{})
+	for i := 0; i < racers; i++ {
+		wg.Add(1)
+		go func(i int) {
+			defer wg.Done()
+			<-start
+			_, err := db.InsertWebhookSubscription(ctx, NewWebhookSubscription{
+				TenantID: tn.ID, URL: fmt.Sprintf("https://hooks.example.com/r%d", i),
+				SecretCiphertext: []byte("c"), SecretNonce: []byte("n"), EventTypes: []string{"email.failed"},
+			})
+			mu.Lock()
+			defer mu.Unlock()
+			switch {
+			case err == nil:
+				won++
+			case errors.Is(err, ErrPlanLimit):
+				refused++
+			default:
+				t.Errorf("racer %d: %v", i, err)
+			}
+		}(i)
+	}
+	close(start)
+	wg.Wait()
+	if won != 1 || refused != racers-1 {
+		t.Fatalf("won %d, refused %d; want exactly 1 and %d", won, refused, racers-1)
+	}
+}
+
+// Forces the overlap the racer test can miss: a create that starts while
+// another is between its cap check and commit must wait, then be refused.
+func TestWebhookEndpointCapWaitsForInFlightCreate(t *testing.T) {
+	db := newTestDB(t)
+	db.EnablePlanEnforcement()
+	ctx := context.Background()
+	tn := newTestTenant(t, db)
+	tx, err := db.pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	if err := db.lockWebhookSlot(ctx, tx, tn.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := tx.Exec(ctx, `
+		INSERT INTO webhook_subscriptions (id, tenant_id, url, secret_ciphertext, secret_nonce, event_types)
+		VALUES ('wh_first', $1, 'https://hooks.example.com/first', 'c', 'n', ARRAY['email.failed'])`, tn.ID); err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan error, 1)
+	go func() {
+		_, err := db.InsertWebhookSubscription(ctx, NewWebhookSubscription{
+			TenantID: tn.ID, URL: "https://hooks.example.com/second",
+			SecretCiphertext: []byte("c"), SecretNonce: []byte("n"), EventTypes: []string{"email.failed"},
+		})
+		done <- err
+	}()
+	select {
+	case err := <-done:
+		t.Fatalf("second create finished while the first was in flight: %v", err)
+	case <-time.After(300 * time.Millisecond):
+	}
+	if err := tx.Commit(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-done; !errors.Is(err, ErrPlanLimit) {
+		t.Fatalf("second create after the first committed: want ErrPlanLimit, got %v", err)
 	}
 }

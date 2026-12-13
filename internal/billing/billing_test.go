@@ -25,6 +25,7 @@ func TestPlanTable(t *testing.T) {
 	}{
 		{"free", 0, 500, 2, 1, 7, false, true, 1},
 		{"payg", 0, 20_000, Unlimited, 10, 30, true, true, Unlimited},
+		{"plus", 600, 10_000, 15, 5, 30, true, true, Unlimited},
 		{"pro", 2000, 20_000, Unlimited, 10, 30, true, true, Unlimited},
 	}
 	for _, c := range cases {
@@ -34,12 +35,12 @@ func TestPlanTable(t *testing.T) {
 			t.Fatalf("%s: got %+v", c.id, p)
 		}
 	}
-	for _, id := range []string{"", "enterprise", "FREE", "plus"} {
+	for _, id := range []string{"", "enterprise", "FREE"} {
 		if PlanFor(id).ID != PlanFree {
 			t.Fatalf("PlanFor(%q) should default to free", id)
 		}
 	}
-	if IsPaid("free") || IsPaid("plus") || IsPaid("payg") || !IsPaid("pro") || IsPaid("bogus") {
+	if IsPaid("free") || !IsPaid("plus") || IsPaid("payg") || !IsPaid("pro") || IsPaid("bogus") {
 		t.Fatal("IsPaid wrong")
 	}
 	if CreditsFor(MinTopUpCents) != 10_000 || CreditsFor(100) != 1_000 {

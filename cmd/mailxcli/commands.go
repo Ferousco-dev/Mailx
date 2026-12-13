@@ -156,7 +156,7 @@ func (a app) balance(ctx context.Context, args []string) error {
 		return err
 	}
 	if !u.Metered {
-		fmt.Fprintf(a.stdout, "This server does not charge for email. Sent today: %s\n", count(u.UsedToday))
+		fmt.Fprintln(a.stdout, "This server does not charge for email or count what you send.")
 		return nil
 	}
 	fmt.Fprintf(a.stdout, "Balance:     %s emails (%s)\n", count(u.CreditEmails), dollars(u.CreditEmails))

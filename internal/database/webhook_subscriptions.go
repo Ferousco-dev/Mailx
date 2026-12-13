@@ -5,6 +5,9 @@ import (
 	"errors"
 	"fmt"
 	"time"
+
+	"github.com/Ferousco-dev/mailx/internal/billing"
+	"github.com/jackc/pgx/v5"
 )
 
 type WebhookSubscription struct {
@@ -40,8 +43,16 @@ func (db *DB) InsertWebhookSubscription(ctx context.Context, in NewWebhookSubscr
 	if err != nil {
 		return WebhookSubscription{}, err
 	}
+	tx, err := db.pool.Begin(ctx)
+	if err != nil {
+		return WebhookSubscription{}, fmt.Errorf("database: begin webhook insert: %w", normalizeErr(err))
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	if err := db.lockWebhookSlot(ctx, tx, in.TenantID); err != nil {
+		return WebhookSubscription{}, err
+	}
 	var out WebhookSubscription
-	err = db.pool.QueryRow(ctx, `
+	err = tx.QueryRow(ctx, `
 		INSERT INTO webhook_subscriptions
 			(id, tenant_id, url, secret_ciphertext, secret_nonce, event_types)
 		VALUES ($1,$2,$3,$4,$5,$6)
@@ -53,7 +64,40 @@ func (db *DB) InsertWebhookSubscription(ctx context.Context, in NewWebhookSubscr
 	if err != nil {
 		return WebhookSubscription{}, fmt.Errorf("database: insert webhook subscription: %w", normalizeErr(err))
 	}
+	if err := tx.Commit(ctx); err != nil {
+		return WebhookSubscription{}, fmt.Errorf("database: commit webhook insert: %w", normalizeErr(err))
+	}
 	return out, nil
+}
+
+// lockWebhookSlot enforces the plan's endpoint cap inside the insert's
+// transaction. Locking the tenant row serializes creates for one tenant, so
+// two requests at the cap cannot both pass (CheckWebhookLimit is only the
+// early, cheap refusal). Disabled endpoints do not count. Inert when plans
+// are not enforced or the plan is unlimited.
+func (db *DB) lockWebhookSlot(ctx context.Context, tx pgx.Tx, tenantID string) error {
+	if !db.PlanEnforcementEnabled() {
+		return nil
+	}
+	var planID string
+	if err := tx.QueryRow(ctx, `SELECT plan FROM tenants WHERE id = $1 FOR NO KEY UPDATE`, tenantID).Scan(&planID); err != nil {
+		return fmt.Errorf("database: lock tenant for webhook insert: %w", normalizeErr(err))
+	}
+	plan := billing.PlanFor(planID)
+	if plan.WebhookEndpoints == billing.Unlimited {
+		return nil
+	}
+	var n int
+	if err := tx.QueryRow(ctx, `
+		SELECT count(*) FROM (
+			SELECT 1 FROM webhook_subscriptions WHERE tenant_id = $1 AND disabled_at IS NULL LIMIT $2
+		) s`, tenantID, plan.WebhookEndpoints).Scan(&n); err != nil {
+		return fmt.Errorf("database: count webhook endpoints: %w", normalizeErr(err))
+	}
+	if !billing.Within(n, plan.WebhookEndpoints) {
+		return planLimitf("the %s plan allows %d webhook endpoint(s)", plan.ID, plan.WebhookEndpoints)
+	}
+	return nil
 }
 
 func (db *DB) GetWebhookSubscription(ctx context.Context, tenantID, id string) (WebhookSubscription, error) {
