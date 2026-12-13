@@ -21,7 +21,7 @@ func (p *Pool) processOne(ctx context.Context, c queue.Claim) {
 	durable, err := p.outcomes.Load(ctx, c.Job.MessageID)
 	if err != nil {
 		p.onError(fmt.Errorf("worker: load durable outcome for job %s: %w", c.Job.ID, err))
-		p.release(c, p.now())
+		p.release(c, p.now().Add(p.errorReleaseDelay()))
 		return
 	}
 	if durable.Terminal {
@@ -41,7 +41,7 @@ func (p *Pool) processOne(ctx context.Context, c queue.Claim) {
 	loaded, err := p.loader.Load(c.Job.MessageID)
 	if err != nil {
 		p.onError(fmt.Errorf("worker: load message for job %s: %w", c.Job.ID, err))
-		p.release(c, p.now())
+		p.release(c, p.now().Add(p.errorReleaseDelay()))
 		return
 	}
 
@@ -53,7 +53,7 @@ func (p *Pool) processOne(ctx context.Context, c queue.Claim) {
 	domain, err := recipientDomain(recipients)
 	if err != nil {
 		p.onError(fmt.Errorf("worker: job %s: %w", c.Job.ID, err))
-		p.release(c, p.now())
+		p.release(c, p.now().Add(p.errorReleaseDelay()))
 		return
 	}
 
@@ -80,7 +80,9 @@ func (p *Pool) processOne(ctx context.Context, c queue.Claim) {
 		MemberID: memberID,
 	}
 
+	stopHeartbeat := p.startClaimHeartbeat(c)
 	outcome, attemptErr := p.coordinator.Attempt(ctx, state, req, p.now())
+	stopHeartbeat()
 	if attemptErr != nil {
 		p.handleAttemptError(c, attemptErr)
 		return
@@ -88,7 +90,7 @@ func (p *Pool) processOne(ctx context.Context, c queue.Claim) {
 	latest, ok := state.Latest()
 	if !ok {
 		p.onError(fmt.Errorf("worker: job %s: coordinator returned without recording an attempt", c.Job.ID))
-		p.release(c, p.now())
+		p.release(c, p.now().Add(p.errorReleaseDelay()))
 		return
 	}
 	if !p.persistOutcome(ctx, c, latest, outcome) {
@@ -107,7 +109,7 @@ func (p *Pool) processOne(ctx context.Context, c queue.Claim) {
 	case retry.StatusRetryable:
 		if outcome.Schedule == nil {
 			p.onError(fmt.Errorf("worker: job %s: retryable outcome missing schedule", c.Job.ID))
-			p.release(c, p.now())
+			p.release(c, p.now().Add(p.errorReleaseDelay()))
 			return
 		}
 		p.release(c, outcome.Schedule.NextRetryAt)
@@ -292,5 +294,41 @@ func (p *Pool) finishTerminal(c queue.Claim) {
 	if err := p.forgetter.Forget(ctx, c.Job.MessageID); err != nil {
 		p.onError(fmt.Errorf("worker: forget content for job %s: %w", c.Job.ID, err))
 		p.log.Warn("content_forget_failed", "job_id", c.Job.ID, "message_id", c.Job.MessageID)
+	}
+}
+
+// startClaimHeartbeat periodically renews the queue lease while a delivery
+// attempt is in flight so a legitimate slow SMTP delivery cannot lose its
+// lease and trigger concurrent duplicate delivery.
+func (p *Pool) startClaimHeartbeat(c queue.Claim) func() {
+	interval := p.claimRenewInterval()
+	if interval <= 0 {
+		return func() {}
+	}
+	done := make(chan struct{})
+	stopped := make(chan struct{})
+	go func() {
+		defer close(stopped)
+		ticker := time.NewTicker(interval)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-done:
+				return
+			case <-ticker.C:
+				ctx, cancel := context.WithTimeout(context.Background(), bookkeepingTimeout)
+				err := p.q.Renew(ctx, c.Job.ID, c.Token)
+				cancel()
+				p.metrics.QueueOp("renew", err)
+				if err != nil {
+					p.log.Warn("claim_heartbeat_renew_failed", "job_id", c.Job.ID, "message_id", c.Job.MessageID)
+					return
+				}
+			}
+		}
+	}()
+	return func() {
+		close(done)
+		<-stopped
 	}
 }

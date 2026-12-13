@@ -26,6 +26,7 @@ import (
 	"errors"
 	"fmt"
 	"strconv"
+	"sync"
 	"time"
 
 	"github.com/redis/go-redis/v9"
@@ -88,13 +89,15 @@ func (c RedisConfig) normalized() (RedisConfig, error) {
 // namespace safely. Close only shuts down this process's client — it does
 // not affect other processes using the same Redis namespace.
 type RedisQueue struct {
-	client   *redis.Client
-	keys     redisKeys
-	capacity int
-	lease    time.Duration
-	poll     time.Duration
-	now      func() time.Time
-	closed   chan struct{}
+	client          *redis.Client
+	keys            redisKeys
+	capacity        int
+	lease           time.Duration
+	poll            time.Duration
+	now             func() time.Time
+	closed          chan struct{}
+	closeOnce       sync.Once
+	clientCloseOnce sync.Once
 }
 
 var _ Queue = (*RedisQueue)(nil)
@@ -268,19 +271,27 @@ func (q *RedisQueue) Release(ctx context.Context, id string, token uint64, avail
 	}
 }
 
-// Close shuts down this process's Redis client only; other processes
-// sharing the namespace are unaffected and keep processing jobs.
+// Close stops new Enqueue/Claim calls idempotently without breaking in-flight
+// Ack/Renew/Release calls (matching Queue contract and MemoryQueue parity).
+// Call CloseClient once workers have drained to close the Redis TCP pool.
 func (q *RedisQueue) Close() error {
-	if q.isClosed() {
-		return nil
-	}
-	close(q.closed)
-	return q.client.Close()
+	q.closeOnce.Do(func() { close(q.closed) })
+	return nil
+}
+
+// CloseClient closes the underlying Redis client after in-flight claims have
+// finished Ack/Renew/Release. Idempotent.
+func (q *RedisQueue) CloseClient() error {
+	_ = q.Close()
+	var err error
+	q.clientCloseOnce.Do(func() { err = q.client.Close() })
+	return err
 }
 
 // waitHint looks at the earliest available-job score to avoid polling
 // faster than necessary when the next due job is known; it is a read-only
-// hint, not part of any atomic transition.
+// hint, not part of any atomic transition. Capped at q.poll so a configured
+// PollInterval is never degraded when a future retrying/scheduled job exists.
 func (q *RedisQueue) waitHint(ctx context.Context, now time.Time) (time.Duration, error) {
 	top, err := q.client.ZRangeWithScores(ctx, q.keys.available, 0, 0).Result()
 	if err != nil {
@@ -294,8 +305,12 @@ func (q *RedisQueue) waitHint(ctx context.Context, now time.Time) (time.Duration
 	if wait <= 0 {
 		return 0, nil
 	}
-	if wait > maxPollInterval {
-		wait = maxPollInterval
+	capInterval := q.poll
+	if capInterval <= 0 || capInterval > maxPollInterval {
+		capInterval = maxPollInterval
+	}
+	if wait > capInterval {
+		wait = capInterval
 	}
 	return wait, nil
 }
