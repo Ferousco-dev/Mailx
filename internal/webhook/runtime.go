@@ -147,6 +147,12 @@ func (p *WorkerPool) safeDeliver(ctx context.Context, claim database.ClaimedWebh
 		return
 	}
 	outcome := p.client.Deliver(ctx, claim, secret)
+	if ctx.Err() != nil && outcome.Status != "succeeded" {
+		// Graceful shutdown canceled an in-flight delivery before a final
+		// response arrived: leave the durable lease to expire so another worker
+		// retries without burning an attempt (Audit M7).
+		return
+	}
 	p.complete(claim, outcome)
 }
 
