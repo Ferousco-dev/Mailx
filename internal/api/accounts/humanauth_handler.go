@@ -111,7 +111,12 @@ func (h *HumanAuthHandler) HandleSignup(w http.ResponseWriter, r *http.Request) 
 			httpx.WriteError(w, r, perr)
 			return
 		}
-		httpx.WriteError(w, r, httpx.NewError(httpx.ErrValidation, "invalid_signup", err.Error()))
+		if strings.TrimSpace(req.Name) == "" || strings.TrimSpace(req.Email) == "" {
+			httpx.WriteError(w, r, httpx.NewError(httpx.ErrValidation, "invalid_signup", "name and email are required"))
+			return
+		}
+		slog.Default().Error("signup_failed", "error", err.Error())
+		httpx.WriteError(w, r, httpx.NewError(httpx.ErrInternal, "internal_error", "could not create account"))
 		return
 	}
 	httpx.WriteJSON(w, http.StatusCreated, sessionResponseFrom(session))
@@ -254,7 +259,8 @@ func (h *HumanAuthHandler) HandleResetPassword(w http.ResponseWriter, r *http.Re
 			httpx.WriteError(w, r, perr)
 			return
 		}
-		httpx.WriteError(w, r, httpx.NewError(httpx.ErrValidation, "invalid_reset", err.Error()))
+		slog.Default().Error("reset_password_failed", "error", err.Error())
+		httpx.WriteError(w, r, httpx.NewError(httpx.ErrInternal, "internal_error", "could not reset password"))
 		return
 	}
 	httpx.WriteJSON(w, http.StatusOK, map[string]string{"message": "password updated; all other sessions have been signed out"})
@@ -423,7 +429,7 @@ func (h *HumanAuthHandler) HandleCreateInvite(w http.ResponseWriter, r *http.Req
 			return
 		}
 		slog.Default().Error("org_invite_failed", "error", err.Error())
-		httpx.WriteError(w, r, httpx.NewError(httpx.ErrValidation, "invalid_invitation", err.Error()))
+		httpx.WriteError(w, r, httpx.NewError(httpx.ErrInternal, "internal_error", "could not send invitation"))
 		return
 	}
 	httpx.WriteJSON(w, http.StatusOK, map[string]string{"message": "invitation sent"})
@@ -485,7 +491,12 @@ func (h *HumanAuthHandler) HandleAcceptInvite(w http.ResponseWriter, r *http.Req
 		case passwordProblem(err) != nil:
 			httpx.WriteError(w, r, passwordProblem(err))
 		default:
-			httpx.WriteError(w, r, httpx.NewError(httpx.ErrValidation, "invalid_invitation", err.Error()))
+			if existingHumanID == "" && strings.TrimSpace(req.Name) == "" {
+				httpx.WriteError(w, r, httpx.NewError(httpx.ErrValidation, "invalid_invitation", "name is required"))
+				return
+			}
+			slog.Default().Error("accept_invite_failed", "error", err.Error())
+			httpx.WriteError(w, r, httpx.NewError(httpx.ErrInternal, "internal_error", "could not accept invitation"))
 		}
 		return
 	}

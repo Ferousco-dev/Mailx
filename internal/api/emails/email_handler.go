@@ -322,6 +322,10 @@ func (h *EmailHandler) acceptOne(ctx context.Context, tenantID string, req sendE
 		return Email{}, false, subscriptions.PlanLimitAPIError(err, true)
 	}
 	if errors.Is(err, database.ErrSenderNotAuthorized) { // domain removed after the pre-check
+		if derr := h.store.Delete(id); derr != nil {
+			h.Abuse.Logger().Error("send_error_content_cleanup_failed", "message_id", id, "error", derr.Error())
+		}
+		h.releaseClaim(tenantID, idemCompletion, idemClaimedAt)
 		return Email{}, false, httpx.NewError(httpx.ErrForbidden, "from_domain_not_authorized", "the From domain is not a verified domain of this account")
 	}
 	if err != nil {
@@ -334,8 +338,19 @@ func (h *EmailHandler) acceptOne(ctx context.Context, tenantID string, req sendE
 		// a request that would otherwise have succeeded.
 		if idemCompletion != nil && errors.Is(err, database.ErrConflict) {
 			if r, ok := h.ReplayIfCompleted(ctx, tenantID, idemCompletion.Operation, idemCompletion.IdempotencyKey, idemCompletion.Fingerprint); ok {
+				if derr := h.store.Delete(id); derr != nil {
+					h.Abuse.Logger().Error("send_replay_content_cleanup_failed", "message_id", id, "error", derr.Error())
+				}
 				return r, true, nil
 			}
+		}
+		// Clean up the uncommitted message content on disk and release our
+		// idempotency claim so retries are not stalled (Audit M15).
+		if derr := h.store.Delete(id); derr != nil {
+			h.Abuse.Logger().Error("send_error_content_cleanup_failed", "message_id", id, "error", derr.Error())
+		}
+		if !errors.Is(err, database.ErrConflict) {
+			h.releaseClaim(tenantID, idemCompletion, idemClaimedAt)
 		}
 		// The outbox insert is part of the SAME transaction as the
 		// message/recipients: a failure here durably rolls back
