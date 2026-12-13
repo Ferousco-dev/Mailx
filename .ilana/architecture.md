@@ -239,6 +239,7 @@ Abuse controls (v0.31), all optional, invalid value FAILS STARTUP: `MAILX_ABUSE_
 
 - Account creation (DEC-270, DEC-272): Terms acceptance, email format and password strength are all checked by the server on every path that creates an account or sets a password; the web forms repeat the checks only for speed.
 - Secret storage (RSK-063): passwords bcrypt; random tokens stored as SHA-256; API keys peppered HMAC; secrets that must be read back (webhook, DKIM, TOTP) AES-256-GCM.
+- Domain list icons (web, `app/DomainIcon.tsx`): the browser loads `https://<domain>/favicon.ico`, then the parent domain's, straight from the site with `referrerPolicy=no-referrer`; never through a third-party favicon service. The name must match a plain-hostname pattern before it goes in a URL. No icon, or one under 8px, falls back to the globe. Trade-off: the site owner can see the viewer's IP when the dashboard loads the icon.
 
 ## Worker / concurrency
 

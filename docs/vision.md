@@ -28,6 +28,7 @@ Done
 - Free plan and pay as you go: 500 free emails a day, then $1 per 1,000 from a prepaid balance.
 - CLI stage 2: `mailx login` opens the browser; nobody copies a key.
 - Web app sign in, sign up, GitHub sign-in and the CLI approval page (`web/`). Logout ends the session at once.
+- Domains list shows each domain's own icon, or a globe when it has none.
 - Dashboard redesign: folding sidebar, domain and key cards, a real-card plan view, Settings with picture upload, loading skeletons, and the founder's logo.
 - Forgot password, required email confirmation, three-step onboarding (workspace, domain, test key and test email) and the dashboard: overview, emails, domains, API keys, plan and billing.
 

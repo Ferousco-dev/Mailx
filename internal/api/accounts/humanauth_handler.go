@@ -65,7 +65,7 @@ type signupRequest struct {
 func passwordProblem(err error) *httpx.APIError {
 	switch {
 	case errors.Is(err, humanauth.ErrWeakPassword):
-		return httpx.NewError(httpx.ErrValidation, "weak_password", "Use at least 8 characters, with a capital letter, a number and a symbol like _ @ or .")
+		return httpx.NewError(httpx.ErrValidation, "weak_password", "Use 8+ characters with a capital, a number and a symbol.")
 	case errors.Is(err, humanauth.ErrPasswordTooLong):
 		return httpx.NewError(httpx.ErrValidation, "password_too_long", "Use 72 characters or fewer.")
 	}

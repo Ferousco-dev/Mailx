@@ -30,8 +30,8 @@
   display: grid; place-items: center; color: var(--ink-mute);
 }
 .auth-eye:hover { color: var(--ink); background: rgba(11, 11, 12, .05); }
-.auth-field-error { margin: 0 2px; font-size: 13px; color: #c42b2b; }
-.auth-field-hint { margin: 0 2px; font-size: 13px; color: var(--ink-mute); }
+.auth-field-error { margin: 2px 2px 0; font-size: 14.5px; line-height: 1.45; color: #c42b2b; }
+.auth-field-hint { margin: 2px 2px 0; font-size: 14.5px; line-height: 1.45; color: var(--ink-mute); }
 .auth-submit { width: 100%; height: 48px; margin-top: 8px; font-size: 15px; }
 
 
