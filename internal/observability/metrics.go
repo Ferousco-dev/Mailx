@@ -350,7 +350,7 @@ func (m *Metrics) AbuseDecision(control, outcome string) {
 
 var (
 	broadcastPhases   = []string{"snapshot", "materialize", "complete", "erasure_cleanup"}
-	broadcastOutcomes = []string{"ok", "suppressed", "backpressure", "error", "domain_unauthorized"}
+	broadcastOutcomes = []string{"ok", "suppressed", "backpressure", "error", "domain_unauthorized", "no_credit"}
 )
 
 // BroadcastExpansionBatch records one bounded broadcast-expansion step.

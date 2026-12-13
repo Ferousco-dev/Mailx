@@ -127,7 +127,7 @@ func TestBroadcastRescheduleFencesStaleActivationAndKeepsSnapshots(t *testing.T)
 	db := newTestDB(t)
 	ctx := context.Background()
 	tn, _, b := setupBroadcastFixture(t, db)
-	claimed, err := db.ClaimActiveBroadcasts(ctx, 10)
+	claimed, err := db.ClaimActiveBroadcasts(ctx, 10, nil)
 	if err != nil || len(claimed) != 1 {
 		t.Fatalf("initial claim: %+v %v", claimed, err)
 	}
@@ -145,7 +145,7 @@ func TestBroadcastRescheduleFencesStaleActivationAndKeepsSnapshots(t *testing.T)
 	if _, _, err := db.SnapshotBroadcastBatch(ctx, claimed[0], 10); !errors.Is(err, ErrBroadcastStateConflict) {
 		t.Fatalf("early snapshot: %v", err)
 	}
-	if due, err := db.ClaimActiveBroadcasts(ctx, 10); err != nil || len(due) != 0 {
+	if due, err := db.ClaimActiveBroadcasts(ctx, 10, nil); err != nil || len(due) != 0 {
 		t.Fatalf("future broadcast claimed: %+v %v", due, err)
 	}
 	if _, err := db.RescheduleBroadcast(ctx, tn.ID, b.ID, time.Now().Add(-time.Hour)); !errors.Is(err, ErrInvalidBroadcastSchedule) {
@@ -295,7 +295,7 @@ func TestBroadcastControlMigrationRollbackDoesNotReactivate(t *testing.T) {
 	if err := db.Migrate(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if active, err := db.ClaimActiveBroadcasts(ctx, 10); err != nil || len(active) != 0 {
+	if active, err := db.ClaimActiveBroadcasts(ctx, 10, nil); err != nil || len(active) != 0 {
 		t.Fatalf("rollback reactivated broadcast: %+v %v", active, err)
 	}
 }

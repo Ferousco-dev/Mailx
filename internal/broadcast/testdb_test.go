@@ -10,10 +10,12 @@ import (
 	"encoding/hex"
 	"fmt"
 	"os"
+	"sync"
 	"testing"
 	"time"
 
 	"github.com/Ferousco-dev/mailx/internal/database"
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
@@ -66,7 +68,26 @@ func newTestDB(t testing.TB) *database.DB {
 	if err := db.Migrate(ctx); err != nil {
 		t.Fatalf("migrate test database: %v", err)
 	}
+	testDSNs.Store(db, dsn)
 	return db
+}
+
+// testDSNs remembers each test database's DSN so a test can run setup SQL
+// the database package does not export (testSQL).
+var testDSNs sync.Map
+
+func testSQL(t testing.TB, db *database.DB, sql string, args ...any) {
+	t.Helper()
+	dsn, _ := testDSNs.Load(db)
+	ctx := context.Background()
+	conn, err := pgx.Connect(ctx, dsn.(string))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close(ctx)
+	if _, err := conn.Exec(ctx, sql, args...); err != nil {
+		t.Fatal(err)
+	}
 }
 
 func newTestTenant(t testing.TB, db *database.DB) database.Tenant {

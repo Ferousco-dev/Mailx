@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/Ferousco-dev/mailx/internal/api/subscriptions"
 	"net/http"
 	"strconv"
 	"strings"
@@ -303,8 +304,20 @@ func (h *EmailHandler) acceptOne(ctx context.Context, tenantID string, req sendE
 		ID: id, TenantID: tenantID, MailFrom: built.From, FromHeader: req.From,
 		Subject: subject, MessageIDHeader: h.messageID(id),
 		Recipients: recipients, AvailableAt: scheduledAt, IdempotencyCompletion: idemCompletion,
-		SenderDomain: fromDomain,
+		SenderDomain: fromDomain, UnbilledRecipients: len(recipients) - deliverable,
 	})
+	if errors.Is(err, database.ErrPlanLimit) {
+		// Out of free emails and credit, decided in the same transaction
+		// that would have recorded the email. Nothing durable exists, so
+		// remove the content written above (deliver and forget: no mail
+		// may sit on disk without a row that will purge it) and free the
+		// idempotency claim so a retry after a top-up can succeed.
+		if derr := h.store.Delete(id); derr != nil {
+			h.Abuse.Logger().Error("plan_limit_content_cleanup_failed", "message_id", id, "error", derr.Error())
+		}
+		h.releaseClaim(tenantID, idemCompletion, idemClaimedAt)
+		return Email{}, false, subscriptions.PlanLimitAPIError(err, true)
+	}
 	if errors.Is(err, database.ErrSenderNotAuthorized) { // domain removed after the pre-check
 		return Email{}, false, httpx.NewError(httpx.ErrForbidden, "from_domain_not_authorized", "the From domain is not a verified domain of this account")
 	}

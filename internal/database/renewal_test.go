@@ -16,7 +16,7 @@ func TestClaimRenewalAttemptConcurrentExactlyOnce(t *testing.T) {
 	db := newTestDB(t)
 	ctx := context.Background()
 	tn := newTestTenant(t, db)
-	if err := db.ApplyPlanPayment(ctx, Payment{Reference: "ref_init", TenantID: tn.ID, Plan: "plus", Amount: 600, Currency: "USD"}, 30*24*time.Hour); err != nil {
+	if err := db.ApplyPlanPayment(ctx, Payment{Reference: "ref_init", TenantID: tn.ID, Plan: "pro", Amount: 2000, Currency: "USD"}, 30*24*time.Hour); err != nil {
 		t.Fatal(err)
 	}
 	if err := db.SaveRenewalAuthorization(ctx, tn.ID, []byte("ct"), []byte("nonce"), "a@example.com"); err != nil {
@@ -60,7 +60,7 @@ func TestClaimRenewalAttemptConcurrentExactlyOnce(t *testing.T) {
 		t.Fatalf("winning claims = %d, want 1", len(claims))
 	}
 	c := claims[0]
-	if c.Amount != 600 || c.Attempt != 1 || c.Plan != "plus" {
+	if c.Amount != 2000 || c.Attempt != 1 || c.Plan != "pro" {
 		t.Fatalf("claim %+v", c)
 	}
 
@@ -70,7 +70,7 @@ func TestClaimRenewalAttemptConcurrentExactlyOnce(t *testing.T) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			err := db.ApplyPlanPayment(ctx, Payment{Reference: c.Reference, TenantID: tn.ID, Plan: "plus", Amount: 600, Currency: "USD"}, 30*24*time.Hour)
+			err := db.ApplyPlanPayment(ctx, Payment{Reference: c.Reference, TenantID: tn.ID, Plan: "pro", Amount: 2000, Currency: "USD"}, 30*24*time.Hour)
 			mu.Lock()
 			defer mu.Unlock()
 			switch err {
@@ -110,7 +110,7 @@ func TestClaimRenewalAttemptPreconditions(t *testing.T) {
 	db := newTestDB(t)
 	ctx := context.Background()
 	tn := newTestTenant(t, db)
-	if err := db.ApplyPlanPayment(ctx, Payment{Reference: "ref_p", TenantID: tn.ID, Plan: "pro", Amount: 2400, Currency: "USD"}, 30*24*time.Hour); err != nil {
+	if err := db.ApplyPlanPayment(ctx, Payment{Reference: "ref_p", TenantID: tn.ID, Plan: "pro", Amount: 2000, Currency: "USD"}, 30*24*time.Hour); err != nil {
 		t.Fatal(err)
 	}
 	tp, _ := db.GetTenantPlan(ctx, tn.ID)
@@ -154,7 +154,7 @@ func TestClaimRenewalAttemptPreconditions(t *testing.T) {
 		t.Fatal(err)
 	}
 	c := claim()
-	if c == nil || c.Amount != 2400 {
+	if c == nil || c.Amount != billing.PlanFor(billing.PlanPro).PriceUSDCents {
 		t.Fatalf("expected a pro claim at server price, got %+v", c)
 	}
 }

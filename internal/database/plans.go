@@ -33,14 +33,16 @@ type TenantPlan struct {
 	Status               string
 	CurrentPeriodEnd     *time.Time
 	PaystackCustomerCode *string
+	// CreditEmails is the prepaid balance in emails (DEC-259).
+	CreditEmails int64
 }
 
 // GetTenantPlan returns tenantID's billing state (ErrNotFound if absent).
 func (db *DB) GetTenantPlan(ctx context.Context, tenantID string) (TenantPlan, error) {
 	var p TenantPlan
 	err := db.pool.QueryRow(ctx,
-		`SELECT plan, plan_status, plan_current_period_end, paystack_customer_code FROM tenants WHERE id = $1`, tenantID,
-	).Scan(&p.Plan, &p.Status, &p.CurrentPeriodEnd, &p.PaystackCustomerCode)
+		`SELECT plan, plan_status, plan_current_period_end, paystack_customer_code, credit_emails FROM tenants WHERE id = $1`, tenantID,
+	).Scan(&p.Plan, &p.Status, &p.CurrentPeriodEnd, &p.PaystackCustomerCode, &p.CreditEmails)
 	if err != nil {
 		return TenantPlan{}, normalizeErr(err)
 	}
@@ -60,29 +62,170 @@ func (db *DB) enforcedPlan(ctx context.Context, tenantID string) (billing.Plan, 
 	return billing.PlanFor(tp.Plan), true, nil
 }
 
-// CheckDailySendLimit refuses (ErrPlanLimit) when accepting adding more
-// messages would take the tenant past its plan's daily volume. "Daily" is
-// the current UTC calendar day of messages.created_at. The count is bounded
-// by the limit itself (same pattern as CountTenantQueued). It is a check,
-// not a reservation: concurrent requests can overshoot by at most their own
-// batch sizes (DEC-222).
+// utcDay is today's UTC calendar date in SQL, matching the free allowance
+// and Retry-After (SecondsUntilUTCMidnight).
+const utcDay = `(now() AT TIME ZONE 'UTC')::date`
+
+// Usage is a tenant's sending allowance for today (DEC-259).
+type Usage struct {
+	Metered      bool // false when plans are not enforced (self-hosted)
+	Plan         string
+	CreditEmails int64
+	UsedToday    int64 // recipients accepted today (UTC)
+	FreeDaily    int64
+	DailyCap     int64 // safety cap on recipients per day
+}
+
+// GetUsage reports tenantID's balance and today's usage.
+func (db *DB) GetUsage(ctx context.Context, tenantID string) (Usage, error) {
+	u := Usage{Metered: db.PlanEnforcementEnabled(), FreeDaily: billing.FreeDailyEmails}
+	err := db.pool.QueryRow(ctx, `
+		SELECT t.plan, t.credit_emails, COALESCE(u.recipients, 0)
+		FROM tenants t
+		LEFT JOIN tenant_daily_usage u ON u.tenant_id = t.id AND u.day = `+utcDay+`
+		WHERE t.id = $1`, tenantID).Scan(&u.Plan, &u.CreditEmails, &u.UsedToday)
+	if err != nil {
+		return Usage{}, normalizeErr(err)
+	}
+	u.DailyCap = int64(billing.PlanFor(u.Plan).DailySends)
+	return u, nil
+}
+
+// paidRecipients is how many of adding recipients fall past the free
+// allowance once usedBefore recipients were already accepted today.
+func paidRecipients(usedBefore, adding int64) int64 {
+	over := usedBefore + adding - billing.FreeDailyEmails
+	switch {
+	case over <= 0:
+		return 0
+	case over > adding:
+		return adding
+	default:
+		return over
+	}
+}
+
+// CheckDailySendLimit is the early, cheap refusal for a send of adding
+// recipients: past the plan's daily cap, or past the free allowance without
+// enough credit. It is a check, not a reservation; the authoritative charge
+// is chargeSend inside InsertMessage's transaction (DEC-259).
 func (db *DB) CheckDailySendLimit(ctx context.Context, tenantID string, adding int) error {
-	plan, on, err := db.enforcedPlan(ctx, tenantID)
-	if err != nil || !on || plan.DailySends == billing.Unlimited {
+	if !db.PlanEnforcementEnabled() {
+		return nil
+	}
+	u, err := db.GetUsage(ctx, tenantID)
+	if err != nil {
+		return fmt.Errorf("database: tenant usage: %w", err)
+	}
+	return usageLimit(u.Plan, u.UsedToday, int64(adding), u.CreditEmails)
+}
+
+func usageLimit(plan string, usedBefore, adding, credits int64) error {
+	p := billing.PlanFor(plan)
+	if p.DailySends != billing.Unlimited && usedBefore+adding > int64(p.DailySends) {
+		if p.ID == billing.PlanFree {
+			return planLimitf("today's %d free emails are used; top up to send more today", billing.FreeDailyEmails)
+		}
+		return planLimitf("the %s plan allows %d emails per day", p.ID, p.DailySends)
+	}
+	if billing.IsPaid(p.ID) { // a paid monthly period covers sending (DEC-264)
+		return nil
+	}
+	if paid := paidRecipients(usedBefore, adding); paid > credits {
+		return planLimitf("today's %d free emails are used and the balance has %d emails left; top up to send more today", billing.FreeDailyEmails, credits)
+	}
+	return nil
+}
+
+// chargeSend records n accepted recipients for today and takes credits for
+// any past the free allowance, inside the caller's transaction, so a send
+// that is not recorded is never charged and two sends cannot spend the same
+// credit. It is the last write of InsertMessage to keep the tenant-day and
+// tenant row locks short. Inert when plans are not enforced.
+func (db *DB) chargeSend(ctx context.Context, tx pgx.Tx, tenantID string, n int) error {
+	if !db.PlanEnforcementEnabled() || n <= 0 {
+		return nil
+	}
+	var total int64
+	if err := tx.QueryRow(ctx, `
+		INSERT INTO tenant_daily_usage (tenant_id, day, recipients) VALUES ($1, `+utcDay+`, $2)
+		ON CONFLICT (tenant_id, day) DO UPDATE SET recipients = tenant_daily_usage.recipients + EXCLUDED.recipients
+		RETURNING recipients`, tenantID, n).Scan(&total); err != nil {
+		return fmt.Errorf("database: record daily usage: %w", normalizeErr(err))
+	}
+	var plan string
+	var credits int64
+	if err := tx.QueryRow(ctx, `SELECT plan, credit_emails FROM tenants WHERE id = $1`, tenantID).Scan(&plan, &credits); err != nil {
+		return fmt.Errorf("database: tenant plan for charge: %w", normalizeErr(err))
+	}
+	before := total - int64(n)
+	if err := usageLimit(plan, before, int64(n), credits); err != nil {
 		return err
 	}
-	var n int
-	err = db.pool.QueryRow(ctx, `
-		SELECT count(*) FROM (
-			SELECT 1 FROM messages
-			WHERE tenant_id = $1 AND created_at >= date_trunc('day', now() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC'
-			LIMIT $2
-		) s`, tenantID, plan.DailySends).Scan(&n)
-	if err != nil {
-		return fmt.Errorf("database: count daily sends: %w", normalizeErr(err))
+	paid := paidRecipients(before, int64(n))
+	if paid == 0 || billing.IsPaid(plan) {
+		return nil
 	}
-	if n+adding > plan.DailySends {
-		return planLimitf("the %s plan allows %d emails per day", plan.ID, plan.DailySends)
+	tag, err := tx.Exec(ctx, `UPDATE tenants SET credit_emails = credit_emails - $2 WHERE id = $1 AND credit_emails >= $2`, tenantID, paid)
+	if err != nil {
+		return fmt.Errorf("database: take credits: %w", normalizeErr(err))
+	}
+	if tag.RowsAffected() == 0 { // spent by a concurrent send since the read above
+		return planLimitf("the balance is too low for this email; top up to send more today")
+	}
+	return nil
+}
+
+// TopUp is a verified Paystack payment that buys credits.
+type TopUp struct {
+	Reference    string
+	TenantID     string
+	AmountCents  int64
+	Currency     string
+	CustomerCode string
+}
+
+// ApplyTopUp adds the credits a payment bought and moves the tenant to pay
+// as you go, atomically with recording the reference (a replay is
+// ErrPaymentAlreadyApplied and changes nothing).
+func (db *DB) ApplyTopUp(ctx context.Context, t TopUp) error {
+	if t.AmountCents < billing.MinTopUpCents || t.AmountCents > billing.MaxTopUpCents {
+		return fmt.Errorf("database: top-up of %d cents is out of range", t.AmountCents)
+	}
+	credits := billing.CreditsFor(t.AmountCents)
+	tx, err := db.pool.Begin(ctx)
+	if err != nil {
+		return fmt.Errorf("database: begin top-up: %w", normalizeErr(err))
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	var customer *string
+	if t.CustomerCode != "" {
+		customer = &t.CustomerCode
+	}
+	tag, err := tx.Exec(ctx, `
+		UPDATE tenants SET plan = 'payg', plan_status = 'active',
+		       plan_current_period_end = NULL,
+		       credit_emails = credit_emails + $2,
+		       paystack_customer_code = COALESCE($3, paystack_customer_code)
+		WHERE id = $1`, t.TenantID, credits, customer)
+	if err != nil {
+		return fmt.Errorf("database: apply top-up: %w", normalizeErr(err))
+	}
+	if tag.RowsAffected() == 0 {
+		return ErrNotFound
+	}
+	tag, err = tx.Exec(ctx, `
+		INSERT INTO billing_payments (reference, tenant_id, plan, amount, currency, credits)
+		VALUES ($1, $2, 'payg', $3, $4, $5) ON CONFLICT (reference) DO NOTHING`,
+		t.Reference, t.TenantID, t.AmountCents, t.Currency, credits)
+	if err != nil {
+		return fmt.Errorf("database: record top-up: %w", normalizeErr(err))
+	}
+	if tag.RowsAffected() == 0 {
+		return ErrPaymentAlreadyApplied // rollback also undoes the credits
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return fmt.Errorf("database: commit top-up: %w", normalizeErr(err))
 	}
 	return nil
 }
@@ -154,6 +297,28 @@ func (db *DB) lockMemberCap(ctx context.Context, tx pgx.Tx, tenantID, humanID st
 	}
 	if !billing.Within(n, plan.Members) {
 		return planLimitf("the %s plan allows %d team members", plan.ID, plan.Members)
+	}
+	return nil
+}
+
+// CheckWebhookLimit refuses when the tenant already has its plan's number of
+// active (not disabled) webhook endpoints. It is the early refusal; the
+// insert enforces the cap again under a tenant lock (lockWebhookSlot).
+func (db *DB) CheckWebhookLimit(ctx context.Context, tenantID string) error {
+	plan, on, err := db.enforcedPlan(ctx, tenantID)
+	if err != nil || !on || plan.WebhookEndpoints == billing.Unlimited {
+		return err
+	}
+	var n int
+	err = db.pool.QueryRow(ctx, `
+		SELECT count(*) FROM (
+			SELECT 1 FROM webhook_subscriptions WHERE tenant_id = $1 AND disabled_at IS NULL LIMIT $2
+		) s`, tenantID, plan.WebhookEndpoints).Scan(&n)
+	if err != nil {
+		return fmt.Errorf("database: count webhook endpoints: %w", normalizeErr(err))
+	}
+	if !billing.Within(n, plan.WebhookEndpoints) {
+		return planLimitf("the %s plan allows %d webhook endpoint(s)", plan.ID, plan.WebhookEndpoints)
 	}
 	return nil
 }
@@ -231,24 +396,34 @@ func (db *DB) ApplyPlanPayment(ctx context.Context, p Payment, period time.Durat
 	if p.CustomerCode != "" {
 		customer = &p.CustomerCode
 	}
-	tag, err := tx.Exec(ctx, `
-		UPDATE tenants SET plan = $2, plan_status = 'active',
-		       plan_current_period_end = GREATEST(now(),
+	// A tenant already on pay as you go keeps it: a late monthly payment
+	// (a renewal settled after a top-up) becomes balance instead of putting
+	// them back on an expiring plan (DEC-264). Every SET reads the old row.
+	credits := billing.CreditsFor(p.Amount)
+	var granted int64
+	err = tx.QueryRow(ctx, `
+		UPDATE tenants SET
+		       plan = CASE WHEN plan = 'payg' THEN plan ELSE $2 END,
+		       plan_status = 'active',
+		       plan_current_period_end = CASE WHEN plan = 'payg' THEN NULL ELSE GREATEST(now(),
 		           CASE WHEN plan = $2 AND plan_status = 'active' AND plan_current_period_end > now()
 		                THEN plan_current_period_end ELSE now() END
-		       ) + make_interval(secs => $3),
+		       ) + make_interval(secs => $3) END,
+		       credit_emails = credit_emails + CASE WHEN plan = 'payg' THEN $5::bigint ELSE 0 END,
 		       paystack_customer_code = COALESCE($4, paystack_customer_code)
-		WHERE id = $1`, p.TenantID, p.Plan, period.Seconds(), customer)
+		WHERE id = $1
+		RETURNING CASE WHEN plan = 'payg' THEN $5::bigint ELSE 0 END`,
+		p.TenantID, p.Plan, period.Seconds(), customer, credits).Scan(&granted)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return ErrNotFound
+	}
 	if err != nil {
 		return fmt.Errorf("database: apply plan: %w", normalizeErr(err))
 	}
-	if tag.RowsAffected() == 0 {
-		return ErrNotFound
-	}
-	tag, err = tx.Exec(ctx, `
-		INSERT INTO billing_payments (reference, tenant_id, plan, amount, currency)
-		VALUES ($1, $2, $3, $4, $5) ON CONFLICT (reference) DO NOTHING`,
-		p.Reference, p.TenantID, p.Plan, p.Amount, p.Currency)
+	tag, err := tx.Exec(ctx, `
+		INSERT INTO billing_payments (reference, tenant_id, plan, amount, currency, credits)
+		VALUES ($1, $2, $3, $4, $5, $6) ON CONFLICT (reference) DO NOTHING`,
+		p.Reference, p.TenantID, p.Plan, p.Amount, p.Currency, granted)
 	if err != nil {
 		return fmt.Errorf("database: record payment: %w", normalizeErr(err))
 	}
@@ -280,10 +455,9 @@ func (db *DB) ApplyPlanPayment(ctx context.Context, p Payment, period time.Durat
 func (db *DB) DowngradeLapsedPlans(ctx context.Context, now time.Time) (int64, error) {
 	tag, err := db.pool.Exec(ctx, `
 		UPDATE tenants SET
-		       retention_days = COALESCE(retention_days,
-		           CASE plan WHEN 'plus' THEN 30 WHEN 'pro' THEN 90 END),
+		       retention_days = COALESCE(retention_days, $2::int),
 		       plan = 'free', plan_status = 'lapsed'
-		WHERE plan <> 'free' AND plan_current_period_end < $1`, now)
+		WHERE plan NOT IN ('free', 'payg') AND plan_current_period_end < $1`, now, billing.PlanFor(billing.PlanPro).RetentionDays)
 	if err != nil {
 		return 0, fmt.Errorf("database: downgrade lapsed plans: %w", normalizeErr(err))
 	}

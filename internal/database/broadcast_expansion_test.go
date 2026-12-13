@@ -166,7 +166,7 @@ func TestClaimActiveBroadcastsSkipsCompletedAndConcurrentClaims(t *testing.T) {
 	}
 
 	// A second (simulated concurrent) claim must skip the locked row.
-	claimed, err := db.ClaimActiveBroadcasts(ctx, 10)
+	claimed, err := db.ClaimActiveBroadcasts(ctx, 10, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -374,7 +374,7 @@ func TestMarkBroadcastFailedStopsClaiming(t *testing.T) {
 	if err := db.MarkBroadcastFailed(ctx, b.ID, "from_domain_not_authorized"); err != nil {
 		t.Fatal(err)
 	}
-	claimed, err := db.ClaimActiveBroadcasts(ctx, 10)
+	claimed, err := db.ClaimActiveBroadcasts(ctx, 10, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -424,7 +424,7 @@ func TestClaimActiveBroadcastsDueScanAtScale(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	claimed, err := db.ClaimActiveBroadcasts(ctx, 10)
+	claimed, err := db.ClaimActiveBroadcasts(ctx, 10, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

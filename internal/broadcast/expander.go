@@ -11,6 +11,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"sync"
 	"time"
 
 	"github.com/Ferousco-dev/mailx/internal/database"
@@ -27,9 +28,10 @@ import (
 
 const (
 	defaultInterval         = time.Second
-	defaultBroadcastBatch   = 5   // broadcasts touched per tick
-	defaultSnapshotBatch    = 200 // audience_members rows scanned per broadcast per tick
-	defaultMaterializeBatch = 25  // recipients rendered/signed/persisted per broadcast per tick
+	defaultBroadcastBatch   = 5           // broadcasts touched per tick
+	creditRetry             = time.Minute // how long an out-of-credit broadcast sits out
+	defaultSnapshotBatch    = 200         // audience_members rows scanned per broadcast per tick
+	defaultMaterializeBatch = 25          // recipients rendered/signed/persisted per broadcast per tick
 	// erasedCleanupRetryDelay separates the 3 immediate retries of an
 	// erased-recipient's disk cleanup (see materializeOne) - short, since
 	// this is meant to ride out a momentary filesystem error within one
@@ -102,13 +104,18 @@ type Expander struct {
 	log       *slog.Logger
 	metrics   *observability.Metrics
 	onError   func(error)
+
+	// heldBack maps broadcasts stopped for lack of credit to when they may be
+	// tried again, so they do not fill every claim slot (see tick).
+	mu       sync.Mutex
+	heldBack map[string]time.Time
 }
 
 func New(db *database.DB, store *storage.FileStore, dkimSvc *dkim.Service, limiter Limiter, policy ratelimit.Policy, msgDomain string, opts ...Option) *Expander {
 	e := &Expander{
 		db: db, store: store, dkim: dkimSvc, limiter: limiter, policy: policy, msgDomain: msgDomain,
 		now: func() time.Time { return time.Now().UTC() }, interval: defaultInterval,
-		log: observability.Discard(), onError: func(error) {},
+		log: observability.Discard(), onError: func(error) {}, heldBack: map[string]time.Time{},
 	}
 	for _, opt := range opts {
 		opt(e)
@@ -130,7 +137,7 @@ func (e *Expander) Run(ctx context.Context) error {
 }
 
 func (e *Expander) tick(ctx context.Context) {
-	broadcasts, err := e.db.ClaimActiveBroadcasts(ctx, defaultBroadcastBatch)
+	broadcasts, err := e.db.ClaimActiveBroadcasts(ctx, defaultBroadcastBatch, e.heldBackIDs())
 	if err != nil {
 		e.onError(fmt.Errorf("broadcast: claim active: %w", err))
 		return
@@ -138,6 +145,30 @@ func (e *Expander) tick(ctx context.Context) {
 	for _, b := range broadcasts {
 		e.process(ctx, b)
 	}
+}
+
+// holdBack keeps a broadcast that ran out of free emails and credit out of
+// the claim for creditRetry. Its recipients stay pending; it is tried again
+// after that, so a top-up resumes it within creditRetry.
+func (e *Expander) holdBack(id string) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	e.heldBack[id] = e.now().Add(creditRetry)
+}
+
+func (e *Expander) heldBackIDs() []string {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	now := e.now()
+	ids := make([]string, 0, len(e.heldBack))
+	for id, until := range e.heldBack {
+		if now.Before(until) {
+			ids = append(ids, id)
+		} else {
+			delete(e.heldBack, id)
+		}
+	}
+	return ids
 }
 
 // process advances ONE broadcast by one bounded step: at most
@@ -241,13 +272,24 @@ func (e *Expander) materializeBatch(ctx context.Context, b database.Broadcast, f
 			continue
 		}
 
-		if !e.admit(ctx, b) {
-			e.metrics.BroadcastExpansionBatch("materialize", "backpressure")
+		if reason := e.admit(ctx, b); reason != "" {
+			if reason == "no_credit" {
+				e.holdBack(b.ID)
+			}
+			e.metrics.BroadcastExpansionBatch("materialize", reason)
 			return // stop this batch; unprocessed rows stay 'pending' for the next tick
 		}
 
 		if err := e.materializeOne(ctx, b, fromDomain, r); err != nil {
 			if errors.Is(err, database.ErrBroadcastStateConflict) {
+				return
+			}
+			if errors.Is(err, database.ErrPlanLimit) {
+				// Out of free emails and credit (DEC-259): the rest of the
+				// broadcast waits, pending, until a top-up or tomorrow's
+				// free allowance. Nobody is dropped.
+				e.holdBack(b.ID)
+				e.metrics.BroadcastExpansionBatch("materialize", "no_credit")
 				return
 			}
 			e.onError(fmt.Errorf("broadcast recipient %s: materialize: %w", r.ID, err))
@@ -282,10 +324,25 @@ func (e *Expander) finishMaterialized(ctx context.Context, r database.BroadcastR
 }
 
 // admit applies the SAME safety authority as POST /v1/emails (v0.31): the
-// tenant queue cap, system backlog, and per-recipient rate bucket. false
-// means "not now" — the caller must leave the recipient pending, never
-// treat it as an error.
-func (e *Expander) admit(ctx context.Context, b database.Broadcast) bool {
+// tenant queue cap, system backlog, and per-recipient rate bucket. A
+// non-empty result is the metric reason for "not now" ("no_credit" when the
+// tenant is out of free emails and credit, else "backpressure"); the caller
+// must leave the recipient pending, never treat it as an error.
+func (e *Expander) admit(ctx context.Context, b database.Broadcast) string {
+	if err := e.db.CheckDailySendLimit(ctx, b.TenantID, 1); err != nil {
+		if errors.Is(err, database.ErrPlanLimit) {
+			return "no_credit" // no free emails or credit left today (DEC-259)
+		}
+		return "backpressure"
+	}
+	if !e.admitCapacity(ctx, b) {
+		return "backpressure"
+	}
+	return ""
+}
+
+// admitCapacity is admit's queue, backlog and rate-bucket part.
+func (e *Expander) admitCapacity(ctx context.Context, b database.Broadcast) bool {
 	queued, err := e.db.CountTenantQueued(ctx, b.TenantID, e.policy.TenantMaxQueuedMessages)
 	if err != nil || queued >= e.policy.TenantMaxQueuedMessages {
 		return false
@@ -372,7 +429,7 @@ func (e *Expander) materializeOne(ctx context.Context, b database.Broadcast, fro
 		SenderDomain:                fromDomain,
 		RequireBroadcastRecipientID: r.ID,
 	})
-	if errors.Is(err, database.ErrBroadcastStateConflict) {
+	if errors.Is(err, database.ErrBroadcastStateConflict) || errors.Is(err, database.ErrPlanLimit) {
 		var delErr error
 		for attempt := 0; attempt < 3; attempt++ {
 			if delErr = e.store.Delete(r.ID); delErr == nil {

@@ -76,7 +76,12 @@ func (h *WebhookHandler) HandleCreate(w http.ResponseWriter, r *http.Request) {
 		httpx.WriteError(w, r, httpx.NewError(httpx.ErrInvalidRequest, "malformed_json", "request body is not valid JSON"))
 		return
 	}
-	if err := h.DB.CheckFeature(r.Context(), httpx.TenantFromContext(r.Context()), "webhooks"); err != nil {
+	tenantID := httpx.TenantFromContext(r.Context())
+	err := h.DB.CheckFeature(r.Context(), tenantID, "webhooks")
+	if err == nil {
+		err = h.DB.CheckWebhookLimit(r.Context(), tenantID)
+	}
+	if err != nil {
 		if aerr := subscriptions.PlanLimitAPIError(err, false); aerr != nil {
 			httpx.WriteError(w, r, aerr)
 			return

@@ -137,16 +137,14 @@ func TestBillingCheckoutOwnerOnly(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if rec := b.do(t, "POST", "/v1/billing/checkout", "", map[string]string{"tenant_id": org.ID, "plan": "plus"}); rec.Code != http.StatusUnauthorized {
+	topUp := map[string]any{"tenant_id": org.ID, "amount_cents": 1000}
+	if rec := b.do(t, "POST", "/v1/billing/checkout", "", topUp); rec.Code != http.StatusUnauthorized {
 		t.Fatalf("no token: %d", rec.Code)
 	}
-	if rec := b.do(t, "POST", "/v1/billing/checkout", other.AccessToken, map[string]string{"tenant_id": org.ID, "plan": "plus"}); rec.Code != http.StatusForbidden {
+	if rec := b.do(t, "POST", "/v1/billing/checkout", other.AccessToken, topUp); rec.Code != http.StatusForbidden {
 		t.Fatalf("non-owner: %d %s", rec.Code, rec.Body)
 	}
-	if rec := b.do(t, "POST", "/v1/billing/checkout", owner.AccessToken, map[string]string{"tenant_id": org.ID, "plan": "free"}); rec.Code != http.StatusUnprocessableEntity && rec.Code != http.StatusBadRequest {
-		t.Fatalf("free plan checkout: %d", rec.Code)
-	}
-	rec := b.do(t, "POST", "/v1/billing/checkout", owner.AccessToken, map[string]string{"tenant_id": org.ID, "plan": "pro"})
+	rec := b.do(t, "POST", "/v1/billing/checkout", owner.AccessToken, topUp)
 	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "https://checkout.paystack.com/abc") {
 		t.Fatalf("owner checkout: %d %s", rec.Code, rec.Body)
 	}
@@ -155,7 +153,7 @@ func TestBillingCheckoutOwnerOnly(t *testing.T) {
 	}
 	got := b.fp.reqs[0]
 	meta, _ := got["metadata"].(map[string]any)
-	if got["email"] != "ada@example.com" || got["currency"] != "USD" || got["amount"] != float64(2400) || meta["tenant_id"] != org.ID || meta["plan"] != "pro" {
+	if got["email"] != "ada@example.com" || got["currency"] != "USD" || got["amount"] != float64(1000) || meta["tenant_id"] != org.ID || meta["plan"] != "payg" {
 		t.Fatalf("unexpected initialize body %+v", got)
 	}
 }
@@ -175,10 +173,12 @@ func TestBillingCheckoutRejectsInvalidRequestsBeforePaystack(t *testing.T) {
 		wantStatus              int
 		wantCode                string
 	}{
-		{"missing tenant", `{"plan":"plus"}`, "application/json", http.StatusUnprocessableEntity, "invalid_tenant"},
-		{"unknown plan", `{"tenant_id":"` + org.ID + `","plan":"enterprise"}`, "application/json", http.StatusUnprocessableEntity, "invalid_plan"},
+		{"missing tenant", `{"amount_cents":1000}`, "application/json", http.StatusUnprocessableEntity, "invalid_tenant"},
+		{"missing amount", `{"tenant_id":"` + org.ID + `"}`, "application/json", http.StatusUnprocessableEntity, "invalid_amount"},
+		{"under $10", `{"tenant_id":"` + org.ID + `","amount_cents":999}`, "application/json", http.StatusUnprocessableEntity, "invalid_amount"},
+		{"over $1,000", `{"tenant_id":"` + org.ID + `","amount_cents":100001}`, "application/json", http.StatusUnprocessableEntity, "invalid_amount"},
 		{"malformed JSON", `{"tenant_id":`, "application/json", http.StatusBadRequest, "invalid_json"},
-		{"wrong content type", `{"tenant_id":"` + org.ID + `","plan":"plus"}`, "text/plain", http.StatusUnsupportedMediaType, "unsupported_media_type"},
+		{"wrong content type", `{"tenant_id":"` + org.ID + `","amount_cents":1000}`, "text/plain", http.StatusUnsupportedMediaType, "unsupported_media_type"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			req := httptest.NewRequest(http.MethodPost, "/v1/billing/checkout", strings.NewReader(tc.body))
@@ -199,11 +199,40 @@ func TestBillingCheckoutRejectsInvalidRequestsBeforePaystack(t *testing.T) {
 	}
 }
 
+// A top-up credits exactly what Paystack says was paid, once.
+func TestBillingWebhookTopUp(t *testing.T) {
+	b := newBillingAPI(t)
+	ctx := context.Background()
+	tn := newTestTenant(t, b.db)
+	apply := func(body []byte) string {
+		t.Helper()
+		rec := b.webhook(t, body, b.ps.Sign(body))
+		if rec.Code != http.StatusOK {
+			t.Fatalf("webhook: %d %s", rec.Code, rec.Body)
+		}
+		return rec.Body.String()
+	}
+	if got := apply(chargeSuccess(tn.ID, "payg", "top-small", 999)); !strings.Contains(got, "ignored") {
+		t.Fatalf("under the minimum: %s", got)
+	}
+	body := chargeSuccess(tn.ID, "payg", "top-1", 2500)
+	if got := apply(body); !strings.Contains(got, `"applied"`) {
+		t.Fatalf("valid top-up: %s", got)
+	}
+	if got := apply(body); !strings.Contains(got, "already_applied") {
+		t.Fatalf("replay: %s", got)
+	}
+	tp, _ := b.db.GetTenantPlan(ctx, tn.ID)
+	if tp.Plan != "payg" || tp.CreditEmails != 25_000 {
+		t.Fatalf("after $25 top-up and a replay: %+v", tp)
+	}
+}
+
 func TestBillingWebhookSignatureAndReplay(t *testing.T) {
 	b := newBillingAPI(t)
 	ctx := context.Background()
 	tn := newTestTenant(t, b.db)
-	body := chargeSuccess(tn.ID, "plus", "ref-1", 600)
+	body := chargeSuccess(tn.ID, "pro", "ref-1", 2000)
 
 	cases := []struct {
 		name string
@@ -212,7 +241,7 @@ func TestBillingWebhookSignatureAndReplay(t *testing.T) {
 		{"missing", ""},
 		{"not hex", "zzzz"},
 		{"wrong key", mustSign(t, "sk_other", body)},
-		{"signature of different body", b.ps.Sign(chargeSuccess(tn.ID, "pro", "ref-1", 2400))},
+		{"signature of different body", b.ps.Sign(chargeSuccess(tn.ID, "pro", "ref-1", 9999))},
 	}
 	for _, c := range cases {
 		if rec := b.webhook(t, body, c.sig); rec.Code != http.StatusUnauthorized {
@@ -227,7 +256,7 @@ func TestBillingWebhookSignatureAndReplay(t *testing.T) {
 		t.Fatalf("valid: %d %s", rec.Code, rec.Body)
 	}
 	tp, _ := b.db.GetTenantPlan(ctx, tn.ID)
-	if tp.Plan != "plus" || tp.Status != "active" || tp.CurrentPeriodEnd == nil {
+	if tp.Plan != "pro" || tp.Status != "active" || tp.CurrentPeriodEnd == nil {
 		t.Fatalf("plan not applied: %+v", tp)
 	}
 	firstEnd := *tp.CurrentPeriodEnd
@@ -252,7 +281,7 @@ func TestBillingWebhookSignatureAndReplay(t *testing.T) {
 	if rec := b.webhook(t, unknown, b.ps.Sign(unknown)); rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "ignored") {
 		t.Fatalf("unknown event: %d %s", rec.Code, rec.Body)
 	}
-	if tp, _ := b.db.GetTenantPlan(ctx, tn.ID); tp.Plan != "plus" {
+	if tp, _ := b.db.GetTenantPlan(ctx, tn.ID); tp.Plan != "pro" {
 		t.Fatalf("underpaid pro charge changed plan: %+v", tp)
 	}
 }
@@ -275,8 +304,8 @@ func TestBillingWebhookRejectsUnusableSignedCharges(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			data := map[string]any{
-				"reference": "ref-" + tc.name, "status": "success", "amount": 600,
-				"currency": "USD", "metadata": map[string]any{"tenant_id": tn.ID, "plan": "plus"},
+				"reference": "ref-" + tc.name, "status": "success", "amount": 2000,
+				"currency": "USD", "metadata": map[string]any{"tenant_id": tn.ID, "plan": "pro"},
 			}
 			tc.change(data)
 			raw, err := json.Marshal(map[string]any{"event": "charge.success", "data": data})
@@ -315,11 +344,11 @@ func TestPlanLimitAPIError(t *testing.T) {
 	volume := subscriptions.PlanLimitAPIError(wrapped, true)
 	if volume == nil || volume.Type != httpx.ErrRateLimited || volume.Code != "daily_send_limit_reached" ||
 		volume.RetryAfter < 1 || volume.RetryAfter > 24*60*60 ||
-		strings.Contains(volume.Message, "database:") || !strings.Contains(volume.Message, "upgrade your plan") {
+		strings.Contains(volume.Message, "database:") || !strings.Contains(volume.Message, "500 emails per day") {
 		t.Fatalf("volume refusal = %+v", volume)
 	}
 	cap := subscriptions.PlanLimitAPIError(wrapped, false)
-	if cap == nil || cap.Type != httpx.ErrForbidden || cap.Code != "plan_limit_reached" || cap.RetryAfter != 0 {
+	if cap == nil || cap.Type != httpx.ErrForbidden || cap.Code != "plan_limit_reached" || cap.RetryAfter != 0 || !strings.Contains(cap.Message, "top up") {
 		t.Fatalf("cap refusal = %+v", cap)
 	}
 }
@@ -376,7 +405,7 @@ func TestBillingSubscriptionShowsActivePaidPeriod(t *testing.T) {
 	}
 	const period = 30 * 24 * time.Hour
 	before := time.Now().UTC()
-	if err := b.db.ApplyPlanPayment(ctx, database.Payment{Reference: "ref-active", TenantID: org.ID, Plan: billing.PlanPlus, Amount: 600, Currency: "USD"}, period); err != nil {
+	if err := b.db.ApplyPlanPayment(ctx, database.Payment{Reference: "ref-active", TenantID: org.ID, Plan: billing.PlanPro, Amount: 2000, Currency: "USD"}, period); err != nil {
 		t.Fatal(err)
 	}
 	rec := b.do(t, http.MethodGet, "/v1/billing/subscription?tenant_id="+org.ID, owner.AccessToken, nil)
@@ -387,7 +416,7 @@ func TestBillingSubscriptionShowsActivePaidPeriod(t *testing.T) {
 	if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
 		t.Fatal(err)
 	}
-	if got.TenantID != org.ID || got.Plan != billing.PlanPlus || got.Status != "active" || got.CurrentPeriodEnd == nil {
+	if got.TenantID != org.ID || got.Plan != billing.PlanPro || got.Status != "active" || got.CurrentPeriodEnd == nil {
 		t.Fatalf("subscription = %+v", got)
 	}
 	gotEnd, err := time.Parse(time.RFC3339, *got.CurrentPeriodEnd)
@@ -428,19 +457,30 @@ func TestPlanEnforcementAtAPI(t *testing.T) {
 	}
 	db.EnablePlanEnforcement()
 
-	// Webhooks: free refused, plus allowed.
+	// Webhooks: free gets one endpoint, so the first is past the plan gate
+	// (this harness's webhook service then rejects the non-HTTPS URL on its
+	// own validation). The per-endpoint cap is covered in the database tests.
 	wh := map[string]any{"url": "http://127.0.0.1:9876/h", "events": []string{"email.failed"}}
-	if rec := doJSON(t, mux, "POST", "/v1/webhooks", wh); rec.Code != http.StatusForbidden || !strings.Contains(rec.Body.String(), "plan_limit_reached") {
-		t.Fatalf("free webhook: %d %s", rec.Code, rec.Body)
+	if rec := doJSON(t, mux, "POST", "/v1/webhooks", wh); strings.Contains(rec.Body.String(), "plan_limit_reached") {
+		t.Fatalf("free first webhook: %d %s", rec.Code, rec.Body)
 	}
-	// Domains: free cap 5 (1 already).
-	for i := 0; i < 4; i++ {
+	if _, err := db.InsertWebhookSubscription(ctx, database.NewWebhookSubscription{
+		TenantID: tenantID, URL: "https://hooks.example.com/1",
+		SecretCiphertext: []byte("c"), SecretNonce: []byte("n"), EventTypes: []string{"email.failed"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if rec := doJSON(t, mux, "POST", "/v1/webhooks", wh); rec.Code != http.StatusForbidden || !strings.Contains(rec.Body.String(), "plan_limit_reached") {
+		t.Fatalf("free second webhook: %d %s", rec.Code, rec.Body)
+	}
+	// Domains: free cap 2 (1 already).
+	for i := 0; i < 1; i++ {
 		if rec := doJSON(t, mux, "POST", "/v1/domains", map[string]any{"name": "d" + string(rune('a'+i)) + ".example.org"}); rec.Code != http.StatusCreated {
 			t.Fatalf("domain %d under cap: %d %s", i, rec.Code, rec.Body)
 		}
 	}
 	if rec := doJSON(t, mux, "POST", "/v1/domains", map[string]any{"name": "over.example.org"}); rec.Code != http.StatusForbidden {
-		t.Fatalf("6th domain: %d %s", rec.Code, rec.Body)
+		t.Fatalf("3rd domain: %d %s", rec.Code, rec.Body)
 	}
 	// Daily volume: fill today to the free cap, then the next send is 429.
 	if err := fillToday(ctx, db, tenantID, 500); err != nil {
@@ -450,16 +490,19 @@ func TestPlanEnforcementAtAPI(t *testing.T) {
 	if rec.Code != http.StatusTooManyRequests || !strings.Contains(rec.Body.String(), "daily_send_limit_reached") || rec.Header().Get("Retry-After") == "" {
 		t.Fatalf("over daily cap: %d %s", rec.Code, rec.Body)
 	}
-	if err := db.ApplyPlanPayment(ctx, database.Payment{Reference: "r", TenantID: tenantID, Plan: "plus", Amount: 600, Currency: "USD"}, 24*time.Hour); err != nil {
+	if err := db.ApplyTopUp(ctx, database.TopUp{Reference: "r", TenantID: tenantID, AmountCents: 1000, Currency: "USD"}); err != nil {
 		t.Fatal(err)
 	}
 	if c := send(); c != http.StatusAccepted {
-		t.Fatalf("plus send: %d", c)
+		t.Fatalf("send after top-up: %d", c)
+	}
+	if tp, _ := db.GetTenantPlan(ctx, tenantID); tp.CreditEmails != 9_999 {
+		t.Fatalf("credits after one paid email = %d, want 9999", tp.CreditEmails)
 	}
 	// Past the plan gate (this harness's webhook service then rejects the
 	// non-HTTPS URL on its own validation, which is fine here).
 	if rec := doJSON(t, mux, "POST", "/v1/webhooks", wh); strings.Contains(rec.Body.String(), "plan_limit_reached") {
-		t.Fatalf("plus webhook: %d %s", rec.Code, rec.Body)
+		t.Fatalf("pro webhook: %d %s", rec.Code, rec.Body)
 	}
 }
 
@@ -485,5 +528,97 @@ func TestBroadcastPlanGate(t *testing.T) {
 	rec := doJSON(t, f.h, "POST", "/v1/broadcasts", f.body(nil))
 	if rec.Code != http.StatusForbidden || !strings.Contains(rec.Body.String(), "plan_limit_reached") {
 		t.Fatalf("free broadcast: %d %s", rec.Code, rec.Body)
+	}
+}
+
+// Sends racing for the last email of the day: exactly one is accepted, and a refused
+// send never leaves its content on disk (deliver and forget), whether it was
+// refused by the early check or inside the saving transaction (DEC-259).
+func TestRacingSendsForLastEmailLeaveNoContent(t *testing.T) {
+	db := newTestDB(t)
+	db.EnablePlanEnforcement()
+	ctx := context.Background()
+	tenant := newTestTenant(t, db)
+	store, err := storage.NewFileStore(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	authSvc := auth.NewService(db, nil)
+	gen, _, err := authSvc.Create(ctx, tenant.ID, "k", []string{string(auth.ScopeEmailsSend)}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mux := authInjector{next: newMux(emails.NewEmailHandler(db, store), authSvc, func() error { return nil }), token: gen.Raw}
+	verifyTestDomain(t, db, tenant.ID, "example.com")
+	// Leave exactly one free email today and no credit.
+	if err := fillToday(ctx, db, tenant.ID, 499); err != nil {
+		t.Fatal(err)
+	}
+	before, err := store.List()
+	if err != nil {
+		t.Fatal(err)
+	}
+	const racers = 20
+	codes := make(chan int, racers)
+	var wg sync.WaitGroup
+	start := make(chan struct{})
+	for i := 0; i < racers; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			<-start
+			codes <- doJSON(t, mux, "POST", "/v1/emails", map[string]any{"from": "a@example.com", "to": []string{"x@dest.example"}, "subject": "s", "text": "t"}).Code
+		}()
+	}
+	close(start)
+	wg.Wait()
+	close(codes)
+	accepted := 0
+	for c := range codes {
+		switch c {
+		case http.StatusAccepted:
+			accepted++
+		case http.StatusTooManyRequests:
+		default:
+			t.Fatalf("unexpected status %d", c)
+		}
+	}
+	after, err := store.List()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if accepted != 1 || len(after)-len(before) != 1 {
+		t.Fatalf("accepted=%d new files=%d; want 1 and 1 (no orphaned content)", accepted, len(after)-len(before))
+	}
+}
+
+func TestUsageEndpoint(t *testing.T) {
+	mux, db, tenantID := setupSendMux(t)
+	ctx := context.Background()
+	get := func() subscriptions.Usage {
+		t.Helper()
+		rec := doJSON(t, mux, "GET", "/v1/usage", nil)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("usage: %d %s", rec.Code, rec.Body)
+		}
+		var u subscriptions.Usage
+		if err := json.Unmarshal(rec.Body.Bytes(), &u); err != nil {
+			t.Fatal(err)
+		}
+		return u
+	}
+	if u := get(); u.Metered || u.Plan != "free" {
+		t.Fatalf("self-hosted usage = %+v", u)
+	}
+	db.EnablePlanEnforcement()
+	if err := db.ApplyTopUp(ctx, database.TopUp{Reference: "u1", TenantID: tenantID, AmountCents: 1000, Currency: "USD"}); err != nil {
+		t.Fatal(err)
+	}
+	if c := doJSON(t, mux, "POST", "/v1/emails", map[string]any{"from": "a@example.com", "to": []string{"x@dest.example", "y@dest.example"}, "subject": "s", "text": "t"}).Code; c != http.StatusAccepted {
+		t.Fatalf("send: %d", c)
+	}
+	u := get()
+	if !u.Metered || u.Plan != "payg" || u.CreditEmails != 10_000 || u.UsedToday != 2 || u.FreeLeftToday != 498 || u.FreeDaily != 500 || u.DailyCap != 20_000 {
+		t.Fatalf("usage after top-up and one email to two people = %+v", u)
 	}
 }

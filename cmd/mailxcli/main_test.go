@@ -26,6 +26,7 @@ type fakeServer struct {
 	lastIdem string
 	verified bool
 	calls    []string
+	usage    map[string]any
 }
 
 func (f *fakeServer) handler() http.Handler {
@@ -49,6 +50,8 @@ func (f *fakeServer) handler() http.Handler {
 			writeJSON(map[string]any{"data": []map[string]any{
 				{"id": "em_1", "to": []string{"b@example.com"}, "subject": "", "status": "delivered", "content_deleted": true, "created_at": "2026-12-12T10:00:00Z"},
 			}, "next_cursor": nil})
+		case "GET /v1/usage":
+			writeJSON(f.usage)
 		case "POST /v1/emails":
 			f.lastIdem = r.Header.Get("Idempotency-Key")
 			_ = json.NewDecoder(r.Body).Decode(&f.lastSend)
@@ -367,5 +370,40 @@ func TestSecretReadFromPipe(t *testing.T) {
 	got, err := readSecretTerminal(context.Background(), "key: ", pr, &bytes.Buffer{})
 	if err != nil || got != "mx_key\n" {
 		t.Fatalf("got %q, %v", got, err)
+	}
+}
+
+func TestBalanceShowsCreditsAndFreeEmails(t *testing.T) {
+	r := newRig(t).signedIn()
+	r.srv.usage = map[string]any{"metered": true, "plan": "payg", "credit_emails": 12345, "used_today": 520,
+		"free_daily": 500, "free_left_today": 0, "daily_cap": 20000}
+	if code := r.run(context.Background(), "balance"); code != 0 {
+		t.Fatalf("exit %d: %s", code, r.errOut)
+	}
+	out := r.out.String()
+	for _, want := range []string{"12,345 emails ($12.34)", "0 of 500 left", "520 (limit 20,000 a day)"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("balance output missing %q:\n%s", want, out)
+		}
+	}
+	if strings.Contains(out, "Top up") {
+		t.Errorf("top-up hint shown with credit left:\n%s", out)
+	}
+}
+
+func TestBalanceOnEmptyAndUnmeteredServers(t *testing.T) {
+	r := newRig(t).signedIn()
+	r.srv.usage = map[string]any{"metered": true, "plan": "free", "credit_emails": 0, "used_today": 3,
+		"free_daily": 500, "free_left_today": 497, "daily_cap": 500}
+	if code := r.run(context.Background(), "balance"); code != 0 || !strings.Contains(r.out.String(), "Top up") {
+		t.Fatalf("empty balance: exit %d, output %s", code, r.out)
+	}
+	r = newRig(t).signedIn()
+	r.srv.usage = map[string]any{"metered": false, "used_today": 7}
+	if code := r.run(context.Background(), "balance"); code != 0 || !strings.Contains(r.out.String(), "does not charge") {
+		t.Fatalf("unmetered: exit %d, output %s", code, r.out)
+	}
+	if code := r.run(context.Background(), "balance", "extra"); code != 2 {
+		t.Fatalf("balance with an argument: exit %d, want 2", code)
 	}
 }

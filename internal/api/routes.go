@@ -106,6 +106,8 @@ func newMux(h *emails.EmailHandler, authSvc authService, readiness func() error,
 	v1.HandleFunc("POST /v1/emails/batch", requireScope(auth.ScopeEmailsSend)(h.HandleSendBatch))
 	v1.HandleFunc("GET /v1/emails/{id}", requireScope(auth.ScopeEmailsRead)(h.HandleGet))
 	v1.HandleFunc("GET /v1/emails", requireScope(auth.ScopeEmailsRead)(h.HandleList))
+	usage := &subscriptions.UsageHandler{DB: h.DB}
+	v1.HandleFunc("GET /v1/usage", requireScope(auth.ScopeEmailsRead)(usage.HandleUsage))
 	v1.HandleFunc("POST /v1/domains", requireScope(auth.ScopeDomainsWrite)(domains.HandleCreate))
 	v1.HandleFunc("GET /v1/domains/{id}", requireScope(auth.ScopeDomainsRead)(domains.HandleGet))
 	v1.HandleFunc("GET /v1/domains", requireScope(auth.ScopeDomainsRead)(domains.HandleList))

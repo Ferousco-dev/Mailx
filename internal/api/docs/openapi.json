@@ -272,7 +272,7 @@
         "description": "Requires a human access token (HumanAuth) of any member; a non-member gets 404 organization_not_found, the same as a nonexistent organization.",
         "security": [{"HumanAuth": []}],
         "parameters": [{"name": "id", "in": "path", "required": true, "schema": {"type": "string"}, "description": "Organization (tenant) ID."}],
-        "responses": { "200": {"description": "OK", "content": {"application/json": {"schema": {"type": "object", "properties": {"id": {"type": "string"}, "name": {"type": "string"}, "logo_url": {"type": "string", "nullable": true}, "plan": {"type": "string", "enum": ["free", "plus", "pro"]}, "plan_status": {"type": "string", "enum": ["active", "lapsed"]}, "plan_current_period_end": {"type": "string", "format": "date-time", "nullable": true}, "created_at": {"type": "string", "format": "date-time"}}}}}}, "401": {"description": "Missing or invalid access token", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/APIError"}}}}, "404": {"description": "Organization not found or caller is not a member", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/APIError"}}}} }
+        "responses": { "200": {"description": "OK", "content": {"application/json": {"schema": {"type": "object", "properties": {"id": {"type": "string"}, "name": {"type": "string"}, "logo_url": {"type": "string", "nullable": true}, "plan": {"type": "string", "enum": ["free", "payg", "plus", "pro"], "description": "plus and pro are retired monthly plans that last until their paid period ends"}, "plan_status": {"type": "string", "enum": ["active", "lapsed"]}, "plan_current_period_end": {"type": "string", "format": "date-time", "nullable": true}, "created_at": {"type": "string", "format": "date-time"}}}}}}, "401": {"description": "Missing or invalid access token", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/APIError"}}}}, "404": {"description": "Organization not found or caller is not a member", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/APIError"}}}} }
       },
       "patch": {
         "summary": "Update an organization's name and/or logo_url",
@@ -280,7 +280,7 @@
         "security": [{"HumanAuth": []}],
         "parameters": [{"name": "id", "in": "path", "required": true, "schema": {"type": "string"}, "description": "Organization (tenant) ID."}],
         "requestBody": {"required": true, "content": {"application/json": {"schema": {"type": "object", "properties": {"name": {"type": "string", "minLength": 1, "maxLength": 200}, "logo_url": {"type": "string", "description": "Absolute http(s) URL, max 2048 chars; empty string clears it."}}}}}},
-        "responses": { "200": {"description": "OK", "content": {"application/json": {"schema": {"type": "object", "properties": {"id": {"type": "string"}, "name": {"type": "string"}, "logo_url": {"type": "string", "nullable": true}, "plan": {"type": "string", "enum": ["free", "plus", "pro"]}, "plan_status": {"type": "string", "enum": ["active", "lapsed"]}, "plan_current_period_end": {"type": "string", "format": "date-time", "nullable": true}, "created_at": {"type": "string", "format": "date-time"}}}}}}, "401": {"description": "Missing or invalid access token", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/APIError"}}}}, "403": {"description": "Caller is a member but not an owner of this organization", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/APIError"}}}}, "404": {"description": "Organization not found or caller is not a member", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/APIError"}}}}, "422": {"description": "Invalid name or URL", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/APIError"}}}} }
+        "responses": { "200": {"description": "OK", "content": {"application/json": {"schema": {"type": "object", "properties": {"id": {"type": "string"}, "name": {"type": "string"}, "logo_url": {"type": "string", "nullable": true}, "plan": {"type": "string", "enum": ["free", "payg", "plus", "pro"], "description": "plus and pro are retired monthly plans that last until their paid period ends"}, "plan_status": {"type": "string", "enum": ["active", "lapsed"]}, "plan_current_period_end": {"type": "string", "format": "date-time", "nullable": true}, "created_at": {"type": "string", "format": "date-time"}}}}}}, "401": {"description": "Missing or invalid access token", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/APIError"}}}}, "403": {"description": "Caller is a member but not an owner of this organization", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/APIError"}}}}, "404": {"description": "Organization not found or caller is not a member", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/APIError"}}}}, "422": {"description": "Invalid name or URL", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/APIError"}}}} }
       }
     },
     "/orgs/{id}/members": {
@@ -379,15 +379,15 @@
     },
     "/billing/checkout": {
       "post": {
-        "summary": "Start a Paystack checkout for a paid plan",
-        "description": "MailX Cloud only: absent (404) unless the deployment configures MAILX_PAYSTACK_SECRET_KEY. Requires a human access token (HumanAuth) belonging to an OWNER of tenant_id (403 not_org_owner otherwise). Calls Paystack Initialize Transaction for the plan's USD price and returns the hosted authorization_url to redirect to. The plan becomes active only when Paystack's verified charge.success webhook arrives, for 30 days. Plans do NOT auto-renew yet: the owner must check out again each cycle, or the org drops to free when the period ends.",
+        "summary": "Start a Paystack checkout to top up the email balance",
+        "description": "MailX Cloud only: absent (404) unless the deployment configures MAILX_PAYSTACK_SECRET_KEY. Requires a human access token (HumanAuth) belonging to an OWNER of tenant_id (403 not_org_owner otherwise). Calls Paystack Initialize Transaction for amount_cents (USD, $10 to $1,000) and returns the hosted authorization_url to redirect to. Credits are added only when Paystack's verified charge.success webhook arrives, from the amount Paystack reports: $1 buys 1,000 emails (one credit per recipient). The first top-up moves the org to pay as you go, which it keeps at a zero balance; credits never expire.",
         "security": [{"HumanAuth": []}],
-        "requestBody": {"required": true, "content": {"application/json": {"schema": {"type": "object", "required": ["tenant_id", "plan"], "properties": {"tenant_id": {"type": "string"}, "plan": {"type": "string", "enum": ["plus", "pro"]}}}}}},
+        "requestBody": {"required": true, "content": {"application/json": {"schema": {"type": "object", "required": ["tenant_id", "amount_cents"], "properties": {"tenant_id": {"type": "string"}, "amount_cents": {"type": "integer", "minimum": 1000, "maximum": 100000}}}}}},
         "responses": {
           "200": {"description": "OK", "content": {"application/json": {"schema": {"type": "object", "properties": {"authorization_url": {"type": "string"}, "reference": {"type": "string"}}}}}},
           "401": {"description": "Missing or invalid access token", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/APIError"}}}},
           "403": {"description": "Caller is not an owner of this organization", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/APIError"}}}},
-          "422": {"description": "Missing tenant_id or plan is not plus/pro", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/APIError"}}}},
+          "422": {"description": "Missing tenant_id, or amount_cents outside 1000..100000", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/APIError"}}}},
           "503": {"description": "Paystack could not start the checkout", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/APIError"}}}}
         }
       }
@@ -401,7 +401,7 @@
           {"name": "tenant_id", "in": "query", "required": true, "schema": {"type": "string"}, "description": "Organization (tenant) ID."}
         ],
         "responses": {
-          "200": {"description": "OK", "content": {"application/json": {"schema": {"type": "object", "properties": {"tenant_id": {"type": "string"}, "plan": {"type": "string", "enum": ["free", "plus", "pro"]}, "status": {"type": "string", "enum": ["active", "lapsed"]}, "current_period_end": {"type": "string", "format": "date-time", "nullable": true}, "auto_renew": {"type": "boolean"}, "card_on_file": {"type": "boolean"}}}}}},
+          "200": {"description": "OK", "content": {"application/json": {"schema": {"type": "object", "properties": {"tenant_id": {"type": "string"}, "plan": {"type": "string", "enum": ["free", "payg", "plus", "pro"], "description": "plus and pro are retired monthly plans that last until their paid period ends"}, "status": {"type": "string", "enum": ["active", "lapsed"]}, "current_period_end": {"type": "string", "format": "date-time", "nullable": true}, "auto_renew": {"type": "boolean"}, "card_on_file": {"type": "boolean"}, "credit_emails": {"type": "integer", "description": "Prepaid balance in emails"}}}}}},
           "401": {"description": "Missing or invalid access token", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/APIError"}}}},
           "404": {"description": "Organization not found or caller is not a member", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/APIError"}}}}
         }
@@ -675,6 +675,7 @@
         "operationId": "getEmailsId"
       }
     },
+    "/usage": {"get": {"summary": "Balance and today's sending allowance", "description": "Requires emails:read. Returns the account's prepaid balance (credit_emails) and today's usage in recipients (UTC day). Every account gets free_daily free emails a day; past that each recipient uses one credit. A send that would go past the free allowance without enough credit, or past daily_cap, is refused with 429 daily_send_limit_reached. metered is false on a self-hosted server without billing, where nothing is counted or charged.", "responses": {"200": {"description": "OK", "content": {"application/json": {"schema": {"type": "object", "properties": {"metered": {"type": "boolean"}, "plan": {"type": "string", "enum": ["free", "payg", "plus", "pro"], "description": "plus and pro are retired monthly plans that last until their paid period ends"}, "credit_emails": {"type": "integer"}, "used_today": {"type": "integer"}, "free_daily": {"type": "integer"}, "free_left_today": {"type": "integer"}, "daily_cap": {"type": "integer"}}}}}}, "401": {"description": "Missing or invalid API key", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/APIError"}}}}, "403": {"description": "API key lacks emails:read", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/APIError"}}}}}}},
     "/events": {
       "get": {
         "summary": "List durable events",
@@ -2278,7 +2279,7 @@
     "/webhooks": {
       "post": {
         "summary": "Create a webhook",
-        "description": "Requires webhooks:write. Returns signing_secret exactly once. MailX signs timestamp + '.' + the exact raw JSON body with HMAC-SHA256 and sends MailX-Webhook-Id, MailX-Event-Id, MailX-Webhook-Timestamp, and MailX-Webhook-Signature (v1=<hex>). Consumers should reject timestamps older/newer than five minutes using a constant-time MAC comparison and deduplicate by event id. Delivery is asynchronous and at-least-once; webhook failure never changes email status.",
+        "description": "Requires webhooks:write. When plans are enforced, Free allows one active endpoint and Pro has no cap; over the cap returns 403 plan_limit_reached. Returns signing_secret exactly once. MailX signs timestamp + '.' + the exact raw JSON body with HMAC-SHA256 and sends MailX-Webhook-Id, MailX-Event-Id, MailX-Webhook-Timestamp, and MailX-Webhook-Signature (v1=<hex>). Consumers should reject timestamps older/newer than five minutes using a constant-time MAC comparison and deduplicate by event id. Delivery is asynchronous and at-least-once; webhook failure never changes email status.",
         "requestBody": {
           "required": true,
           "content": {

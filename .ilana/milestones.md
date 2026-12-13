@@ -151,3 +151,15 @@ explicitly deferred to a later phase — v0.47 as a whole is NOT complete.
 - Verified: gofmt, go vet, `go test -race ./...` against real PostgreSQL and Redis; CLI tests run against a fake server, and the follow test was shown to fail when de-duplication is removed.
 - Not done: no run against a live MailX server; browser login and `keys` commands are stage 2; the server binary is still also named `mailx`.
 
+## Free and Pro plans — COMPLETE (DEC-258; unnumbered)
+- `billing.Plans` is Free/Pro (numbers in DEC-258); Plus removed from code, checkout accepts only `pro`, OpenAPI enums updated.
+- New `Plan.WebhookEndpoints` and `database.CheckWebhookLimit` (Free 1 active endpoint); webhook create checks it after the feature gate.
+- Lapse pinning and retention purge SQL no longer name 'plus'; they read Pro's window from `billing`.
+- Tests: `TestWebhookEndpointLimit` (fails with the check disabled), API test for a second Free endpoint (fails without the handler check), plan table, member race and renewal tests moved to Pro numbers.
+- Not built: new-account warm-up; a migration to drop 'plus' from the CHECKs (RSK-054).
+
+## Pay as you go — COMPLETE (DEC-259; unnumbered, same branch as Free and Pro plans)
+- Migration 000037: `tenants.credit_emails`, plan `payg`, `billing_payments.credits`, `tenant_daily_usage`.
+- Charging in `InsertMessage` (`chargeSend`), top-ups (`ApplyTopUp`, checkout by amount, webhook), `GET /v1/usage`, `mailx balance`, broadcasts wait when out of credit, refused sends leave no content on disk.
+- Tests: free/credit/cap checks, per-recipient charge and suppressed recipients free, 12 concurrent sends for 5 credits, top-up replay and reuse, webhook top-up, usage endpoint, 20 racing sends leave exactly one file (fails 19 orphans with cleanup removed), CLI balance. Mutation: skipping the charge fails two tests.
+- Not built: auto top-up and removing the monthly code (RSK-056), new-account warm-up, low-balance email.

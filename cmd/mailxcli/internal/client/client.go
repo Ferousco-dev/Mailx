@@ -224,6 +224,24 @@ func (c *Client) AddDomain(ctx context.Context, name string) (Domain, error) {
 }
 
 // ListDomains returns every domain, following pages.
+// Usage is the account's balance and today's sending allowance.
+type Usage struct {
+	Metered       bool   `json:"metered"`
+	Plan          string `json:"plan"`
+	CreditEmails  int64  `json:"credit_emails"`
+	UsedToday     int64  `json:"used_today"`
+	FreeDaily     int64  `json:"free_daily"`
+	FreeLeftToday int64  `json:"free_left_today"`
+	DailyCap      int64  `json:"daily_cap"`
+}
+
+// GetUsage calls GET /v1/usage.
+func (c *Client) GetUsage(ctx context.Context) (Usage, error) {
+	var u Usage
+	err := c.do(ctx, http.MethodGet, "/v1/usage", nil, nil, nil, &u)
+	return u, err
+}
+
 func (c *Client) ListDomains(ctx context.Context) ([]Domain, error) {
 	var all []Domain
 	cursor := ""
