@@ -240,7 +240,10 @@ func TestWorkerDecryptFailureAndShutdownPreserveDurableState(t *testing.T) {
 			t.Fatal("worker did not shut down promptly")
 		}
 		rows, err := db.ListWebhookDeliveries(ctx, tenant.ID, created.Subscription.ID, 10)
-		if err != nil || len(rows) != 1 || rows[0].Status != "pending" {
+		// Audit M7: a shutdown-cancelled request must NOT commit a failed attempt
+		// (which would burn retry budget); it remains "delivering" so the next
+		// worker reclaims it after the lease expires.
+		if err != nil || len(rows) != 1 || rows[0].Status != "delivering" || rows[0].AttemptCount != 1 {
 			t.Fatalf("shutdown result: %+v %v", rows, err)
 		}
 	})

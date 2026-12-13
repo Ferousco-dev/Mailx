@@ -286,11 +286,15 @@ func TestBroadcastControlMigrationRollbackDoesNotReactivate(t *testing.T) {
 		t.Fatal(err)
 	}
 	// Roll back through 000035 (broadcast control) itself, however many
-	// migrations were added after it.
+	// migrations were added after it. Query only pre-000035 columns because
+	// newer migrations (such as 000045 topic_id) are rolled back too.
 	migrateDownBelow(t, db, 35)
-	got, err := db.GetBroadcast(ctx, tn.ID, b.ID)
-	if err != nil || got.Status != "failed" || got.FailureReason != "cancelled" {
-		t.Fatalf("rollback lost cancellation: %+v %v", got, err)
+	var status, failureReason string
+	if err := db.pool.QueryRow(ctx,
+		`SELECT status, COALESCE(failure_reason, '') FROM broadcasts WHERE tenant_id = $1 AND id = $2`,
+		tn.ID, b.ID,
+	).Scan(&status, &failureReason); err != nil || status != "failed" || failureReason != "cancelled" {
+		t.Fatalf("rollback lost cancellation: status=%q failure_reason=%q err=%v", status, failureReason, err)
 	}
 	if err := db.Migrate(ctx); err != nil {
 		t.Fatal(err)

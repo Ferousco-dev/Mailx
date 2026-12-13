@@ -233,7 +233,7 @@ func TestSendMalformedJSON(t *testing.T) {
 
 func TestSendUnknownFieldRejected(t *testing.T) {
 	mux, _, _ := setupSendMux(t)
-	rec := doRaw(t, mux, "POST", "/v1/emails", "application/json", []byte(`{"from":"a@example.com","to":["b@example.com"],"text":"x","attachments":[]}`))
+	rec := doRaw(t, mux, "POST", "/v1/emails", "application/json", []byte(`{"from":"a@example.com","to":["b@example.com"],"text":"x","unknown_field":true}`))
 	if rec.Code != http.StatusBadRequest {
 		t.Fatalf("expected unknown field to be rejected as malformed, got %d: %s", rec.Code, rec.Body.String())
 	}
