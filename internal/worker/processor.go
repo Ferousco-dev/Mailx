@@ -99,10 +99,12 @@ func (p *Pool) processOne(ctx context.Context, c queue.Claim, activeState **retr
 		p.handleAttemptError(c, attemptErr)
 		return
 	}
-	// If the worker pool is shutting down (SIGTERM/SIGINT) and the remote
-	// server did not accept the message, never commit a terminal failure or
-	// delete message content: release the claim so another worker retries it.
-	if ctx.Err() != nil && !outcome.Result.Accepted {
+	// If shutdown (SIGTERM/SIGINT) cut this attempt short, the engine reports
+	// KindContext: never commit a terminal failure or delete message content,
+	// release the claim so another worker retries it. An attempt that finished
+	// on its own (accepted, or a real remote answer) just before shutdown is
+	// still recorded below, with persistOutcome's one bounded try.
+	if ctx.Err() != nil && outcome.Result.Kind == delivery.KindContext {
 		p.release(c, p.now())
 		return
 	}

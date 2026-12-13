@@ -271,3 +271,51 @@ func TestWorkerConcurrentSameJobClaimsHaveNoStateRace(t *testing.T) {
 	}
 	wg.Wait()
 }
+
+// finishedThenShutdownDeliverer returns a real remote "try later" (451) and
+// triggers shutdown just before returning: the attempt finished on its own,
+// shutdown arrived afterwards.
+type finishedThenShutdownDeliverer struct{ shutdown func() }
+
+func (d *finishedThenShutdownDeliverer) Deliver(_ context.Context, req delivery.Request) (delivery.Result, error) {
+	d.shutdown()
+	return delivery.Result{Domain: req.Domain, Kind: delivery.KindTransferTemporary, FinalCode: 451},
+		&delivery.Error{Kind: delivery.KindTransferTemporary, Domain: req.Domain, Temporary: true, Err: errors.New("451 try later")}
+}
+
+// TestShutdownAfterAFinishedAttemptStillRecordsIt: a delivery that got a real
+// answer from the remote server must be recorded even if shutdown begins
+// before the worker saves it. Only an attempt cut short by shutdown
+// (KindContext) is released unrecorded.
+func TestShutdownAfterAFinishedAttemptStillRecordsIt(t *testing.T) {
+	q := mustQ(t, 4)
+	l := newFakeLoader()
+	l.put("m1", envelopeFor("<a@x.example>", "<b@y.example>"), "Subject: hi\r\n\r\nbody\r\n")
+	store := newFakeOutcomeStore()
+	ctx, cancel := context.WithCancel(context.Background())
+	coord, err := retry.NewCoordinator(&finishedThenShutdownDeliverer{shutdown: cancel}, retry.DefaultBackoffPolicy(), retry.DefaultAttemptLimit())
+	if err != nil {
+		t.Fatal(err)
+	}
+	p, err := NewPool(q, l, coord, store, Config{Workers: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := q.Enqueue(context.Background(), queue.Job{ID: "j1", MessageID: "m1"}); err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan struct{})
+	go func() { _ = p.Run(ctx); close(done) }()
+	select {
+	case <-done:
+	case <-time.After(2 * time.Second):
+		t.Fatal("pool did not shut down promptly")
+	}
+	durable, err := store.Load(context.Background(), "m1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if durable.Terminal || durable.RetryState.Count() != 1 {
+		t.Fatalf("finished attempt not recorded on shutdown: terminal=%v attempts=%d, want false/1", durable.Terminal, durable.RetryState.Count())
+	}
+}
