@@ -267,6 +267,11 @@ Redis queue polling (200ms..2s), not blocking primitives (multi-condition wake-u
 - DEC-258 Pro (2026-12-13, same day): $20/month, 20,000/day, sold by plan checkout `{tenant_id, plan}`; daily volume counted messages, not recipients. Replaced by pay as you go (DEC-259).
 - Pre-DEC-258 (v0.47 to 2026-12-12): three plans. free 500/day, 5 domains, 1 member, 7d, no broadcasts or webhooks; plus $6, 10k/day, 15 domains, 5 members, 30d; pro $24, 100k/day, unlimited domains and members, 90d.
 
+- Plan checkout (v0.47 phase 2, superseded by DEC-259 top-ups): `POST /v1/billing/checkout {tenant_id, plan}` with metadata `{tenant_id, plan}`; charge.success applied the plan for 30 days.
+
+- DEC-258 Pro (2026-12-13, same day): $20/month, 20,000/day, sold by plan checkout `{tenant_id, plan}`; daily volume counted messages, not recipients. Replaced by pay as you go (DEC-259).
+- Pre-DEC-258 (v0.47 to 2026-12-12): three plans. free 500/day, 5 domains, 1 member, 7d, no broadcasts or webhooks; plus $6, 10k/day, 15 domains, 5 members, 30d; pro $24, 100k/day, unlimited domains and members, 90d.
+
 - Pre-v0.48: message content (raw MIME on disk, subject, From header) was kept until the retention purge (default 90 days) and `GET /v1/emails/{id}` always returned the body. Superseded by deliver and forget: content is deleted at the terminal outcome and receipts default to 30 days.
 
 - Pre-v0.31: the dispatcher read the outbox in global `available_at` order under `FOR UPDATE SKIP LOCKED` on `idx_outbox_pending`, so one tenant's backlog could delay every other tenant's messages; there were no request, recipient, queue-depth or concurrency limits and retry times were exactly `Base*2^n`. Superseded by round-robin dispatch (migration 000014), abuse controls and jittered retries.
