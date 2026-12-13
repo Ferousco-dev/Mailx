@@ -186,6 +186,7 @@ go build -o mailx ./cmd/mailxcli
 ./mailx send --from hello@example.com --to you@example.net --subject "Hi" --text "It works"
 ./mailx logs                         # recent emails and their status
 ./mailx logs --follow                # watch delivery results as they happen
+./mailx balance                      # your balance and today's free emails
 ```
 
 `mailx login --api-url URL` points the tool at your server (default `http://localhost:8080`). `MAILX_API_KEY` and `MAILX_API_URL` override the saved values, which suits CI. There is no separate delivery receipt: the email and event log is the record that a message went out.

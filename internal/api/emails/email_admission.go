@@ -24,7 +24,7 @@ import (
 func (h *EmailHandler) admitSend(ctx context.Context, tenantID string, deliverable int) *httpx.APIError {
 	// Plan daily volume (DEC-222) first: it is independent of abuse
 	// controls and inert unless plan enforcement is enabled (DEC-221).
-	if err := h.DB.CheckDailySendLimit(ctx, tenantID, 1); err != nil {
+	if err := h.DB.CheckDailySendLimit(ctx, tenantID, deliverable); err != nil {
 		if aerr := subscriptions.PlanLimitAPIError(err, true); aerr != nil {
 			return aerr
 		}

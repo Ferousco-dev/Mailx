@@ -80,15 +80,15 @@ type InitializeResult struct {
 	Reference        string
 }
 
-// InitializeTransaction calls POST /transaction/initialize for plan's price
-// in USD cents, returning the hosted checkout URL.
-func (p *Paystack) InitializeTransaction(ctx context.Context, email string, plan Plan, meta Metadata, callbackURL string) (InitializeResult, error) {
-	if plan.PriceUSDCents <= 0 {
-		return InitializeResult{}, fmt.Errorf("billing: plan %q is not purchasable", plan.ID)
+// InitializeTransaction calls POST /transaction/initialize for amountCents
+// in USD cents (a top-up), returning the hosted checkout URL.
+func (p *Paystack) InitializeTransaction(ctx context.Context, email string, amountCents int64, meta Metadata, callbackURL string) (InitializeResult, error) {
+	if amountCents <= 0 {
+		return InitializeResult{}, fmt.Errorf("billing: amount %d is not chargeable", amountCents)
 	}
 	body := map[string]any{
 		"email":    email,
-		"amount":   plan.PriceUSDCents,
+		"amount":   amountCents,
 		"currency": Currency,
 		"metadata": meta,
 	}

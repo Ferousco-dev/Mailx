@@ -250,6 +250,13 @@ func (e *Expander) materializeBatch(ctx context.Context, b database.Broadcast, f
 			if errors.Is(err, database.ErrBroadcastStateConflict) {
 				return
 			}
+			if errors.Is(err, database.ErrPlanLimit) {
+				// Out of free emails and credit (DEC-259): the rest of the
+				// broadcast waits, pending, until a top-up or tomorrow's
+				// free allowance. Nobody is dropped.
+				e.metrics.BroadcastExpansionBatch("materialize", "no_credit")
+				return
+			}
 			e.onError(fmt.Errorf("broadcast recipient %s: materialize: %w", r.ID, err))
 			e.metrics.BroadcastExpansionBatch("materialize", "error")
 			// Bounded retry, but ONLY for errDeterministic failures (render/
@@ -286,6 +293,9 @@ func (e *Expander) finishMaterialized(ctx context.Context, r database.BroadcastR
 // means "not now" — the caller must leave the recipient pending, never
 // treat it as an error.
 func (e *Expander) admit(ctx context.Context, b database.Broadcast) bool {
+	if e.db.CheckDailySendLimit(ctx, b.TenantID, 1) != nil {
+		return false // no free emails or credit left today (DEC-259)
+	}
 	queued, err := e.db.CountTenantQueued(ctx, b.TenantID, e.policy.TenantMaxQueuedMessages)
 	if err != nil || queued >= e.policy.TenantMaxQueuedMessages {
 		return false
@@ -372,7 +382,7 @@ func (e *Expander) materializeOne(ctx context.Context, b database.Broadcast, fro
 		SenderDomain:                fromDomain,
 		RequireBroadcastRecipientID: r.ID,
 	})
-	if errors.Is(err, database.ErrBroadcastStateConflict) {
+	if errors.Is(err, database.ErrBroadcastStateConflict) || errors.Is(err, database.ErrPlanLimit) {
 		var delErr error
 		for attempt := 0; attempt < 3; attempt++ {
 			if delErr = e.store.Delete(r.ID); delErr == nil {

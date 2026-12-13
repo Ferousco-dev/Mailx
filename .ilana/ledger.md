@@ -387,3 +387,8 @@ User set a new product direction (trust-first, developer-first, CLI-first; `docs
 ## 2026-12-12 developer CLI stage 1 (DEC-257)
 - Built `cmd/mailxcli` (login, whoami, send, logs, logs --follow, domains). `/v1/events` now accepts `emails:read`. Fixed stale milestones line that still called the stress test v0.48.
 
+## 2026-12-13 Free and Pro plans (DEC-258)
+- User chose two plans and raised Free to 500/day. Removed Plus, added the one-endpoint webhook cap on Free, moved tests and docs to the new numbers. Recorded RSK-054. Warm-up deferred.
+
+## 2026-12-13 pay as you go (DEC-259)
+- User chose Twilio-style prepaid pricing over the $20 plan. Built balance, per-recipient charging past 500 free a day, top-ups, usage endpoint and `mailx balance` on the same branch. Auto top-up deferred to the next PR. Recorded RSK-055, RSK-056.

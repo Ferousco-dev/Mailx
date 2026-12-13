@@ -21,25 +21,29 @@ func TestPlanTable(t *testing.T) {
 		price                              int64
 		daily, domains, members, retention int
 		broadcasts, webhooks               bool
+		hooks                              int
 	}{
-		{"free", 0, 500, 5, 1, 7, false, false},
-		{"plus", 600, 10_000, 15, 5, 30, true, true},
-		{"pro", 2400, 100_000, Unlimited, Unlimited, 90, true, true},
+		{"free", 0, 500, 2, 1, 7, false, true, 1},
+		{"payg", 0, 20_000, Unlimited, 10, 30, true, true, Unlimited},
+		{"pro", 2000, 20_000, Unlimited, 10, 30, true, true, Unlimited},
 	}
 	for _, c := range cases {
 		p := PlanFor(c.id)
 		if p.ID != c.id || p.PriceUSDCents != c.price || p.DailySends != c.daily || p.Domains != c.domains ||
-			p.Members != c.members || p.RetentionDays != c.retention || p.Broadcasts != c.broadcasts || p.Webhooks != c.webhooks {
+			p.Members != c.members || p.RetentionDays != c.retention || p.Broadcasts != c.broadcasts || p.Webhooks != c.webhooks || p.WebhookEndpoints != c.hooks {
 			t.Fatalf("%s: got %+v", c.id, p)
 		}
 	}
-	for _, id := range []string{"", "enterprise", "FREE"} {
+	for _, id := range []string{"", "enterprise", "FREE", "plus"} {
 		if PlanFor(id).ID != PlanFree {
 			t.Fatalf("PlanFor(%q) should default to free", id)
 		}
 	}
-	if IsPaid("free") || !IsPaid("plus") || !IsPaid("pro") || IsPaid("bogus") {
+	if IsPaid("free") || IsPaid("plus") || IsPaid("payg") || !IsPaid("pro") || IsPaid("bogus") {
 		t.Fatal("IsPaid wrong")
+	}
+	if CreditsFor(MinTopUpCents) != 10_000 || CreditsFor(100) != 1_000 {
+		t.Fatal("pricing must be $1 per 1,000 emails")
 	}
 	if !Within(4, 5) || Within(5, 5) || !Within(1_000_000, Unlimited) {
 		t.Fatal("Within wrong")
@@ -95,11 +99,11 @@ func TestParseEventToleratesNonObjectMetadata(t *testing.T) {
 		}
 	}
 	// A genuine object still decodes normally.
-	ev, err := ParseEvent([]byte(`{"event":"charge.success","data":{"metadata":{"tenant_id":"t1","plan":"plus"}}}`))
+	ev, err := ParseEvent([]byte(`{"event":"charge.success","data":{"metadata":{"tenant_id":"t1","plan":"pro"}}}`))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if ev.Data.Metadata != (Metadata{TenantID: "t1", Plan: "plus"}) {
+	if ev.Data.Metadata != (Metadata{TenantID: "t1", Plan: "pro"}) {
 		t.Fatalf("expected real metadata to decode, got %+v", ev.Data.Metadata)
 	}
 }
@@ -127,8 +131,8 @@ func TestInitializeTransactionRequest(t *testing.T) {
 					t.Errorf("decode request: %v", err)
 				}
 				want := map[string]string{
-					"email": `"owner@example.com"`, "amount": "600", "currency": `"USD"`,
-					"metadata": `{"tenant_id":"tenant-1","plan":"plus"}`,
+					"email": `"owner@example.com"`, "amount": "2000", "currency": `"USD"`,
+					"metadata": `{"tenant_id":"tenant-1","plan":"pro"}`,
 				}
 				if tc.wantCallback {
 					want["callback_url"] = `"https://mailx.example/billing/return"`
@@ -148,7 +152,7 @@ func TestInitializeTransactionRequest(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			got, err := p.InitializeTransaction(context.Background(), "owner@example.com", PlanFor(PlanPlus), Metadata{TenantID: "tenant-1", Plan: PlanPlus}, tc.callback)
+			got, err := p.InitializeTransaction(context.Background(), "owner@example.com", 2000, Metadata{TenantID: "tenant-1", Plan: PlanPro}, tc.callback)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -170,9 +174,9 @@ func TestInitializeTransactionRejectsFreePlanBeforeRequest(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	result, err := p.InitializeTransaction(context.Background(), "owner@example.com", PlanFor(PlanFree), Metadata{}, "")
+	result, err := p.InitializeTransaction(context.Background(), "owner@example.com", 0, Metadata{}, "")
 	if err == nil || calls.Load() != 0 || result != (InitializeResult{}) {
-		t.Fatalf("free checkout: calls = %d, result = %+v, error = %v", calls.Load(), result, err)
+		t.Fatalf("zero amount: calls = %d, result = %+v, error = %v", calls.Load(), result, err)
 	}
 }
 
@@ -199,7 +203,7 @@ func TestInitializeTransactionProviderFailures(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			result, err := p.InitializeTransaction(context.Background(), "owner@example.com", PlanFor(PlanPlus), Metadata{}, "")
+			result, err := p.InitializeTransaction(context.Background(), "owner@example.com", 2000, Metadata{}, "")
 			if err == nil || !strings.Contains(err.Error(), tc.wantInError) || result != (InitializeResult{}) {
 				t.Fatalf("result = %+v, error = %v; want %q", result, err, tc.wantInError)
 			}
@@ -208,12 +212,12 @@ func TestInitializeTransactionProviderFailures(t *testing.T) {
 }
 
 func TestParseEvent(t *testing.T) {
-	raw := []byte(`{"event":"charge.success","data":{"reference":"ref-123","status":"success","amount":600,"currency":"USD","metadata":{"tenant_id":"tenant-1","plan":"plus"},"customer":{"customer_code":"CUS_1"}}}`)
+	raw := []byte(`{"event":"charge.success","data":{"reference":"ref-123","status":"success","amount":600,"currency":"USD","metadata":{"tenant_id":"tenant-1","plan":"pro"},"customer":{"customer_code":"CUS_1"}}}`)
 	event, err := ParseEvent(raw)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if event.Event != "charge.success" || event.Data.Reference != "ref-123" || event.Data.Status != "success" || event.Data.Amount != 600 || event.Data.Currency != "USD" || event.Data.Metadata != (Metadata{TenantID: "tenant-1", Plan: PlanPlus}) || event.Data.Customer.CustomerCode != "CUS_1" {
+	if event.Event != "charge.success" || event.Data.Reference != "ref-123" || event.Data.Status != "success" || event.Data.Amount != 600 || event.Data.Currency != "USD" || event.Data.Metadata != (Metadata{TenantID: "tenant-1", Plan: PlanPro}) || event.Data.Customer.CustomerCode != "CUS_1" {
 		t.Fatalf("parsed event = %+v", event)
 	}
 	for _, tc := range []struct{ name, body string }{

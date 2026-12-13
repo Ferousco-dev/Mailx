@@ -162,13 +162,13 @@ func (db *DB) collectPurgeableIDs(ctx context.Context, deleteDisk func(id string
 			FROM messages m
 			JOIN tenants t ON t.id = m.tenant_id
 			WHERE m.created_at < now() - make_interval(days => COALESCE(t.retention_days,
-			      CASE WHEN $5 THEN CASE t.plan WHEN 'free' THEN $6::int WHEN 'plus' THEN $7::int ELSE $8::int END ELSE $1 END))
+			      CASE WHEN $5 THEN CASE t.plan WHEN 'free' THEN $6::int ELSE $7::int END ELSE $1 END))
 			  AND m.status NOT IN ('queued', 'processing', 'retrying')
 			  AND (m.created_at, m.id) > ($2, $3)
 			ORDER BY m.created_at, m.id
 			LIMIT $4`,
 			DefaultRetentionDays, afterCreatedAt, afterID, pageSize, db.PlanEnforcementEnabled(),
-			billing.PlanFor(billing.PlanFree).RetentionDays, billing.PlanFor(billing.PlanPlus).RetentionDays, billing.PlanFor(billing.PlanPro).RetentionDays,
+			billing.PlanFor(billing.PlanFree).RetentionDays, billing.PlanFor(billing.PlanPro).RetentionDays,
 		)
 		if err != nil {
 			return nil, fmt.Errorf("database: select expired messages: %w", normalizeErr(err))

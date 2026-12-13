@@ -101,6 +101,9 @@ type NewMessage struct {
 	// erasure's DELETE) commits first wins; the other sees a consistent
 	// state instead of racing on stale in-memory data. See ErrRecipientErased.
 	RequireBroadcastRecipientID string
+	// UnbilledRecipients is how many of Recipients are suppressed and will
+	// never be attempted; they are recorded but not charged (DEC-259).
+	UnbilledRecipients int
 }
 
 // ErrSenderNotAuthorized means the tenant does not (or no longer does) own the
@@ -314,6 +317,10 @@ func (db *DB) InsertMessage(ctx context.Context, in NewMessage) (Message, error)
 			// instead; the caller lost the ownership race.
 			return Message{}, fmt.Errorf("database: idempotency claim %s/%s no longer owned: %w", ic.Operation, ic.IdempotencyKey, ErrConflict)
 		}
+	}
+
+	if err := db.chargeSend(ctx, tx, in.TenantID, max(0, len(in.Recipients)-in.UnbilledRecipients)); err != nil {
+		return Message{}, err
 	}
 
 	if err := tx.Commit(ctx); err != nil {

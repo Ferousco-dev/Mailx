@@ -20,7 +20,23 @@ Solo developers and small SaaS teams sending email from their own app: sign-in c
 
 ## Plans
 
-Two plans: Free and Pro. Free is generous on a verified domain. Pro raises limits, adds more domains, team members and longer receipt history. Every plan gets the same promise.
+You pay for what you send, nothing more. Every account gets the same promise.
+
+Everyone gets 500 free emails a day. Past that, each email costs from a prepaid balance: $1 buys 1,000. An email to three people counts as three. Top up from $10. The balance never expires, and when it runs out you fall back to the free 500 a day, so your mail never just stops.
+
+| | Free | Pay as you go |
+|---|---|---|
+| Free emails | 500 a day | 500 a day |
+| More emails | no | $1 per 1,000 |
+| Daily limit | 500 | 20,000 |
+| Domains | 2 | no limit |
+| Team | just you | 10 people |
+| Log kept | 7 days | 30 days |
+| API, SMTP, CLI | yes | yes |
+| Webhooks | 1 endpoint | no limit |
+| Broadcasts | no | yes |
+
+Your first top-up unlocks pay as you go, and you keep it even when the balance is empty. Free has no broadcasts because bulk mail is where spam comes from. Automatic top-up is coming next.
 
 ## What we will not claim
 

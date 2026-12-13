@@ -84,7 +84,7 @@ func (f *fakeChargeServer) server(t *testing.T) *httptest.Server {
 				_, _ = w.Write([]byte(`{"status":false,"message":"Transaction reference not found"}`))
 				return
 			}
-			_, _ = w.Write([]byte(`{"status":true,"message":"Verification successful","data":{"status":"success","reference":"` + ref + `","amount":600,"currency":"USD","gateway_response":"Approved"}}`))
+			_, _ = w.Write([]byte(`{"status":true,"message":"Verification successful","data":{"status":"success","reference":"` + ref + `","amount":2000,"currency":"USD","gateway_response":"Approved"}}`))
 		default:
 			w.WriteHeader(http.StatusNotFound)
 		}
@@ -179,8 +179,8 @@ func newRenewalFixture(t *testing.T, withBox bool) *renewalFixture {
 		t.Fatal(err)
 	}
 	f.orgID = org.ID
-	raw := []byte(`{"event":"charge.success","data":{"reference":"ref_checkout_1","status":"success","amount":600,"currency":"USD",
-		"metadata":{"tenant_id":"` + org.ID + `","plan":"plus"},"customer":{"customer_code":"CUS_1","email":"ada@example.com"},
+	raw := []byte(`{"event":"charge.success","data":{"reference":"ref_checkout_1","status":"success","amount":2000,"currency":"USD",
+		"metadata":{"tenant_id":"` + org.ID + `","plan":"pro"},"customer":{"customer_code":"CUS_1","email":"ada@example.com"},
 		"authorization":{"authorization_code":"` + testAuthCode + `","reusable":true}}}`)
 	if rec := f.webhook(t, raw); rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "applied") {
 		t.Fatalf("checkout webhook: %d %s", rec.Code, rec.Body)
@@ -254,7 +254,7 @@ func TestAutoRenewToggleOwnerOnlyAndNeverCharges(t *testing.T) {
 	if f.fc.count() != 0 {
 		t.Fatalf("toggle triggered %d charges", f.fc.count())
 	}
-	if tp, _ := f.db.GetTenantPlan(context.Background(), f.orgID); tp.Plan != "plus" {
+	if tp, _ := f.db.GetTenantPlan(context.Background(), f.orgID); tp.Plan != "pro" {
 		t.Fatalf("toggle changed plan: %+v", tp)
 	}
 
@@ -292,7 +292,7 @@ func TestRenewalReminderExactlyOncePerPeriod(t *testing.T) {
 		if len(reminders) != 1 || reminders[0].to != "ada@example.com" {
 			t.Fatalf("auto_renew=%v: want exactly 1 %q reminder, got %+v", autoRenew, want, got)
 		}
-		if autoRenew && !strings.Contains(reminders[0].body, "$6.00") {
+		if autoRenew && !strings.Contains(reminders[0].body, "$20.00") {
 			t.Fatalf("auto-renew reminder must state the amount: %s", reminders[0].body)
 		}
 		if !autoRenew && f.fc.count() != 0 {
@@ -316,7 +316,7 @@ func TestAutoRenewSuccessExtendsFromPeriodEnd(t *testing.T) {
 		t.Fatalf("charges = %d, want 1", f.fc.count())
 	}
 	c := f.fc.charges[0]
-	if c["amount"] != float64(600) || c["currency"] != "USD" || c["authorization_code"] != testAuthCode || c["email"] != "ada@example.com" ||
+	if c["amount"] != float64(2000) || c["currency"] != "USD" || c["authorization_code"] != testAuthCode || c["email"] != "ada@example.com" ||
 		!strings.HasPrefix(c["reference"].(string), "mailx-renew-"+f.orgID+"-") {
 		t.Fatalf("unexpected charge body %+v", c)
 	}
@@ -329,7 +329,7 @@ func TestAutoRenewSuccessExtendsFromPeriodEnd(t *testing.T) {
 	}
 	// Paystack's own charge.success webhook for the same reference is a replay.
 	ref := c["reference"].(string)
-	raw := []byte(`{"event":"charge.success","data":{"reference":"` + ref + `","status":"success","amount":600,"currency":"USD","metadata":{"tenant_id":"` + f.orgID + `","plan":"plus"}}}`)
+	raw := []byte(`{"event":"charge.success","data":{"reference":"` + ref + `","status":"success","amount":2000,"currency":"USD","metadata":{"tenant_id":"` + f.orgID + `","plan":"pro"}}}`)
 	if rec := f.webhook(t, raw); !strings.Contains(rec.Body.String(), "already_applied") {
 		t.Fatalf("renewal webhook must be a replay: %s", rec.Body)
 	}
@@ -377,7 +377,7 @@ func TestAutoRenewDeclinesAreBoundedThenLapseWithRetentionPinned(t *testing.T) {
 		t.Fatalf("not lapsed: %+v", tp)
 	}
 	if tn.RetentionDays == nil || *tn.RetentionDays != 30 {
-		t.Fatalf("retention must be pinned to plus's 30 days on lapse, got %v", tn.RetentionDays)
+		t.Fatalf("retention must be pinned to pro's 30 days on lapse, got %v", tn.RetentionDays)
 	}
 	f.renewer.RunOnce(ctx, E.Add(2*time.Hour))
 	if f.fc.count() != billing.RenewalMaxAttempts {

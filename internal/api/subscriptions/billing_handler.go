@@ -3,6 +3,7 @@ package subscriptions
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
@@ -54,7 +55,9 @@ func PlanLimitAPIError(err error, volume bool) *httpx.APIError {
 	if i := strings.Index(msg, database.ErrPlanLimit.Error()); i >= 0 {
 		msg = msg[i:] // drop internal wrapping prefixes
 	}
-	msg += "; upgrade your plan to continue"
+	if !volume {
+		msg += "; top up once to unlock pay as you go"
+	}
 	if volume {
 		e := httpx.NewError(httpx.ErrRateLimited, "daily_send_limit_reached", msg)
 		e.RetryAfter = SecondsUntilUTCMidnight(time.Now().UTC())
@@ -73,11 +76,12 @@ func SecondsUntilUTCMidnight(now time.Time) int {
 }
 
 type checkoutRequest struct {
-	TenantID string `json:"tenant_id"`
-	Plan     string `json:"plan"`
+	TenantID    string `json:"tenant_id"`
+	AmountCents int64  `json:"amount_cents"`
 }
 
-// HandleCheckout starts a Paystack checkout for an org owner.
+// HandleCheckout starts a Paystack checkout for an org owner to top up the
+// org's email balance by amount_cents (DEC-259).
 func (h *BillingHandler) HandleCheckout(w http.ResponseWriter, r *http.Request) {
 	humanID, ok := httpx.HumanIDFromContext(r.Context())
 	if !ok {
@@ -97,8 +101,9 @@ func (h *BillingHandler) HandleCheckout(w http.ResponseWriter, r *http.Request) 
 		httpx.WriteError(w, r, httpx.NewError(httpx.ErrValidation, "invalid_tenant", "tenant_id is required"))
 		return
 	}
-	if !billing.IsPaid(req.Plan) {
-		httpx.WriteError(w, r, httpx.NewError(httpx.ErrValidation, "invalid_plan", `plan must be "plus" or "pro"`))
+	if req.AmountCents < billing.MinTopUpCents || req.AmountCents > billing.MaxTopUpCents {
+		httpx.WriteError(w, r, httpx.NewError(httpx.ErrValidation, "invalid_amount",
+			fmt.Sprintf("amount_cents must be between %d and %d", billing.MinTopUpCents, billing.MaxTopUpCents)))
 		return
 	}
 	isOwner, err := h.DB.IsTenantOwner(r.Context(), req.TenantID, humanID)
@@ -107,7 +112,7 @@ func (h *BillingHandler) HandleCheckout(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	if !isOwner {
-		httpx.WriteError(w, r, httpx.NewError(httpx.ErrForbidden, "not_org_owner", "only an organization owner can change the plan"))
+		httpx.WriteError(w, r, httpx.NewError(httpx.ErrForbidden, "not_org_owner", "only an organization owner can top up the balance"))
 		return
 	}
 	owner, err := h.DB.GetHuman(r.Context(), humanID)
@@ -115,8 +120,8 @@ func (h *BillingHandler) HandleCheckout(w http.ResponseWriter, r *http.Request) 
 		httpx.WriteError(w, r, httpx.NewError(httpx.ErrInternal, "internal_error", "failed to load account"))
 		return
 	}
-	res, err := h.Cfg.Paystack.InitializeTransaction(r.Context(), owner.Email, billing.PlanFor(req.Plan),
-		billing.Metadata{TenantID: req.TenantID, Plan: req.Plan}, h.Cfg.CallbackURL)
+	res, err := h.Cfg.Paystack.InitializeTransaction(r.Context(), owner.Email, req.AmountCents,
+		billing.Metadata{TenantID: req.TenantID, Plan: billing.PlanPayg}, h.Cfg.CallbackURL)
 	if err != nil {
 		h.Log.Error("billing_checkout_failed", "error", err.Error())
 		httpx.WriteError(w, r, httpx.NewError(httpx.ErrTemporarilyUnavailable, "payment_provider_unavailable", "the payment provider could not start checkout; retry later"))
@@ -132,6 +137,7 @@ type SubscriptionResponse struct {
 	CurrentPeriodEnd *string `json:"current_period_end"`
 	AutoRenew        bool    `json:"auto_renew"`
 	CardOnFile       bool    `json:"card_on_file"`
+	CreditEmails     int64   `json:"credit_emails"`
 }
 
 // HandleSubscription returns an org's plan to any of its members.
@@ -166,7 +172,7 @@ func (h *BillingHandler) HandleSubscription(w http.ResponseWriter, r *http.Reque
 		httpx.WriteError(w, r, httpx.NewError(httpx.ErrInternal, "internal_error", "failed to load plan"))
 		return
 	}
-	resp := SubscriptionResponse{TenantID: tenantID, Plan: tp.Plan, Status: tp.Status, AutoRenew: rs.AutoRenew, CardOnFile: rs.CardOnFile}
+	resp := SubscriptionResponse{TenantID: tenantID, Plan: tp.Plan, Status: tp.Status, AutoRenew: rs.AutoRenew, CardOnFile: rs.CardOnFile, CreditEmails: tp.CreditEmails}
 	if tp.CurrentPeriodEnd != nil {
 		s := tp.CurrentPeriodEnd.UTC().Format(time.RFC3339)
 		resp.CurrentPeriodEnd = &s
@@ -203,6 +209,10 @@ func (h *BillingHandler) HandleWebhook(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	d := ev.Data
+	if d.Metadata.Plan == billing.PlanPayg {
+		h.applyTopUp(w, r, ev)
+		return
+	}
 	plan := billing.PlanFor(d.Metadata.Plan)
 	switch {
 	case d.Reference == "", d.Metadata.TenantID == "", !billing.IsPaid(d.Metadata.Plan):
@@ -230,6 +240,43 @@ func (h *BillingHandler) HandleWebhook(w http.ResponseWriter, r *http.Request) {
 		httpx.WriteError(w, r, httpx.NewError(httpx.ErrInternal, "internal_error", "failed to apply payment"))
 	default:
 		h.Log.Info("billing_plan_applied", "tenant_id", d.Metadata.TenantID, "plan", plan.ID, "reference", d.Reference)
+		h.saveAuthorization(r, ev)
+		ack("applied")
+	}
+}
+
+// applyTopUp credits a verified top-up. The credits come from the amount
+// Paystack says was paid, never from anything the client sent.
+func (h *BillingHandler) applyTopUp(w http.ResponseWriter, r *http.Request, ev billing.Event) {
+	ack := func(result string) { httpx.WriteJSON(w, http.StatusOK, map[string]string{"status": result}) }
+	d := ev.Data
+	switch {
+	case d.Reference == "", d.Metadata.TenantID == "":
+		h.Log.Warn("billing_webhook_unusable", "reason", "missing reference/tenant")
+		ack("ignored")
+		return
+	case d.Status != "success", !strings.EqualFold(d.Currency, billing.Currency),
+		d.Amount < billing.MinTopUpCents, d.Amount > billing.MaxTopUpCents:
+		h.Log.Warn("billing_webhook_unusable", "reason", "status/currency/amount mismatch", "reference", d.Reference)
+		ack("ignored")
+		return
+	}
+	err := h.DB.ApplyTopUp(r.Context(), database.TopUp{
+		Reference: d.Reference, TenantID: d.Metadata.TenantID, AmountCents: d.Amount,
+		Currency: strings.ToUpper(d.Currency), CustomerCode: d.Customer.CustomerCode,
+	})
+	switch {
+	case errors.Is(err, database.ErrPaymentAlreadyApplied):
+		h.Log.Info("billing_webhook_replay", "reference", d.Reference)
+		ack("already_applied")
+	case errors.Is(err, database.ErrNotFound):
+		h.Log.Warn("billing_webhook_unknown_tenant", "reference", d.Reference)
+		ack("ignored")
+	case err != nil:
+		h.Log.Error("billing_webhook_apply_failed", "error", err.Error())
+		httpx.WriteError(w, r, httpx.NewError(httpx.ErrInternal, "internal_error", "failed to apply payment"))
+	default:
+		h.Log.Info("billing_topup_applied", "tenant_id", d.Metadata.TenantID, "amount_cents", d.Amount, "reference", d.Reference)
 		h.saveAuthorization(r, ev)
 		ack("applied")
 	}

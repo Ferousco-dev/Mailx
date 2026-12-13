@@ -12,6 +12,7 @@ import (
 	"os"
 	"os/exec"
 	"sort"
+	"strconv"
 	"strings"
 	"text/tabwriter"
 	"time"
@@ -138,6 +139,54 @@ func (a app) whoami(ctx context.Context, args []string) error {
 		return err
 	}
 	return nil
+}
+
+// -------------------------------------------------------------- balance --
+
+func (a app) balance(ctx context.Context, args []string) error {
+	if len(args) > 0 {
+		return usageError("balance takes no arguments")
+	}
+	c, _, err := a.client()
+	if err != nil {
+		return err
+	}
+	u, err := c.GetUsage(ctx)
+	if err != nil {
+		return err
+	}
+	if !u.Metered {
+		fmt.Fprintf(a.stdout, "This server does not charge for email. Sent today: %s\n", count(u.UsedToday))
+		return nil
+	}
+	fmt.Fprintf(a.stdout, "Balance:     %s emails (%s)\n", count(u.CreditEmails), dollars(u.CreditEmails))
+	fmt.Fprintf(a.stdout, "Free today:  %s of %s left\n", count(u.FreeLeftToday), count(u.FreeDaily))
+	fmt.Fprintf(a.stdout, "Sent today:  %s (limit %s a day)\n", count(u.UsedToday), count(u.DailyCap))
+	if u.CreditEmails == 0 {
+		fmt.Fprintln(a.stdout, "Top up from the dashboard to send past the free emails. $1 buys 1,000.")
+	}
+	return nil
+}
+
+// count formats n with thousands separators: 12345 -> "12,345".
+func count(n int64) string {
+	s := strconv.FormatInt(n, 10)
+	neg := strings.HasPrefix(s, "-")
+	if neg {
+		s = s[1:]
+	}
+	for i := len(s) - 3; i > 0; i -= 3 {
+		s = s[:i] + "," + s[i:]
+	}
+	if neg {
+		s = "-" + s
+	}
+	return s
+}
+
+// dollars is the value of n emails at $1 per 1,000.
+func dollars(n int64) string {
+	return fmt.Sprintf("$%d.%02d", n/1000, (n%1000)/10)
 }
 
 // ----------------------------------------------------------------- send --

@@ -33,6 +33,7 @@ Usage:
   mailx login [--api-url URL]     Save an API key on this computer
   mailx logout                    Remove the saved key
   mailx whoami                    Show where you are signed in
+  mailx balance                   Your balance and today's free emails
   mailx send --from A --to B [--subject S] (--text T | --html H)
   mailx logs [--limit N]          Recent emails and their status
   mailx logs --follow             Watch delivery results as they happen
@@ -75,6 +76,8 @@ func (a app) run(ctx context.Context, args []string) int {
 		err = a.logout(args[1:])
 	case "whoami":
 		err = a.whoami(ctx, args[1:])
+	case "balance":
+		err = a.balance(ctx, args[1:])
 	case "send":
 		err = a.send(ctx, args[1:])
 	case "logs":

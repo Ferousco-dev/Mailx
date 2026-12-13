@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"sort"
 	"strings"
 	"testing"
 	"time"
@@ -506,8 +507,11 @@ func TestListIncludesRecipients(t *testing.T) {
 	if len(page.Data) != 2 {
 		t.Fatalf("want 2 emails, got %+v", page)
 	}
-	// newest first
-	if got := page.Data[0].To; len(got) != 2 || got[0] != "c@example.com" || got[1] != "d@example.com" {
+	// newest first. Recipients of one email share created_at and have
+	// random ids, so their order is not the order sent (DEF-033).
+	got0 := append([]string(nil), page.Data[0].To...)
+	sort.Strings(got0)
+	if got := got0; len(got) != 2 || got[0] != "c@example.com" || got[1] != "d@example.com" {
 		t.Errorf("newest email to = %v", got)
 	}
 	if got := page.Data[1].To; len(got) != 1 || got[0] != "b@example.com" {
