@@ -477,7 +477,7 @@ func (s *Service) ResetPassword(ctx context.Context, rawToken, newPassword strin
 	if err != nil {
 		return fmt.Errorf("humanauth: hash password: %w", err)
 	}
-	if err := s.db.ResetPassword(ctx, rec.ID, rec.HumanID, string(hash), now); err != nil {
+	if err := s.db.ResetPassword(ctx, rec.ID, rec.HumanID, string(hash), s.now()); err != nil {
 		if errors.Is(err, database.ErrPasswordResetTokenConsumed) {
 			return ErrPasswordResetTokenInvalid
 		}
@@ -513,6 +513,15 @@ func (s *Service) CreateOrganization(ctx context.Context, humanID, name, slug st
 	name = strings.TrimSpace(name)
 	if name == "" {
 		return database.Tenant{}, fmt.Errorf("humanauth: organization name is required")
+	}
+	if s.RequiresEmailVerification() {
+		h, err := s.db.GetHuman(ctx, humanID)
+		if err != nil {
+			return database.Tenant{}, fmt.Errorf("humanauth: get human: %w", err)
+		}
+		if h.EmailVerifiedAt == nil {
+			return database.Tenant{}, ErrEmailNotVerified
+		}
 	}
 	// slug is accepted for the frontend contract ({name, slug}) but has
 	// no dedicated column yet — tenants has no slug column, and adding

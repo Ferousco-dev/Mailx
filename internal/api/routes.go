@@ -230,7 +230,7 @@ func newMux(h *emails.EmailHandler, authSvc authService, readiness func() error,
 		mux.Handle("POST /v1/auth/cancel-deletion", httpx.Chain(http.HandlerFunc(ha.HandleCancelAccountDeletion), limits.AuthIPLimitMiddleware(abuse)))
 		orgsAuthenticated := accounts.HumanAuthMiddleware(extras[0].humanAuth)
 		accounts.RegisterMFAAndOAuthRoutes(mux, ha, orgsAuthenticated, abuse)
-		mux.Handle("POST /v1/orgs", orgsAuthenticated(http.HandlerFunc(ha.HandleCreateOrg)))
+		mux.Handle("POST /v1/orgs", orgsAuthenticated(httpx.Chain(http.HandlerFunc(ha.HandleCreateOrg), limits.AuthIPLimitMiddleware(abuse))))
 		mux.Handle("GET /v1/orgs", orgsAuthenticated(http.HandlerFunc(ha.HandleListOrgs)))
 		// Owner-only, JWT-authenticated, then its own tighter per-human
 		// bucket (see orgInviteLimitMiddleware's doc) — chained in that
@@ -288,13 +288,14 @@ func newMux(h *emails.EmailHandler, authSvc authService, readiness func() error,
 		if lg == nil {
 			lg = observability.Discard()
 		}
-		bh := &subscriptions.BillingHandler{DB: h.DB, Cfg: extras[0].billing, Now: func() time.Time { return time.Now().UTC() }, Log: lg}
+		requireVerified := extras[0].humanAuth != nil && extras[0].humanAuth.RequiresEmailVerification()
+		bh := &subscriptions.BillingHandler{DB: h.DB, Cfg: extras[0].billing, RequireEmailVerified: requireVerified, Now: func() time.Time { return time.Now().UTC() }, Log: lg}
 		// Public: Paystack calls it directly. Authenticated solely by its
 		// HMAC-SHA512 signature inside the handler (DEC-225).
 		mux.HandleFunc("POST /v1/billing/webhook", bh.HandleWebhook)
 		if extras[0].humanAuth != nil {
 			billingAuthenticated := accounts.HumanAuthMiddleware(extras[0].humanAuth)
-			mux.Handle("POST /v1/billing/checkout", billingAuthenticated(http.HandlerFunc(bh.HandleCheckout)))
+			mux.Handle("POST /v1/billing/checkout", billingAuthenticated(httpx.Chain(http.HandlerFunc(bh.HandleCheckout), limits.AuthIPLimitMiddleware(abuse))))
 			mux.Handle("GET /v1/billing/subscription", billingAuthenticated(http.HandlerFunc(bh.HandleSubscription)))
 			mux.Handle("PATCH /v1/billing/auto-renew", billingAuthenticated(http.HandlerFunc(bh.HandleAutoRenew)))
 		}

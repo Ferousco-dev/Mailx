@@ -259,11 +259,11 @@ func (db *DB) AcceptOrgInvitationWithSignup(ctx context.Context, invitationID, t
 	}
 	var h Human
 	err = tx.QueryRow(ctx, `
-		INSERT INTO humans (id, name, normalized_email, email, password_hash)
-		VALUES ($1, $2, $3, $4, $5)
-		RETURNING id, name, email, password_hash, role, created_at, updated_at`,
-		humanID, name, normalizeEmail(email), email, passwordHash,
-	).Scan(&h.ID, &h.Name, &h.Email, &h.PasswordHash, &h.Role, &h.CreatedAt, &h.UpdatedAt)
+		INSERT INTO humans (id, name, normalized_email, email, password_hash, email_verified_at)
+		VALUES ($1, $2, $3, $4, $5, $6)
+		RETURNING id, name, email, password_hash, role, email_verified_at, created_at, updated_at`,
+		humanID, name, normalizeEmail(email), email, passwordHash, now,
+	).Scan(&h.ID, &h.Name, &h.Email, &h.PasswordHash, &h.Role, &h.EmailVerifiedAt, &h.CreatedAt, &h.UpdatedAt)
 	if err != nil {
 		return Human{}, normalizeErr(err)
 	}

@@ -500,6 +500,12 @@ func (db *DB) ResetPassword(ctx context.Context, tokenID, humanID, newPasswordHa
 	if _, err := tx.Exec(ctx, `UPDATE humans SET password_hash = $2, updated_at = $3 WHERE id = $1`, humanID, newPasswordHash, now); err != nil {
 		return fmt.Errorf("database: update password: %w", normalizeErr(err))
 	}
+	if _, err := tx.Exec(ctx, `UPDATE password_reset_tokens SET used_at = $2 WHERE human_id = $1 AND used_at IS NULL`, humanID, now); err != nil {
+		return fmt.Errorf("database: invalidate sibling reset tokens: %w", normalizeErr(err))
+	}
+	if _, err := tx.Exec(ctx, `DELETE FROM mfa_challenges WHERE human_id = $1`, humanID); err != nil {
+		return fmt.Errorf("database: clear pending mfa challenges on reset: %w", normalizeErr(err))
+	}
 	if _, err := tx.Exec(ctx, `UPDATE refresh_tokens SET revoked_at = $2 WHERE human_id = $1 AND revoked_at IS NULL`, humanID, now); err != nil {
 		return fmt.Errorf("database: revoke sessions on password reset: %w", normalizeErr(err))
 	}

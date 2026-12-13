@@ -339,7 +339,16 @@ func (h *HumanAuthHandler) HandleCreateOrg(w http.ResponseWriter, r *http.Reques
 	}
 	tenant, err := h.Svc.CreateOrganization(r.Context(), humanID, req.Name, req.Slug)
 	if err != nil {
-		httpx.WriteError(w, r, httpx.NewError(httpx.ErrValidation, "invalid_organization", err.Error()))
+		if errors.Is(err, humanauth.ErrEmailNotVerified) {
+			httpx.WriteError(w, r, httpx.NewError(httpx.ErrForbidden, "email_not_verified", "confirm your email to continue"))
+			return
+		}
+		if strings.TrimSpace(req.Name) == "" {
+			httpx.WriteError(w, r, httpx.NewError(httpx.ErrValidation, "invalid_organization", "organization name is required"))
+			return
+		}
+		slog.Default().Error("create_org_failed", "error", err.Error())
+		httpx.WriteError(w, r, httpx.NewError(httpx.ErrInternal, "internal_error", "could not create organization"))
 		return
 	}
 	httpx.WriteJSON(w, http.StatusCreated, orgResourceFrom(tenant))
