@@ -17,14 +17,20 @@ import (
 // SKIP LOCKED so concurrent poller instances never claim the same broadcast
 // in the same tick (tested: two expanders never double-process one
 // broadcast). A future-dated broadcast is simply invisible to this query
-// until due — no second scheduler, no early activation.
-func (db *DB) ClaimActiveBroadcasts(ctx context.Context, limit int) ([]Broadcast, error) {
+// until due — no second scheduler, no early activation. skip lists
+// broadcasts the caller is holding back for now (out of credit), so they do
+// not take every slot from broadcasts that can make progress.
+func (db *DB) ClaimActiveBroadcasts(ctx context.Context, limit int, skip []string) ([]Broadcast, error) {
+	if skip == nil {
+		skip = []string{}
+	}
 	rows, err := db.pool.Query(ctx, `SELECT `+broadcastColumns+`
 		FROM broadcasts
 		WHERE status IN ('accepted','expanding') AND (send_at IS NULL OR send_at <= now())
+		  AND NOT (id = ANY($2::text[]))
 		ORDER BY created_at
 		LIMIT $1
-		FOR UPDATE SKIP LOCKED`, limit)
+		FOR UPDATE SKIP LOCKED`, limit, skip)
 	if err != nil {
 		return nil, fmt.Errorf("database: claim active broadcasts: %w", normalizeErr(err))
 	}

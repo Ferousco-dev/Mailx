@@ -30,9 +30,16 @@ func newTestExpander(t *testing.T, db *database.DB) *Expander {
 
 func setupBroadcastReady(t *testing.T, db *database.DB, n int) (database.Tenant, database.Broadcast) {
 	t.Helper()
+	return setupBroadcastReadyOn(t, db, n, "example.com")
+}
+
+// setupBroadcastReadyOn is setupBroadcastReady sending from domain (a
+// verified domain belongs to one tenant, so several tenants need several).
+func setupBroadcastReadyOn(t *testing.T, db *database.DB, n int, domain string) (database.Tenant, database.Broadcast) {
+	t.Helper()
 	ctx := context.Background()
 	tn := newTestTenant(t, db)
-	verifyTestDomain(t, db, tn.ID, "example.com")
+	verifyTestDomain(t, db, tn.ID, domain)
 	aud, err := db.CreateAudience(ctx, database.NewAudience{TenantID: tn.ID, Name: "a"})
 	if err != nil {
 		t.Fatal(err)
@@ -52,7 +59,7 @@ func setupBroadcastReady(t *testing.T, db *database.DB, n int) (database.Tenant,
 	}
 	b, err := db.CreateBroadcast(ctx, database.NewBroadcast{
 		TenantID: tn.ID, AudienceID: aud.ID, TemplateID: tmpl.ID, Name: "camp",
-		FromAddress: "a@example.com", SubjectTemplate: tmpl.Subject, TextTemplate: tmpl.Text,
+		FromAddress: "a@" + domain, SubjectTemplate: tmpl.Subject, TextTemplate: tmpl.Text,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -611,5 +618,41 @@ func TestMaterializeOneTreatsExistingFileRecordAsSuccess(t *testing.T) {
 	// ErrConflict handling makes the DB write idempotent too).
 	if err := e.materializeOne(ctx, mustGetBroadcast(t, db, tn.ID, b.ID), "example.com", r); err != nil {
 		t.Fatalf("retry after an existing file record must succeed, got: %v", err)
+	}
+}
+
+// Broadcasts that are out of free emails and credit must not take every claim
+// slot: the oldest five are stuck, and a younger funded broadcast still
+// completes. The stuck ones keep their recipients pending.
+func TestOutOfCreditBroadcastsDoNotStarveOthers(t *testing.T) {
+	db := newTestDB(t)
+	db.EnablePlanEnforcement()
+	e := newTestExpander(t, db)
+	ctx := context.Background()
+	var stuck []database.Broadcast
+	for i := 0; i < defaultBroadcastBatch; i++ {
+		tn, b := setupBroadcastReadyOn(t, db, 2, fmt.Sprintf("stuck%d.example.com", i))
+		testSQL(t, db, `UPDATE tenants SET plan = 'payg', credit_emails = 0 WHERE id = $1`, tn.ID)
+		testSQL(t, db, `INSERT INTO tenant_daily_usage (tenant_id, day, recipients) VALUES ($1, (now() AT TIME ZONE 'UTC')::date, 500)`, tn.ID)
+		stuck = append(stuck, b)
+	}
+	funded, fb := setupBroadcastReadyOn(t, db, 3, "funded.example.com")
+	testSQL(t, db, `UPDATE tenants SET plan = 'payg' WHERE id = $1`, funded.ID)
+	runTicks(e, ctx, 6)
+
+	got, err := db.GetBroadcast(ctx, funded.ID, fb.ID)
+	if err != nil || got.Status != "completed" {
+		t.Fatalf("funded broadcast behind %d stuck ones: %+v %v", len(stuck), got, err)
+	}
+	for _, b := range stuck {
+		rs, err := db.ListBroadcastRecipients(ctx, b.TenantID, b.ID, 10, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, r := range rs {
+			if r.Status != "pending" {
+				t.Fatalf("stuck broadcast recipient left pending state: %+v", r)
+			}
+		}
 	}
 }

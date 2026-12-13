@@ -29,10 +29,12 @@ const (
 	// It keeps the paid features even at a zero balance; only sending past
 	// the free daily allowance needs credits.
 	PlanPayg = "payg"
-	// PlanPro is the retired $20 monthly plan (DEC-258). Nothing sells it;
-	// it stays only so the monthly renewal code compiles until auto top-up
-	// replaces it.
-	PlanPro = "pro"
+	// PlanPlus and PlanPro are the retired monthly plans (DEC-258). Nothing
+	// sells them, but tenants who paid keep them until their period ends,
+	// and payments started before the switch still settle (DEC-264). While
+	// active they need no credits: only their daily cap applies.
+	PlanPlus = "plus"
+	PlanPro  = "pro"
 )
 
 // Pay as you go pricing (DEC-259). Usage is counted per recipient: one
@@ -58,6 +60,7 @@ func CreditsFor(cents int64) int64 { return cents * CreditsPerCent }
 var Plans = map[string]Plan{
 	PlanFree: {ID: PlanFree, PriceUSDCents: 0, DailySends: FreeDailyEmails, Domains: 2, Members: 1, RetentionDays: 7, Broadcasts: false, Webhooks: true, WebhookEndpoints: 1},
 	PlanPayg: {ID: PlanPayg, PriceUSDCents: 0, DailySends: 20_000, Domains: Unlimited, Members: 10, RetentionDays: 30, Broadcasts: true, Webhooks: true, WebhookEndpoints: Unlimited},
+	PlanPlus: {ID: PlanPlus, PriceUSDCents: 600, DailySends: 10_000, Domains: 15, Members: 5, RetentionDays: 30, Broadcasts: true, Webhooks: true, WebhookEndpoints: Unlimited},
 	PlanPro:  {ID: PlanPro, PriceUSDCents: 2000, DailySends: 20_000, Domains: Unlimited, Members: 10, RetentionDays: 30, Broadcasts: true, Webhooks: true, WebhookEndpoints: Unlimited},
 }
 
@@ -69,8 +72,8 @@ func PlanFor(id string) Plan {
 	return Plans[PlanFree]
 }
 
-// IsPaid reports whether id names a monthly-priced plan (only the retired
-// Pro). Pay as you go is bought by top-up, not by plan.
+// IsPaid reports whether id names a monthly-priced plan (the retired Plus
+// and Pro). Pay as you go is bought by top-up, not by plan.
 func IsPaid(id string) bool {
 	p, ok := Plans[id]
 	return ok && p.PriceUSDCents > 0

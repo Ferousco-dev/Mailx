@@ -128,6 +128,9 @@ func usageLimit(plan string, usedBefore, adding, credits int64) error {
 		}
 		return planLimitf("the %s plan allows %d emails per day", p.ID, p.DailySends)
 	}
+	if billing.IsPaid(p.ID) { // a paid monthly period covers sending (DEC-264)
+		return nil
+	}
 	if paid := paidRecipients(usedBefore, adding); paid > credits {
 		return planLimitf("today's %d free emails are used and the balance has %d emails left; top up to send more today", billing.FreeDailyEmails, credits)
 	}
@@ -160,7 +163,7 @@ func (db *DB) chargeSend(ctx context.Context, tx pgx.Tx, tenantID string, n int)
 		return err
 	}
 	paid := paidRecipients(before, int64(n))
-	if paid == 0 {
+	if paid == 0 || billing.IsPaid(plan) {
 		return nil
 	}
 	tag, err := tx.Exec(ctx, `UPDATE tenants SET credit_emails = credit_emails - $2 WHERE id = $1 AND credit_emails >= $2`, tenantID, paid)
@@ -201,6 +204,7 @@ func (db *DB) ApplyTopUp(ctx context.Context, t TopUp) error {
 	}
 	tag, err := tx.Exec(ctx, `
 		UPDATE tenants SET plan = 'payg', plan_status = 'active',
+		       plan_current_period_end = NULL,
 		       credit_emails = credit_emails + $2,
 		       paystack_customer_code = COALESCE($3, paystack_customer_code)
 		WHERE id = $1`, t.TenantID, credits, customer)
@@ -298,8 +302,8 @@ func (db *DB) lockMemberCap(ctx context.Context, tx pgx.Tx, tenantID, humanID st
 }
 
 // CheckWebhookLimit refuses when the tenant already has its plan's number of
-// active (not disabled) webhook endpoints. Like CheckDomainLimit it is a
-// check-then-insert guard: two creates racing at the cap can both pass.
+// active (not disabled) webhook endpoints. It is the early refusal; the
+// insert enforces the cap again under a tenant lock (lockWebhookSlot).
 func (db *DB) CheckWebhookLimit(ctx context.Context, tenantID string) error {
 	plan, on, err := db.enforcedPlan(ctx, tenantID)
 	if err != nil || !on || plan.WebhookEndpoints == billing.Unlimited {
@@ -392,24 +396,34 @@ func (db *DB) ApplyPlanPayment(ctx context.Context, p Payment, period time.Durat
 	if p.CustomerCode != "" {
 		customer = &p.CustomerCode
 	}
-	tag, err := tx.Exec(ctx, `
-		UPDATE tenants SET plan = $2, plan_status = 'active',
-		       plan_current_period_end = GREATEST(now(),
+	// A tenant already on pay as you go keeps it: a late monthly payment
+	// (a renewal settled after a top-up) becomes balance instead of putting
+	// them back on an expiring plan (DEC-264). Every SET reads the old row.
+	credits := billing.CreditsFor(p.Amount)
+	var granted int64
+	err = tx.QueryRow(ctx, `
+		UPDATE tenants SET
+		       plan = CASE WHEN plan = 'payg' THEN plan ELSE $2 END,
+		       plan_status = 'active',
+		       plan_current_period_end = CASE WHEN plan = 'payg' THEN NULL ELSE GREATEST(now(),
 		           CASE WHEN plan = $2 AND plan_status = 'active' AND plan_current_period_end > now()
 		                THEN plan_current_period_end ELSE now() END
-		       ) + make_interval(secs => $3),
+		       ) + make_interval(secs => $3) END,
+		       credit_emails = credit_emails + CASE WHEN plan = 'payg' THEN $5::bigint ELSE 0 END,
 		       paystack_customer_code = COALESCE($4, paystack_customer_code)
-		WHERE id = $1`, p.TenantID, p.Plan, period.Seconds(), customer)
+		WHERE id = $1
+		RETURNING CASE WHEN plan = 'payg' THEN $5::bigint ELSE 0 END`,
+		p.TenantID, p.Plan, period.Seconds(), customer, credits).Scan(&granted)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return ErrNotFound
+	}
 	if err != nil {
 		return fmt.Errorf("database: apply plan: %w", normalizeErr(err))
 	}
-	if tag.RowsAffected() == 0 {
-		return ErrNotFound
-	}
-	tag, err = tx.Exec(ctx, `
-		INSERT INTO billing_payments (reference, tenant_id, plan, amount, currency)
-		VALUES ($1, $2, $3, $4, $5) ON CONFLICT (reference) DO NOTHING`,
-		p.Reference, p.TenantID, p.Plan, p.Amount, p.Currency)
+	tag, err := tx.Exec(ctx, `
+		INSERT INTO billing_payments (reference, tenant_id, plan, amount, currency, credits)
+		VALUES ($1, $2, $3, $4, $5, $6) ON CONFLICT (reference) DO NOTHING`,
+		p.Reference, p.TenantID, p.Plan, p.Amount, p.Currency, granted)
 	if err != nil {
 		return fmt.Errorf("database: record payment: %w", normalizeErr(err))
 	}
@@ -443,7 +457,7 @@ func (db *DB) DowngradeLapsedPlans(ctx context.Context, now time.Time) (int64, e
 		UPDATE tenants SET
 		       retention_days = COALESCE(retention_days, $2::int),
 		       plan = 'free', plan_status = 'lapsed'
-		WHERE plan <> 'free' AND plan_current_period_end < $1`, now, billing.PlanFor(billing.PlanPro).RetentionDays)
+		WHERE plan NOT IN ('free', 'payg') AND plan_current_period_end < $1`, now, billing.PlanFor(billing.PlanPro).RetentionDays)
 	if err != nil {
 		return 0, fmt.Errorf("database: downgrade lapsed plans: %w", normalizeErr(err))
 	}
