@@ -27,9 +27,260 @@
   "security": [
     {
       "ApiKeyAuth": []
+    },
+    {
+      "DashboardSession": []
     }
   ],
   "paths": {
+    "/cli/login": {
+      "post": {
+        "summary": "Start a browser login for the CLI",
+        "description": "Public, IP rate limited. The OAuth device flow (RFC 8628). Returns a secret device_code for the CLI to poll with and a short user_code the person checks in the browser at verification_url. Codes last expires_in seconds (600).",
+        "security": [],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "client_name": {
+                    "type": "string",
+                    "maxLength": 64,
+                    "description": "The computer's name, shown on the approval page."
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Started",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "device_code": {
+                      "type": "string"
+                    },
+                    "user_code": {
+                      "type": "string",
+                      "example": "BCDF-GHJK"
+                    },
+                    "verification_url": {
+                      "type": "string"
+                    },
+                    "expires_in": {
+                      "type": "integer"
+                    },
+                    "interval": {
+                      "type": "integer"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Error"
+          }
+        }
+      }
+    },
+    "/cli/login/token": {
+      "post": {
+        "summary": "Collect the CLI's API key once approved",
+        "description": "Public, IP rate limited. Poll no faster than interval. While waiting answers 400 authorization_pending (or slow_down when polled too fast). Ends with 400 access_denied or expired_token, or 200 with a newly made API key for the approved organization, returned exactly once. Never cached.",
+        "security": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "device_code"
+                ],
+                "properties": {
+                  "device_code": {
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Approved",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "api_key": {
+                      "type": "string"
+                    },
+                    "tenant_id": {
+                      "type": "string"
+                    },
+                    "tenant_name": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Error"
+          },
+          "429": {
+            "description": "Error"
+          }
+        }
+      }
+    },
+    "/cli/login/{code}": {
+      "get": {
+        "summary": "Show a pending CLI login",
+        "description": "Signed-in person (JWT). Unknown, used and expired codes all answer 404 login_not_found.",
+        "security": [
+          {
+            "HumanAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "code",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "The user code, as XXXX-XXXX (case, dashes and spaces ignored)."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Pending",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "user_code": {
+                      "type": "string"
+                    },
+                    "client_name": {
+                      "type": "string"
+                    },
+                    "expires_at": {
+                      "type": "string",
+                      "format": "date-time"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Error"
+          },
+          "404": {
+            "description": "Error"
+          }
+        }
+      }
+    },
+    "/cli/login/{code}/approve": {
+      "post": {
+        "summary": "Approve a CLI login for an organization",
+        "description": "Signed-in person (JWT) who owns the organization: approving mints an API key, which only owners may do. Non-members get 404, members who are not owners 403 not_org_owner, and an owner whose email is unconfirmed 403 email_not_verified when the server requires it (DEC-265). Approving draws from the same per-person key-creation limit as POST /orgs/{id}/api-keys (429 when it is spent).",
+        "security": [
+          {
+            "HumanAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "code",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "The user code, as XXXX-XXXX (case, dashes and spaces ignored)."
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "tenant_id"
+                ],
+                "properties": {
+                  "tenant_id": {
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Approved"
+          },
+          "401": {
+            "description": "Error"
+          },
+          "403": {
+            "description": "Error"
+          },
+          "404": {
+            "description": "Error"
+          }
+        }
+      }
+    },
+    "/cli/login/{code}/deny": {
+      "post": {
+        "summary": "Deny a CLI login",
+        "security": [
+          {
+            "HumanAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "code",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "The user code, as XXXX-XXXX (case, dashes and spaces ignored)."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Denied"
+          },
+          "401": {
+            "description": "Error"
+          },
+          "404": {
+            "description": "Error"
+          }
+        }
+      }
+    },
     "/auth/signup": {
       "post": {
         "summary": "Create a human account",
@@ -143,7 +394,8 @@
         "requestBody": {"required": true, "content": {"application/json": {"schema": {"$ref": "#/components/schemas/RefreshRequest"}}}},
         "responses": {
           "200": {"description": "OK", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Session"}}}},
-          "401": {"description": "Invalid, expired, or revoked refresh token", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/APIError"}}}}
+          "401": {"description": "Invalid, expired, or revoked refresh token", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/APIError"}}}},
+          "503": {"description": "The token could not be checked right now (authentication_unavailable). Keep the refresh token and retry.", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/APIError"}}}}
         }
       }
     },
@@ -232,7 +484,7 @@
     "/orgs/{id}/invites": {
       "post": {
         "summary": "Invite someone to join the organization by email",
-        "description": "Requires a human access token (HumanAuth) belonging to an OWNER of this organization (403 not_org_owner otherwise). No separate invite-code flow: only the invitee's email is needed. Sends an email (via MailX's own outbound pipeline) showing the org name, org logo and inviter avatar when set, and an accept link. The token is single-use and expires 5 hours after issuance. Rate-limited per inviting human, separately from and tighter than ordinary API traffic, since it triggers a real outbound email send.",
+        "description": "Requires a human access token (HumanAuth) belonging to an OWNER of this organization (403 not_org_owner otherwise) whose email is confirmed when the server requires it (403 email_not_verified, DEC-265). No separate invite-code flow: only the invitee's email is needed. Sends an email (via MailX's own outbound pipeline) showing the org name, org logo and inviter avatar when set, and an accept link. The token is single-use and expires 5 hours after issuance. Rate-limited per inviting human, separately from and tighter than ordinary API traffic, since it triggers a real outbound email send.",
         "security": [{"HumanAuth": []}],
         "parameters": [
           {"name": "id", "in": "path", "required": true, "schema": {"type": "string"}, "description": "Organization (tenant) ID."}
@@ -240,7 +492,7 @@
         "requestBody": {"required": true, "content": {"application/json": {"schema": {"$ref": "#/components/schemas/InviteRequest"}}}},
         "responses": {
           "200": {"description": "OK", "content": {"application/json": {"schema": {"type": "object", "properties": {"message": {"type": "string"}}}}}},
-          "403": {"description": "Caller is not an owner of this organization", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/APIError"}}}}
+          "403": {"description": "Caller is not an owner of this organization (not_org_owner), or has not confirmed their email (email_not_verified)", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/APIError"}}}}
         }
       },
       "get": {
@@ -248,7 +500,7 @@
         "description": "Owner only (it reveals invitees' email addresses). Returns unaccepted, unexpired invitations, newest first.",
         "security": [{"HumanAuth": []}],
         "parameters": [{"name": "id", "in": "path", "required": true, "schema": {"type": "string"}, "description": "Organization (tenant) ID."}],
-        "responses": { "200": {"description": "OK", "content": {"application/json": {"schema": {"type": "object", "properties": {"data": {"type": "array", "items": {"type": "object", "properties": {"id": {"type": "string"}, "email": {"type": "string"}, "invited_by": {"type": "string", "description": "Inviting human ID."}, "expires_at": {"type": "string", "format": "date-time"}, "created_at": {"type": "string", "format": "date-time"}}}}}}}}}, "401": {"description": "Missing or invalid access token", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/APIError"}}}}, "403": {"description": "Caller is a member but not an owner of this organization", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/APIError"}}}}, "404": {"description": "Organization not found or caller is not a member", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/APIError"}}}} }
+        "responses": { "200": {"description": "OK", "content": {"application/json": {"schema": {"type": "object", "properties": {"data": {"type": "array", "items": {"type": "object", "properties": {"id": {"type": "string"}, "email": {"type": "string"}, "invited_by": {"type": "string", "description": "Inviting human ID."}, "expires_at": {"type": "string", "format": "date-time"}, "created_at": {"type": "string", "format": "date-time"}}}}}}}}}, "401": {"description": "Missing or invalid access token", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/APIError"}}}}, "403": {"description": "Caller is a member but not an owner of this organization (not_org_owner), or the server requires a confirmed email and the caller has not confirmed it (email_not_verified, DEC-265)", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/APIError"}}}}, "404": {"description": "Organization not found or caller is not a member", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/APIError"}}}} }
       }
     },
     "/me": {
@@ -256,14 +508,14 @@
         "summary": "Get the caller's profile and organizations",
         "description": "Requires a human access token (HumanAuth).",
         "security": [{"HumanAuth": []}],
-        "responses": { "200": {"description": "OK", "content": {"application/json": {"schema": {"type": "object", "properties": {"id": {"type": "string"}, "name": {"type": "string"}, "email": {"type": "string"}, "avatar_url": {"type": "string", "nullable": true}, "last_login_at": {"type": "string", "format": "date-time", "nullable": true}, "email_verified_at": {"type": "string", "format": "date-time", "nullable": true, "description": "Null until the account's email is verified. Informational only; gates nothing."}, "created_at": {"type": "string", "format": "date-time"}, "organizations": {"type": "array", "items": {"$ref": "#/components/schemas/Organization"}}}}}}}, "401": {"description": "Missing or invalid access token", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/APIError"}}}} }
+        "responses": { "200": {"description": "OK", "content": {"application/json": {"schema": {"type": "object", "properties": {"id": {"type": "string"}, "name": {"type": "string"}, "email": {"type": "string"}, "avatar_url": {"type": "string", "nullable": true}, "last_login_at": {"type": "string", "format": "date-time", "nullable": true}, "email_verified_at": {"type": "string", "format": "date-time", "nullable": true, "description": "Null until the account's email is verified. When email_verification_required is true, the account cannot act on an organization (dashboard API, owner actions, CLI approval) until it is set (DEC-265)."}, "email_verification_required": {"type": "boolean", "description": "True when this server can send confirmation emails, so a confirmed email is required. False on a server with no system mailer: nothing is gated."}, "created_at": {"type": "string", "format": "date-time"}, "organizations": {"type": "array", "items": {"$ref": "#/components/schemas/Organization"}}}}}}}, "401": {"description": "Missing or invalid access token", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/APIError"}}}} }
       },
       "patch": {
         "summary": "Update the caller's name and/or avatar_url",
         "description": "Requires a human access token (HumanAuth). Omitted fields are unchanged. Email cannot be changed here.",
         "security": [{"HumanAuth": []}],
         "requestBody": {"required": true, "content": {"application/json": {"schema": {"type": "object", "properties": {"name": {"type": "string", "minLength": 1, "maxLength": 200}, "avatar_url": {"type": "string", "description": "Absolute http(s) URL, max 2048 chars; empty string clears it."}}}}}},
-        "responses": { "200": {"description": "OK", "content": {"application/json": {"schema": {"type": "object", "properties": {"id": {"type": "string"}, "name": {"type": "string"}, "email": {"type": "string"}, "avatar_url": {"type": "string", "nullable": true}, "last_login_at": {"type": "string", "format": "date-time", "nullable": true}, "email_verified_at": {"type": "string", "format": "date-time", "nullable": true, "description": "Null until the account's email is verified. Informational only; gates nothing."}, "created_at": {"type": "string", "format": "date-time"}, "organizations": {"type": "array", "items": {"$ref": "#/components/schemas/Organization"}}}}}}}, "401": {"description": "Missing or invalid access token", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/APIError"}}}}, "422": {"description": "Invalid name or URL", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/APIError"}}}} }
+        "responses": { "200": {"description": "OK", "content": {"application/json": {"schema": {"type": "object", "properties": {"id": {"type": "string"}, "name": {"type": "string"}, "email": {"type": "string"}, "avatar_url": {"type": "string", "nullable": true}, "last_login_at": {"type": "string", "format": "date-time", "nullable": true}, "email_verified_at": {"type": "string", "format": "date-time", "nullable": true, "description": "Null until the account's email is verified. When email_verification_required is true, the account cannot act on an organization (dashboard API, owner actions, CLI approval) until it is set (DEC-265)."}, "email_verification_required": {"type": "boolean", "description": "True when this server can send confirmation emails, so a confirmed email is required. False on a server with no system mailer: nothing is gated."}, "created_at": {"type": "string", "format": "date-time"}, "organizations": {"type": "array", "items": {"$ref": "#/components/schemas/Organization"}}}}}}}, "401": {"description": "Missing or invalid access token", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/APIError"}}}}, "422": {"description": "Invalid name or URL", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/APIError"}}}} }
       }
     },
     "/orgs/{id}": {
@@ -280,16 +532,16 @@
         "security": [{"HumanAuth": []}],
         "parameters": [{"name": "id", "in": "path", "required": true, "schema": {"type": "string"}, "description": "Organization (tenant) ID."}],
         "requestBody": {"required": true, "content": {"application/json": {"schema": {"type": "object", "properties": {"name": {"type": "string", "minLength": 1, "maxLength": 200}, "logo_url": {"type": "string", "description": "Absolute http(s) URL, max 2048 chars; empty string clears it."}}}}}},
-        "responses": { "200": {"description": "OK", "content": {"application/json": {"schema": {"type": "object", "properties": {"id": {"type": "string"}, "name": {"type": "string"}, "logo_url": {"type": "string", "nullable": true}, "plan": {"type": "string", "enum": ["free", "payg", "plus", "pro"], "description": "plus and pro are retired monthly plans that last until their paid period ends"}, "plan_status": {"type": "string", "enum": ["active", "lapsed"]}, "plan_current_period_end": {"type": "string", "format": "date-time", "nullable": true}, "created_at": {"type": "string", "format": "date-time"}}}}}}, "401": {"description": "Missing or invalid access token", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/APIError"}}}}, "403": {"description": "Caller is a member but not an owner of this organization", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/APIError"}}}}, "404": {"description": "Organization not found or caller is not a member", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/APIError"}}}}, "422": {"description": "Invalid name or URL", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/APIError"}}}} }
+        "responses": { "200": {"description": "OK", "content": {"application/json": {"schema": {"type": "object", "properties": {"id": {"type": "string"}, "name": {"type": "string"}, "logo_url": {"type": "string", "nullable": true}, "plan": {"type": "string", "enum": ["free", "payg", "plus", "pro"], "description": "plus and pro are retired monthly plans that last until their paid period ends"}, "plan_status": {"type": "string", "enum": ["active", "lapsed"]}, "plan_current_period_end": {"type": "string", "format": "date-time", "nullable": true}, "created_at": {"type": "string", "format": "date-time"}}}}}}, "401": {"description": "Missing or invalid access token", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/APIError"}}}}, "403": {"description": "Caller is a member but not an owner of this organization (not_org_owner), or the server requires a confirmed email and the caller has not confirmed it (email_not_verified, DEC-265)", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/APIError"}}}}, "404": {"description": "Organization not found or caller is not a member", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/APIError"}}}}, "422": {"description": "Invalid name or URL", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/APIError"}}}} }
       }
     },
     "/orgs/{id}/members": {
       "get": {
         "summary": "List an organization's members",
-        "description": "Any member may call it; non-members get 404.",
+        "description": "Any member with a confirmed email may call it (403 email_not_verified when the server requires one, DEC-265); non-members get 404.",
         "security": [{"HumanAuth": []}],
         "parameters": [{"name": "id", "in": "path", "required": true, "schema": {"type": "string"}, "description": "Organization (tenant) ID."}],
-        "responses": { "200": {"description": "OK", "content": {"application/json": {"schema": {"type": "object", "properties": {"data": {"type": "array", "items": {"type": "object", "properties": {"human_id": {"type": "string"}, "name": {"type": "string"}, "email": {"type": "string"}, "avatar_url": {"type": "string", "nullable": true}, "role": {"type": "string"}, "joined_at": {"type": "string", "format": "date-time"}}}}}}}}}, "401": {"description": "Missing or invalid access token", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/APIError"}}}}, "404": {"description": "Organization not found or caller is not a member", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/APIError"}}}} }
+        "responses": { "200": {"description": "OK", "content": {"application/json": {"schema": {"type": "object", "properties": {"data": {"type": "array", "items": {"type": "object", "properties": {"human_id": {"type": "string"}, "name": {"type": "string"}, "email": {"type": "string"}, "avatar_url": {"type": "string", "nullable": true}, "role": {"type": "string"}, "joined_at": {"type": "string", "format": "date-time"}}}}}}}}}, "401": {"description": "Missing or invalid access token", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/APIError"}}}}, "403": {"description": "Email not confirmed (email_not_verified)", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/APIError"}}}}, "404": {"description": "Organization not found or caller is not a member", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/APIError"}}}} }
       }
     },
     "/orgs/{id}/members/{humanId}": {
@@ -298,7 +550,7 @@
         "description": "Owner only. An owner cannot remove themselves (409 cannot_remove_self), and an organization always keeps at least one owner (409 last_owner). Removals for one organization are serialized, so concurrent removals can never leave it ownerless.",
         "security": [{"HumanAuth": []}],
         "parameters": [{"name": "id", "in": "path", "required": true, "schema": {"type": "string"}, "description": "Organization (tenant) ID."}, {"name": "humanId", "in": "path", "required": true, "schema": {"type": "string"}}],
-        "responses": { "204": {"description": "Removed"}, "401": {"description": "Missing or invalid access token", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/APIError"}}}}, "403": {"description": "Caller is a member but not an owner of this organization", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/APIError"}}}}, "404": {"description": "Organization or member not found", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/APIError"}}}}, "409": {"description": "Self-removal or last owner", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/APIError"}}}} }
+        "responses": { "204": {"description": "Removed"}, "401": {"description": "Missing or invalid access token", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/APIError"}}}}, "403": {"description": "Caller is a member but not an owner of this organization (not_org_owner), or the server requires a confirmed email and the caller has not confirmed it (email_not_verified, DEC-265)", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/APIError"}}}}, "404": {"description": "Organization or member not found", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/APIError"}}}}, "409": {"description": "Self-removal or last owner", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/APIError"}}}} }
       }
     },
     "/orgs/{id}/invites/{inviteId}": {
@@ -307,7 +559,7 @@
         "description": "Owner only. Expires the invitation immediately. Idempotent: revoking an already expired or accepted invitation succeeds and changes nothing.",
         "security": [{"HumanAuth": []}],
         "parameters": [{"name": "id", "in": "path", "required": true, "schema": {"type": "string"}, "description": "Organization (tenant) ID."}, {"name": "inviteId", "in": "path", "required": true, "schema": {"type": "string"}}],
-        "responses": { "204": {"description": "Revoked (or already inactive)"}, "401": {"description": "Missing or invalid access token", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/APIError"}}}}, "403": {"description": "Caller is a member but not an owner of this organization", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/APIError"}}}}, "404": {"description": "Organization or invitation not found", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/APIError"}}}} }
+        "responses": { "204": {"description": "Revoked (or already inactive)"}, "401": {"description": "Missing or invalid access token", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/APIError"}}}}, "403": {"description": "Caller is a member but not an owner of this organization (not_org_owner), or the server requires a confirmed email and the caller has not confirmed it (email_not_verified, DEC-265)", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/APIError"}}}}, "404": {"description": "Organization or invitation not found", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/APIError"}}}} }
       }
     },
     "/orgs/{id}/analytics/overview": {
@@ -335,7 +587,7 @@
         "security": [{"HumanAuth": []}],
         "parameters": [{"name": "id", "in": "path", "required": true, "schema": {"type": "string"}, "description": "Organization (tenant) ID."}],
         "requestBody": {"required": true, "content": {"application/json": {"schema": {"$ref": "#/components/schemas/CreateOrgAPIKeyRequest"}}}},
-        "responses": { "201": {"description": "Created", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/OrgAPIKeyCreated"}}}}, "401": {"description": "Missing or invalid access token", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/APIError"}}}}, "403": {"description": "Caller is a member but not an owner of this organization", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/APIError"}}}}, "404": {"description": "Organization not found or caller is not a member", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/APIError"}}}}, "422": {"description": "Invalid name or unknown/duplicate/missing scopes", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/APIError"}}}}, "429": {"description": "Too many keys created or rotated by this human (api_key_rate_limited)", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/APIError"}}}} }
+        "responses": { "201": {"description": "Created", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/OrgAPIKeyCreated"}}}}, "401": {"description": "Missing or invalid access token", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/APIError"}}}}, "403": {"description": "Caller is a member but not an owner of this organization (not_org_owner), or the server requires a confirmed email and the caller has not confirmed it (email_not_verified, DEC-265)", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/APIError"}}}}, "404": {"description": "Organization not found or caller is not a member", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/APIError"}}}}, "422": {"description": "Invalid name or unknown/duplicate/missing scopes", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/APIError"}}}}, "429": {"description": "Too many keys created or rotated by this human (api_key_rate_limited)", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/APIError"}}}} }
       },
       "get": {
         "summary": "List the organization's API keys",
@@ -351,7 +603,7 @@
         "description": "Owner only. Issues a new key with the same name and scopes and invalidates the old key immediately (no grace period). The new raw key is returned only in this response. Rotating a revoked or expired key is rejected (409 api_key_not_active). Rate-limited per human.",
         "security": [{"HumanAuth": []}],
         "parameters": [{"name": "id", "in": "path", "required": true, "schema": {"type": "string"}, "description": "Organization (tenant) ID."}, {"name": "keyId", "in": "path", "required": true, "schema": {"type": "string"}, "description": "The key's public id (key_id)."}],
-        "responses": { "200": {"description": "Rotated", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/OrgAPIKeyCreated"}}}}, "401": {"description": "Missing or invalid access token", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/APIError"}}}}, "403": {"description": "Caller is a member but not an owner of this organization", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/APIError"}}}}, "404": {"description": "Organization or api key not found", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/APIError"}}}}, "409": {"description": "Key is revoked or expired", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/APIError"}}}}, "429": {"description": "Too many keys created or rotated by this human (api_key_rate_limited)", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/APIError"}}}} }
+        "responses": { "200": {"description": "Rotated", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/OrgAPIKeyCreated"}}}}, "401": {"description": "Missing or invalid access token", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/APIError"}}}}, "403": {"description": "Caller is a member but not an owner of this organization (not_org_owner), or the server requires a confirmed email and the caller has not confirmed it (email_not_verified, DEC-265)", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/APIError"}}}}, "404": {"description": "Organization or api key not found", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/APIError"}}}}, "409": {"description": "Key is revoked or expired", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/APIError"}}}}, "429": {"description": "Too many keys created or rotated by this human (api_key_rate_limited)", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/APIError"}}}} }
       }
     },
     "/orgs/{id}/api-keys/{keyId}": {
@@ -360,7 +612,7 @@
         "description": "Owner only. The key stops authenticating immediately. Matches the mailx revoke-api-key CLI: revoking an already-revoked key returns 404 api_key_not_found and changes nothing.",
         "security": [{"HumanAuth": []}],
         "parameters": [{"name": "id", "in": "path", "required": true, "schema": {"type": "string"}, "description": "Organization (tenant) ID."}, {"name": "keyId", "in": "path", "required": true, "schema": {"type": "string"}, "description": "The key's public id (key_id)."}],
-        "responses": { "204": {"description": "Revoked"}, "401": {"description": "Missing or invalid access token", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/APIError"}}}}, "403": {"description": "Caller is a member but not an owner of this organization", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/APIError"}}}}, "404": {"description": "Organization or api key not found (or key already revoked)", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/APIError"}}}} }
+        "responses": { "204": {"description": "Revoked"}, "401": {"description": "Missing or invalid access token", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/APIError"}}}}, "403": {"description": "Caller is a member but not an owner of this organization (not_org_owner), or the server requires a confirmed email and the caller has not confirmed it (email_not_verified, DEC-265)", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/APIError"}}}}, "404": {"description": "Organization or api key not found (or key already revoked)", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/APIError"}}}} }
       }
     },
     "/orgs/invites/accept": {
@@ -3188,6 +3440,11 @@
         "type": "http",
         "scheme": "bearer",
         "description": "A MailX API key (format mx_<key_id>_<secret>), created via the mailx CLI - NOT a JWT. Paste the raw key (including the mx_ prefix) into Swagger UI's Authorize button to try requests here."
+      },
+      "DashboardSession": {
+        "type": "http",
+        "scheme": "bearer",
+        "description": "How the web app calls the tenant API (DEC-265): a human access token as Bearer plus the X-MailX-Org header naming the organization. Owners get every scope; members get the :read scopes and emails:send. Errors: 401 invalid_session (bad or ended session), 404 organization_not_found (not a member), 403 email_not_verified (server requires a confirmed email). Without X-MailX-Org a human token is never accepted as an API key."
       },
       "HumanAuth": {
         "type": "http",

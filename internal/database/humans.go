@@ -204,6 +204,20 @@ func (db *DB) GetRefreshTokenByHash(ctx context.Context, tokenHash string) (Refr
 	return t, nil
 }
 
+// RefreshSessionActive reports whether refresh-token row id belongs to
+// humanID and is neither revoked nor expired: the per-request check that
+// lets logout end access tokens at once (DEC-262). One primary-key read.
+func (db *DB) RefreshSessionActive(ctx context.Context, id, humanID string, now time.Time) (bool, error) {
+	var ok bool
+	err := db.pool.QueryRow(ctx, `
+		SELECT EXISTS (SELECT 1 FROM refresh_tokens
+		WHERE id = $1 AND human_id = $2 AND revoked_at IS NULL AND expires_at > $3)`, id, humanID, now).Scan(&ok)
+	if err != nil {
+		return false, normalizeErr(err)
+	}
+	return ok, nil
+}
+
 // RevokeRefreshToken marks one refresh token row revoked, but ONLY if it
 // was not already revoked - the boolean return is load-bearing, not
 // informational: two concurrent Refresh calls for the same token both
@@ -434,4 +448,17 @@ func (db *DB) ResetPassword(ctx context.Context, tokenID, humanID, newPasswordHa
 		return fmt.Errorf("database: commit reset password: %w", normalizeErr(err))
 	}
 	return nil
+}
+
+// DashboardAccess returns the human's role in the tenant and whether their
+// email is verified, in one read. ErrNotFound when they are not a member.
+func (db *DB) DashboardAccess(ctx context.Context, tenantID, humanID string) (role string, verified bool, err error) {
+	err = db.pool.QueryRow(ctx, `
+		SELECT m.role, h.email_verified_at IS NOT NULL
+		FROM tenant_members m JOIN humans h ON h.id = m.human_id
+		WHERE m.tenant_id = $1 AND m.human_id = $2`, tenantID, humanID).Scan(&role, &verified)
+	if err != nil {
+		return "", false, normalizeErr(err)
+	}
+	return role, verified, nil
 }

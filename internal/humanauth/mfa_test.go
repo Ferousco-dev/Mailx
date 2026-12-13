@@ -120,7 +120,7 @@ func TestMFAFullFlow(t *testing.T) {
 
 	// Login now requires MFA; the challenge is not an access token.
 	ch := loginChallenge(t, svc, "ada@example.com")
-	if _, err := svc.VerifyAccessToken(ch); err == nil {
+	if _, err := svc.VerifyAccessToken(context.Background(), ch); err == nil {
 		t.Fatal("challenge token verified as an access token")
 	}
 	// The confirming code's step is burned: advance one step first.

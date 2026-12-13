@@ -27,6 +27,11 @@ type fakeServer struct {
 	verified bool
 	calls    []string
 	usage    map[string]any
+	// browser login: polls left before approval, and how it ends
+	loginPending int
+	loginEnd     string // "approve", "deny" or "expire"
+	loginPolls   int
+	loginAuth    []string // Authorization headers seen on login routes
 }
 
 func (f *fakeServer) handler() http.Handler {
@@ -34,6 +39,10 @@ func (f *fakeServer) handler() http.Handler {
 		f.mu.Lock()
 		defer f.mu.Unlock()
 		f.calls = append(f.calls, r.Method+" "+r.URL.Path)
+		if strings.HasPrefix(r.URL.Path, "/v1/cli/login") {
+			f.cliLogin(w, r)
+			return
+		}
 		if r.Header.Get("Authorization") != "Bearer "+f.key {
 			w.WriteHeader(http.StatusUnauthorized)
 			fmt.Fprint(w, `{"error":{"type":"authentication_error","code":"invalid_api_key","message":"invalid API key","request_id":"req_1"}}`)
@@ -85,6 +94,41 @@ func (f *fakeServer) handler() http.Handler {
 	})
 }
 
+// cliLogin fakes the device flow. Called with f.mu held.
+func (f *fakeServer) cliLogin(w http.ResponseWriter, r *http.Request) {
+	f.loginAuth = append(f.loginAuth, r.Header.Get("Authorization"))
+	fail := func(code string) {
+		w.WriteHeader(http.StatusBadRequest)
+		fmt.Fprintf(w, `{"error":{"type":"invalid_request","code":%q,"message":"x"}}`, code)
+	}
+	switch r.URL.Path {
+	case "/v1/cli/login":
+		w.WriteHeader(http.StatusCreated)
+		_ = json.NewEncoder(w).Encode(map[string]any{"device_code": "dev_secret", "user_code": "BCDF-GHJK",
+			"verification_url": "http://localhost:5173/cli?code=BCDF-GHJK", "expires_in": 600, "interval": 3})
+	case "/v1/cli/login/token":
+		var body map[string]string
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		if body["device_code"] != "dev_secret" {
+			fail("expired_token")
+			return
+		}
+		f.loginPolls++
+		if f.loginPolls <= f.loginPending {
+			fail("authorization_pending")
+			return
+		}
+		switch f.loginEnd {
+		case "deny":
+			fail("access_denied")
+		case "expire":
+			fail("expired_token")
+		default:
+			_ = json.NewEncoder(w).Encode(map[string]any{"api_key": f.key, "tenant_id": "t_1", "tenant_name": "Acme"})
+		}
+	}
+}
+
 func (f *fakeServer) addEvent(id, typ, emailID string, at time.Time) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -112,6 +156,8 @@ type rig struct {
 	out    *safeBuffer
 	errOut *safeBuffer
 	secret string
+	opened []string // pages the CLI asked the browser to open
+	waits  []time.Duration
 }
 
 func newRig(t *testing.T) *rig {
@@ -127,7 +173,9 @@ func (r *rig) signedIn() *rig { r.env["MAILX_API_KEY"] = r.srv.key; return r }
 func (r *rig) run(ctx context.Context, args ...string) int {
 	a := app{
 		env: func(k string) string { return r.env[k] }, stdin: strings.NewReader(""), stdout: r.out, stderr: r.errOut,
-		readSecret: func(context.Context, string) (string, error) { return r.secret + "\n", nil },
+		readSecret:  func(context.Context, string) (string, error) { return r.secret + "\n", nil },
+		openBrowser: func(u string) error { r.opened = append(r.opened, u); return nil },
+		wait:        func(_ context.Context, d time.Duration) error { r.waits = append(r.waits, d); return nil },
 	}
 	return a.run(ctx, args)
 }
@@ -135,7 +183,7 @@ func (r *rig) run(ctx context.Context, args ...string) int {
 func TestLoginRejectsBadKeyAndSavesNothing(t *testing.T) {
 	r := newRig(t)
 	r.secret = "mx_wrong"
-	if code := r.run(context.Background(), "login"); code != 1 {
+	if code := r.run(context.Background(), "login", "--with-key"); code != 1 {
 		t.Fatalf("exit = %d, want 1; stderr: %s", code, r.errOut)
 	}
 	if _, err := os.Stat(r.env["MAILX_CONFIG"]); !os.IsNotExist(err) {
@@ -146,7 +194,7 @@ func TestLoginRejectsBadKeyAndSavesNothing(t *testing.T) {
 func TestLoginSavesGoodKeyOwnerOnly(t *testing.T) {
 	r := newRig(t)
 	r.secret = r.srv.key
-	if code := r.run(context.Background(), "login"); code != 0 {
+	if code := r.run(context.Background(), "login", "--with-key"); code != 0 {
 		t.Fatalf("exit = %d; stderr: %s", code, r.errOut)
 	}
 	fi, err := os.Stat(r.env["MAILX_CONFIG"])
@@ -166,7 +214,7 @@ func TestLoginAcceptsKeyThatCannotReadEmails(t *testing.T) {
 	r := newRig(t)
 	r.srv.scopeOK = false
 	r.secret = r.srv.key
-	if code := r.run(context.Background(), "login"); code != 0 {
+	if code := r.run(context.Background(), "login", "--with-key"); code != 0 {
 		t.Fatalf("exit = %d; stderr: %s", code, r.errOut)
 	}
 	if !strings.Contains(r.out.String(), "cannot read emails") {
@@ -405,5 +453,70 @@ func TestBalanceOnEmptyAndUnmeteredServers(t *testing.T) {
 	}
 	if code := r.run(context.Background(), "balance", "extra"); code != 2 {
 		t.Fatalf("balance with an argument: exit %d, want 2", code)
+	}
+}
+
+func TestBrowserLoginOpensPageWaitsAndSavesKey(t *testing.T) {
+	r := newRig(t)
+	r.srv.loginPending = 2
+	if code := r.run(context.Background(), "login"); code != 0 {
+		t.Fatalf("exit = %d; stderr: %s", code, r.errOut)
+	}
+	if len(r.opened) != 1 || r.opened[0] != "http://localhost:5173/cli?code=BCDF-GHJK" {
+		t.Fatalf("opened %v", r.opened)
+	}
+	out := r.out.String()
+	if !strings.Contains(out, "BCDF-GHJK") || !strings.Contains(out, "Signed in to Acme") {
+		t.Fatalf("output: %s", out)
+	}
+	if strings.Contains(out, r.srv.key) {
+		t.Fatal("login must not print the key")
+	}
+	if r.srv.loginPolls != 3 || len(r.waits) != 3 || r.waits[0] != 3*time.Second {
+		t.Fatalf("polls %d, waits %v", r.srv.loginPolls, r.waits)
+	}
+	// The login calls carry no credential: the CLI has none yet.
+	for _, h := range r.srv.loginAuth {
+		if h != "" {
+			t.Fatalf("login route got Authorization %q", h)
+		}
+	}
+	fi, err := os.Stat(r.env["MAILX_CONFIG"])
+	if err != nil || fi.Mode().Perm() != 0o600 {
+		t.Fatalf("config not saved owner-only: %v %v", fi, err)
+	}
+	if code := r.run(context.Background(), "whoami"); code != 0 || !strings.Contains(r.out.String(), "Status: signed in") {
+		t.Fatalf("whoami after browser login: exit %d, err %s", code, r.errOut)
+	}
+}
+
+func TestBrowserLoginDeniedOrExpiredSavesNothing(t *testing.T) {
+	for _, end := range []string{"deny", "expire"} {
+		r := newRig(t)
+		r.srv.loginEnd = end
+		if code := r.run(context.Background(), "login"); code != 1 {
+			t.Fatalf("%s: exit = %d", end, code)
+		}
+		if _, err := os.Stat(r.env["MAILX_CONFIG"]); !os.IsNotExist(err) {
+			t.Fatalf("%s: nothing should be saved", end)
+		}
+	}
+}
+
+func TestBrowserLoginNoBrowserPrintsLink(t *testing.T) {
+	r := newRig(t)
+	if code := r.run(context.Background(), "login", "--no-browser"); code != 0 {
+		t.Fatalf("exit = %d; stderr: %s", code, r.errOut)
+	}
+	if len(r.opened) != 0 || !strings.Contains(r.out.String(), "http://localhost:5173/cli?code=BCDF-GHJK") {
+		t.Fatalf("opened %v, out %s", r.opened, r.out)
+	}
+}
+
+func TestOpenBrowserRefusesNonWebLinks(t *testing.T) {
+	for _, u := range []string{"file:///etc/passwd", "javascript:alert(1)", "ssh://host", "http://", "-a Calculator"} {
+		if err := openBrowser(u); err == nil {
+			t.Fatalf("opened %q", u)
+		}
 	}
 }

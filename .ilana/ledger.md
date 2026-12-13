@@ -392,4 +392,17 @@ User set a new product direction (trust-first, developer-first, CLI-first; `docs
 
 ## 2026-12-13 pay as you go (DEC-259)
 - User chose Twilio-style prepaid pricing over the $20 plan. Built balance, per-recipient charging past 500 free a day, top-ups, usage endpoint and `mailx balance` on the same branch. Auto top-up deferred to the next PR. Recorded RSK-055, RSK-056.
+
+## 2026-12-13 CLI browser login and web sign-in (DEC-260, DEC-261)
+- User asked for auth pages in Lumo's style with black buttons, and for `mailx login` to open the browser instead of asking for a key. Built the device flow, `web/` and the approval page on `feat/cli-browser-login` (stacked on the pay-as-you-go branch). Recorded RSK-057, RSK-058. Packages installed from the local npm cache only (no download).
+- Same day, user follow-ups: logout must kill tokens at once (DEC-262), rename to `web/`, GitHub as the OAuth provider (DEC-263), 8 code boxes in two groups of 4, no form animation (the animation wish is for the logo), logo to come from the user. Added a readable roadmap to `docs/vision.md`.
 - 2026-12-13, PR #44 review (CodeRabbit, 12 findings): fixed top-up expiry and lapse (payg never lapses), late monthly payments keep payg (DEC-264), retired Plus/Pro keep their paid sending, guarded 000037 rollback, webhook cap race (tenant lock, forced-overlap test), broadcast no_credit reason and fairness, CLI balance text, OpenAPI plan enums. Every fix was broken on purpose and its test failed. Open: RSK-059 (needs product call), RSK-060. IDs skip DEC-260..263 and RSK-057/058, used on feat/cli-browser-login.
+
+## 2026-12-13 web auth flows, onboarding, dashboard (DEC-265, DEC-266)
+- User asked for forgot password, required email confirmation, very simple onboarding (domain, auto-configure, test key, test email) and a stokk-studio style dashboard with a plan-based usage card; CLI stays first. Built server gate and dashboard session, web pages, tests; checked sign-up to dashboard live. Found and fixed: gate would lock out servers without a mailer; GitHub accounts were never marked confirmed; DKIM records only exist after ownership passes.
+
+## 2026-12-13 PR #45 review fixes
+- CodeRabbit raised 9 inline and about 24 summary findings. Fixed the server ones with tests, each broken on purpose first (invite and members verification gate, CLI approve mint limit, poll race DEF-034, 503 on lookup failure). Also made `POST /v1/auth/refresh` return 503 instead of 401 on a lookup failure, which the web fix depends on.
+- Web: fixed every finding except the Vite upgrade, which needs a download and the owner's OK (RSK-061). Gates: gofmt, go vet, `go test -race -p 1 ./...` exit 0, `npm run build` ok. Live check in the browser at desktop and phone width.
+- Second review round: renewal during the first account load no longer drops the load (identity tracked apart from the account; `web/tests/identity.test.mjs` fails when the first-load case is treated as a new person). SPF `update_existing` now says replace, not add. Added the web CI job so the web build and tests run on every PR.
+- Third round: web CI failed because Node 24 reads `node --test tests/` as a file; the script now passes a file pattern. Logout now waits for an in-flight refresh and its revoke (`tests/session.test.mjs`, fails when logout doesn't wait or the late refresh doesn't revoke).

@@ -60,7 +60,9 @@ type routeServices struct {
 	track     *tracker.TrackHandler        // nil disables /track routes
 	humanAuth *humanauth.Service           // nil disables /v1/auth/* and /v1/orgs
 	billing   *subscriptions.BillingConfig // nil disables /v1/billing/*
-	log       *slog.Logger
+	// dashboardURL is the web app's address, for the CLI login link.
+	dashboardURL string
+	log          *slog.Logger
 }
 
 // newMux registers every /v1 route plus health checks. Handlers stay
@@ -178,7 +180,11 @@ func newMux(h *emails.EmailHandler, authSvc authService, readiness func() error,
 	// Order matters: authenticate first (the limiter needs the tenant and key),
 	// then the request limiter, then the route. Unauthenticated requests are
 	// rejected before they can touch a tenant bucket.
-	authenticated := httpx.Chain(httpx.RecordRoute(v1), authenticateMiddleware(authSvc), limits.RequestLimitMiddleware(abuse))
+	var dash []dashboardAuth
+	if len(extras) > 0 && extras[0].humanAuth != nil {
+		dash = append(dash, extras[0].humanAuth) // web app sessions (DEC-265)
+	}
+	authenticated := httpx.Chain(httpx.RecordRoute(v1), authenticateMiddleware(authSvc, dash...), limits.RequestLimitMiddleware(abuse))
 	mux.Handle("/v1/", authenticated)
 
 	mux.HandleFunc("GET /health/live", func(w http.ResponseWriter, r *http.Request) {
@@ -239,7 +245,7 @@ func newMux(h *emails.EmailHandler, authSvc authService, readiness func() error,
 		// Dashboard backend (v0.47 phase 3a, DEC-228..230): profile, org
 		// detail, members, pending invites, and org-scoped analytics that
 		// delegate to the same analyticsHandler the API-key routes use.
-		dh := &accounts.DashboardHandler{DB: h.DB, Now: func() time.Time { return time.Now().UTC() }}
+		dh := &accounts.DashboardHandler{DB: h.DB, Now: func() time.Time { return time.Now().UTC() }, RequireVerifiedEmail: extras[0].humanAuth.RequiresEmailVerification()}
 		mux.Handle("GET /v1/me", orgsAuthenticated(http.HandlerFunc(dh.HandleGetMe)))
 		mux.Handle("PATCH /v1/me", orgsAuthenticated(http.HandlerFunc(dh.HandlePatchMe)))
 		mux.Handle("GET /v1/orgs/{id}", orgsAuthenticated(http.HandlerFunc(dh.HandleGetOrg)))
@@ -258,6 +264,18 @@ func newMux(h *emails.EmailHandler, authSvc authService, readiness func() error,
 			mux.Handle("GET /v1/orgs/{id}/api-keys", orgsAuthenticated(http.HandlerFunc(kh.HandleList)))
 			mux.Handle("POST /v1/orgs/{id}/api-keys/{keyId}/rotate", orgsAuthenticated(httpx.Chain(http.HandlerFunc(kh.HandleRotate), accounts.APIKeyMintLimitMiddleware(abuse))))
 			mux.Handle("DELETE /v1/orgs/{id}/api-keys/{keyId}", orgsAuthenticated(http.HandlerFunc(kh.HandleRevoke)))
+
+			// Browser login for the CLI (DEC-260). Start and poll are
+			// public (the CLI has no credential yet) and IP rate limited;
+			// viewing and answering a code needs a signed-in person.
+			ch := &accounts.CLILoginHandler{DB: h.DB, Keys: km, DashboardURL: extras[0].dashboardURL, RequireVerifiedEmail: extras[0].humanAuth.RequiresEmailVerification()}
+			mux.Handle("POST /v1/cli/login", httpx.Chain(http.HandlerFunc(ch.HandleStart), limits.AuthIPLimitMiddleware(abuse)))
+			mux.Handle("POST /v1/cli/login/token", httpx.Chain(http.HandlerFunc(ch.HandleToken), limits.AuthIPLimitMiddleware(abuse)))
+			mux.Handle("GET /v1/cli/login/{code}", orgsAuthenticated(http.HandlerFunc(ch.HandleGet)))
+			// Approving mints a key at collection, so it draws from the
+			// same per-human mint bucket as creating a key directly.
+			mux.Handle("POST /v1/cli/login/{code}/approve", orgsAuthenticated(httpx.Chain(http.HandlerFunc(ch.HandleApprove), accounts.APIKeyMintLimitMiddleware(abuse))))
+			mux.Handle("POST /v1/cli/login/{code}/deny", orgsAuthenticated(http.HandlerFunc(ch.HandleDeny)))
 		}
 	}
 	if len(extras) > 0 && extras[0].billing != nil {

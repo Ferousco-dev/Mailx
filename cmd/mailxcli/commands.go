@@ -57,11 +57,13 @@ func (a app) client() (*client.Client, config.Config, error) {
 func (a app) login(ctx context.Context, args []string) error {
 	fs := a.flags("login")
 	apiURL := fs.String("api-url", "", "MailX server address (default "+config.DefaultAPIURL+")")
+	withKey := fs.Bool("with-key", false, "paste an API key instead of using the browser")
+	noBrowser := fs.Bool("no-browser", false, "print the sign-in link instead of opening it")
 	if help, err := parse(fs, args); help || err != nil {
 		return err
 	}
 	if fs.NArg() > 0 {
-		return usageError("login takes no arguments; the key is asked for so it stays out of your shell history")
+		return usageError("login takes no arguments")
 	}
 	cfg, err := config.Load(a.env)
 	if err != nil {
@@ -74,6 +76,79 @@ func (a app) login(ctx context.Context, args []string) error {
 		}
 		cfg.APIURL = strings.TrimRight(*apiURL, "/")
 	}
+	if *withKey {
+		return a.loginWithKey(ctx, cfg)
+	}
+	return a.loginWithBrowser(ctx, cfg, !*noBrowser)
+}
+
+// loginWithBrowser is the device flow (DEC-260): the person approves in the
+// browser, and this computer collects its own key. Nothing is pasted.
+func (a app) loginWithBrowser(ctx context.Context, cfg config.Config, open bool) error {
+	anon := client.New(cfg.APIURL, "", "mailx-cli/"+buildinfo.Get().Version)
+	host, _ := os.Hostname()
+	start, err := anon.StartLogin(ctx, host)
+	if client.IsStatus(err, http.StatusNotFound) {
+		return errors.New("this server does not offer browser sign-in. Use `mailx login --with-key`")
+	}
+	if err != nil {
+		return err
+	}
+	fmt.Fprintf(a.stdout, "Your code: %s\n", start.UserCode)
+	opened := false
+	if open && a.openBrowser != nil {
+		opened = a.openBrowser(start.VerificationURL) == nil
+	}
+	if opened {
+		fmt.Fprintf(a.stdout, "Opened your browser. Check the code matches, then approve.\nIf nothing opened, go to %s\n", start.VerificationURL)
+	} else {
+		fmt.Fprintf(a.stdout, "Open this link, check the code matches, then approve:\n  %s\n", start.VerificationURL)
+	}
+	fmt.Fprintln(a.stdout, "Waiting for you to approve...")
+
+	interval := time.Duration(start.Interval) * time.Second
+	if interval < time.Second {
+		interval = time.Second
+	}
+	expires := start.ExpiresIn
+	if expires <= 0 {
+		expires = 600
+	}
+	deadline := time.Duration(expires) * time.Second
+	waited := time.Duration(0)
+	for {
+		if err := a.wait(ctx, interval); err != nil {
+			return err
+		}
+		waited += interval
+		got, err := anon.PollLogin(ctx, start.DeviceCode)
+		switch code := client.ErrorCode(err); {
+		case err == nil:
+			cfg.APIKey = got.APIKey
+			path, err := config.Save(a.env, cfg)
+			if err != nil {
+				return err
+			}
+			fmt.Fprintf(a.stdout, "Signed in to %s on %s. Key saved to %s (only you can read it).\n", got.TenantName, cfg.APIURL, path)
+			return nil
+		case code == "authorization_pending":
+		case code == "slow_down":
+			interval += 5 * time.Second
+		case code == "access_denied":
+			return errors.New("sign-in was denied in the browser")
+		case code == "expired_token":
+			return errors.New("the sign-in code expired. Run `mailx login` again")
+		default:
+			return err
+		}
+		if waited >= deadline {
+			return errors.New("the sign-in code expired. Run `mailx login` again")
+		}
+	}
+}
+
+// loginWithKey asks for a key, so it stays out of shell history.
+func (a app) loginWithKey(ctx context.Context, cfg config.Config) error {
 	key, err := a.readSecret(ctx, "Paste your MailX API key: ")
 	if err != nil {
 		return err

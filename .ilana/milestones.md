@@ -163,3 +163,16 @@ explicitly deferred to a later phase — v0.47 as a whole is NOT complete.
 - Charging in `InsertMessage` (`chargeSend`), top-ups (`ApplyTopUp`, checkout by amount, webhook), `GET /v1/usage`, `mailx balance`, broadcasts wait when out of credit, refused sends leave no content on disk.
 - Tests: free/credit/cap checks, per-recipient charge and suppressed recipients free, 12 concurrent sends for 5 credits, top-up replay and reuse, webhook top-up, usage endpoint, 20 racing sends leave exactly one file (fails 19 orphans with cleanup removed), CLI balance. Mutation: skipping the charge fails two tests.
 - Not built: auto top-up and removing the monthly code (RSK-056), new-account warm-up, low-balance email.
+
+## Developer CLI stage 2: browser login, and the web app's sign-in pages — COMPLETE (DEC-260, DEC-261; unnumbered)
+- Server: migration 000038 `cli_logins`, `database/cli_login.go`, `accounts/cli_login_handler.go`, five `/v1/cli/login` routes, `MAILX_DASHBOARD_URL`, OpenAPI.
+- CLI: `mailx login` (browser), `--no-browser`, `--with-key`.
+- Web: `web/` with sign in, sign up, two-step code and the CLI approval page.
+- Tests: full flow over HTTP (owner approves, member 403, outsider 404, key works once, then dead), deny and unknown codes, storage lifecycle and slow_down, 10 racing polls mint one key (fails without the status guard), owner check (fails when removed), CLI against a fake server (opens the page, polls, saves owner-only, never prints the key, sends no Authorization on login routes, refuses non-web links).
+- Verified live: local server + Vite + real `mailx` binary; signed up in the browser, approved, CLI printed "Signed in to Acme", then `whoami` and `balance` worked; config `-rw-------`.
+- Not built: `mailx keys` commands, dashboard pages, password reset and email verification pages, refresh token in an httpOnly cookie (RSK-057).
+- Follow-ups on the same branch: logout ends access tokens at once (DEC-262; API test fails when the session check is removed; checked live: 200, logout 204, then 401); `client/` renamed `web/`; GitHub sign-in with tab-bound state (DEC-263); 8-box code entry; copy humanized; logo left as a placeholder for the user's design.
+
+## Web auth flows, onboarding and dashboard — COMPLETE (DEC-265, DEC-266; unnumbered)
+- Forgot/reset password, email confirmation (required when the server can send it), dashboard session auth (`X-MailX-Org`), three-step onboarding, dashboard shell with usage card, emails, domains, API keys and billing pages. Tests: `dashboard_session_test.go` (owner/member/outsider/logout/no-header, unverified refused, no-mailer not gated), OAuth marks verified; each guard broken once to prove its test. Checked live in the browser against a local server.
+- PR #45 review fixes: verification gate on every org route and on invites, CLI approval charged to the key mint limit, CLI approve race (DEF-034), 503 instead of 401 when a session can't be checked, web: email paging, erased recipients, backup-code sign-in and "Start over", logout that wins over a pending refresh, SPF read from the live DNS check (never a second SPF record), mobile key revoke, hidden closed menu. Checked live: paging 50 then 55, backup-code sign-in, mobile revoke and menu focus. Vite upgrade deferred (RSK-061).

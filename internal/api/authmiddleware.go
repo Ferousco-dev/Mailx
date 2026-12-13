@@ -10,6 +10,7 @@ import (
 
 	"github.com/Ferousco-dev/mailx/internal/auth"
 	"github.com/Ferousco-dev/mailx/internal/database"
+	"github.com/Ferousco-dev/mailx/internal/humanauth"
 )
 
 // authService is the narrow seam authenticateMiddleware depends on —
@@ -17,6 +18,28 @@ import (
 // without a real PostgreSQL connection.
 type authService interface {
 	Authenticate(ctx context.Context, raw string) (database.APIKey, error)
+}
+
+// dashboardAuth lets the web app call the tenant API with a browser session
+// instead of an API key (DEC-265). *humanauth.Service satisfies it.
+type dashboardAuth interface {
+	AuthenticateDashboard(ctx context.Context, token, tenantID string) (humanID, role string, err error)
+}
+
+// OrgHeader names the organization a dashboard request acts for. Its
+// presence is what selects session auth; API keys never send it.
+const OrgHeader = "X-MailX-Org"
+
+// dashboardScopes maps a member's role to API scopes: owners can do what
+// any key can; members can read everything and send.
+func dashboardScopes(role string) []string {
+	var out []string
+	for _, s := range auth.ValidScopes {
+		if role == "owner" || s == auth.ScopeEmailsSend || strings.HasSuffix(string(s), ":read") {
+			out = append(out, string(s))
+		}
+	}
+	return out
 }
 
 // maxCredentialLen bounds the Authorization header value before any
@@ -34,12 +57,20 @@ const maxCredentialLen = 512
 // external callers must never be able to distinguish "no such key" from
 // "wrong secret" from "revoked" from "expired": that distinction is
 // exactly what would let an attacker enumerate valid key identifiers.
-func authenticateMiddleware(svc authService) func(http.Handler) http.Handler {
+func authenticateMiddleware(svc authService, dash ...dashboardAuth) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			raw, err := extractBearerToken(r)
 			if err != nil {
 				httpx.WriteError(w, r, httpx.NewError(httpx.ErrAuthentication, "invalid_api_key", "missing or malformed Authorization header"))
+				return
+			}
+			if org := r.Header.Get(OrgHeader); org != "" {
+				var d dashboardAuth
+				if len(dash) > 0 {
+					d = dash[0]
+				}
+				serveDashboard(w, r, next, d, raw, org)
 				return
 			}
 			record, err := svc.Authenticate(r.Context(), raw)
@@ -63,6 +94,37 @@ func authenticateMiddleware(svc authService) func(http.Handler) http.Handler {
 			next.ServeHTTP(w, r.WithContext(ctx))
 		})
 	}
+}
+
+// serveDashboard authenticates a browser session acting for org. Every
+// refusal is generic except an unverified email, which the web app must be
+// able to tell apart to send the person to the verify page.
+func serveDashboard(w http.ResponseWriter, r *http.Request, next http.Handler, d dashboardAuth, token, org string) {
+	if d == nil || len(org) > 64 {
+		httpx.WriteError(w, r, httpx.NewError(httpx.ErrAuthentication, "invalid_session", "sign in again"))
+		return
+	}
+	humanID, role, err := d.AuthenticateDashboard(r.Context(), token, org)
+	switch {
+	case errors.Is(err, humanauth.ErrEmailNotVerified):
+		httpx.WriteError(w, r, httpx.NewError(httpx.ErrForbidden, "email_not_verified", "confirm your email to continue"))
+		return
+	case errors.Is(err, humanauth.ErrNotMember):
+		httpx.WriteError(w, r, httpx.NewError(httpx.ErrNotFoundType, "organization_not_found", "organization not found"))
+		return
+	case errors.Is(err, humanauth.ErrInvalidToken):
+		httpx.WriteError(w, r, httpx.NewError(httpx.ErrAuthentication, "invalid_session", "sign in again"))
+		return
+	case err != nil:
+		httpx.WriteError(w, r, httpx.NewError(httpx.ErrTemporarilyUnavailable, "authentication_unavailable", "authentication is temporarily unavailable"))
+		return
+	}
+	if m := httpx.MetaFromContext(r.Context()); m != nil {
+		m.TenantID = org
+	}
+	ctx := httpx.WithTenant(r.Context(), org)
+	ctx = httpx.WithAuth(ctx, dashboardScopes(role), "session:"+humanID)
+	next.ServeHTTP(w, r.WithContext(ctx))
 }
 
 // extractBearerToken applies the strict parsing the spec calls out:

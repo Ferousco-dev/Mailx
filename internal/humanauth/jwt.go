@@ -27,9 +27,13 @@ var ErrInvalidToken = errors.New("humanauth: invalid or expired token")
 // Claims is the minimal payload a MailX access token carries.
 type Claims struct {
 	HumanID string `json:"sub"`
-	Role    string `json:"role"`
-	IatUnix int64  `json:"iat"`
-	ExpUnix int64  `json:"exp"`
+	// SessionID is the refresh-token row this access token was issued
+	// with. VerifyAccessToken rejects the token once that row is revoked
+	// or expired, so logout ends the access token at once (DEC-262).
+	SessionID string `json:"sid"`
+	Role      string `json:"role"`
+	IatUnix   int64  `json:"iat"`
+	ExpUnix   int64  `json:"exp"`
 }
 
 type jwtHeader struct {
