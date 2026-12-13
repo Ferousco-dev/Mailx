@@ -242,6 +242,10 @@ func (h *HumanAuthHandler) HandleResetPassword(w http.ResponseWriter, r *http.Re
 		return
 	}
 	if err := h.Svc.ResetPassword(r.Context(), req.Token, req.NewPassword); err != nil {
+		if errors.Is(err, humanauth.ErrInvalidCredentials) {
+			httpx.WriteError(w, r, httpx.NewError(httpx.ErrAuthentication, "invalid_credentials", "invalid email or password"))
+			return
+		}
 		if errors.Is(err, humanauth.ErrPasswordResetTokenInvalid) {
 			httpx.WriteError(w, r, httpx.NewError(httpx.ErrValidation, "invalid_reset_token", "this reset link is invalid or has expired"))
 			return
@@ -459,6 +463,8 @@ func (h *HumanAuthHandler) HandleAcceptInvite(w http.ResponseWriter, r *http.Req
 	result, err := h.Svc.AcceptOrgInvitation(r.Context(), req.Token, existingHumanID, req.Name, req.Password)
 	if err != nil {
 		switch {
+		case errors.Is(err, humanauth.ErrInvalidCredentials):
+			httpx.WriteError(w, r, httpx.NewError(httpx.ErrAuthentication, "invalid_credentials", "invalid email or password"))
 		case errors.Is(err, database.ErrPlanLimit):
 			httpx.WriteError(w, r, subscriptions.PlanLimitAPIError(err, false))
 		case errors.Is(err, humanauth.ErrOrgInvitationInvalid):
@@ -479,6 +485,87 @@ func (h *HumanAuthHandler) HandleAcceptInvite(w http.ResponseWriter, r *http.Req
 		resp["session"] = sessionResponseFrom(*result.Session)
 	}
 	httpx.WriteJSON(w, http.StatusOK, resp)
+}
+
+type deleteAccountRequest struct {
+	Email    string `json:"email"`
+	Password string `json:"password"`
+	Code     string `json:"code"`
+}
+
+// HandleRequestAccountDeletion schedules the authenticated person's account
+// (and any solo workspaces) for permanent deletion in 30 days, ends all
+// sessions/keys/tokens immediately, and emails a 30-day undo link.
+func (h *HumanAuthHandler) HandleRequestAccountDeletion(w http.ResponseWriter, r *http.Request) {
+	humanID, ok := httpx.HumanIDFromContext(r.Context())
+	if !ok {
+		httpx.WriteError(w, r, httpx.NewError(httpx.ErrAuthentication, "invalid_access_token", "missing human session"))
+		return
+	}
+	if !httpx.AcceptsJSONContentType(r.Header.Get("Content-Type")) {
+		httpx.WriteError(w, r, httpx.NewError(httpx.ErrUnsupportedMediaType, "unsupported_media_type", "Content-Type must be application/json"))
+		return
+	}
+	var req deleteAccountRequest
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, httpx.MaxBodyBytes)).Decode(&req); err != nil {
+		httpx.WriteError(w, r, httpx.NewError(httpx.ErrInvalidRequest, "invalid_json", "request body is not valid JSON"))
+		return
+	}
+	res, err := h.Svc.RequestAccountDeletion(r.Context(), humanID, req.Email, req.Password, req.Code)
+	if err != nil {
+		switch {
+		case errors.Is(err, humanauth.ErrDeleteEmailMismatch):
+			httpx.WriteError(w, r, httpx.NewError(httpx.ErrValidation, "email_mismatch", "Type your email address to confirm."))
+		case errors.Is(err, humanauth.ErrInvalidCredentials):
+			httpx.WriteError(w, r, httpx.NewError(httpx.ErrAuthentication, "invalid_credentials", "Incorrect password."))
+		case errors.Is(err, humanauth.ErrMFACodeInvalid):
+			httpx.WriteError(w, r, httpx.NewError(httpx.ErrValidation, "invalid_mfa_code", "Enter a valid code from your authenticator app or a backup code."))
+		case errors.Is(err, humanauth.ErrMFANotConfigured):
+			httpx.WriteError(w, r, httpx.NewError(httpx.ErrTemporarilyUnavailable, "mfa_not_configured", "Authenticator codes cannot be checked right now. Use a backup code."))
+		case errors.Is(err, humanauth.ErrMustTransferOwnership):
+			httpx.WriteError(w, r, httpx.NewError(httpx.ErrConflictType, "must_transfer_ownership", "Hand over ownership of your shared workspace before deleting your account."))
+		case errors.Is(err, humanauth.ErrAccountAlreadyDeleting):
+			httpx.WriteError(w, r, httpx.NewError(httpx.ErrConflictType, "deletion_already_requested", "Account deletion is already scheduled."))
+		case errors.Is(err, humanauth.ErrInvalidToken):
+			httpx.WriteError(w, r, httpx.NewError(httpx.ErrAuthentication, "invalid_access_token", "missing or invalid access token"))
+		default:
+			slog.Default().Error("account_deletion_failed", "human_id", humanID, "error", err.Error())
+			httpx.WriteError(w, r, httpx.NewError(httpx.ErrInternal, "internal_error", "Could not delete your account. Try again."))
+		}
+		return
+	}
+	httpx.WriteJSON(w, http.StatusOK, map[string]string{
+		"deletion_requested_at": res.DeletionRequestedAt.UTC().Format(time.RFC3339),
+		"purge_after":           res.PurgeAfter.UTC().Format(time.RFC3339),
+	})
+}
+
+type cancelDeletionRequest struct {
+	Token string `json:"token"`
+}
+
+// HandleCancelAccountDeletion consumes the single-use undo link emailed when
+// account deletion was requested and restores the account if within 30 days.
+func (h *HumanAuthHandler) HandleCancelAccountDeletion(w http.ResponseWriter, r *http.Request) {
+	if !httpx.AcceptsJSONContentType(r.Header.Get("Content-Type")) {
+		httpx.WriteError(w, r, httpx.NewError(httpx.ErrUnsupportedMediaType, "unsupported_media_type", "Content-Type must be application/json"))
+		return
+	}
+	var req cancelDeletionRequest
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, httpx.MaxBodyBytes)).Decode(&req); err != nil || strings.TrimSpace(req.Token) == "" {
+		httpx.WriteError(w, r, httpx.NewError(httpx.ErrInvalidRequest, "invalid_json", "token is required"))
+		return
+	}
+	if err := h.Svc.CancelAccountDeletion(r.Context(), req.Token); err != nil {
+		if errors.Is(err, humanauth.ErrAccountDeletionTokenInvalid) {
+			httpx.WriteError(w, r, httpx.NewError(httpx.ErrValidation, "invalid_deletion_token", "This link is invalid or has expired."))
+			return
+		}
+		slog.Default().Error("cancel_account_deletion_failed", "error", err.Error())
+		httpx.WriteError(w, r, httpx.NewError(httpx.ErrInternal, "internal_error", "Could not restore your account. Try again."))
+		return
+	}
+	httpx.WriteJSON(w, http.StatusOK, map[string]bool{"restored": true})
 }
 
 // extractBearerHumanToken parses "Bearer <token>" the same way

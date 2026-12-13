@@ -122,7 +122,10 @@ type meResponse struct {
 	CreatedAt                 string  `json:"created_at"`
 	// MFAEnabled says whether two-step sign-in is on, so the settings
 	// page can offer to turn it on or off.
-	MFAEnabled    bool          `json:"mfa_enabled"`
+	MFAEnabled bool `json:"mfa_enabled"`
+	// HasPassword reports whether the account has a usable password
+	// (false for OAuth-only accounts that have not set a password yet).
+	HasPassword   bool          `json:"has_password"`
 	Organizations []orgResource `json:"organizations"`
 }
 
@@ -148,7 +151,7 @@ func (h *DashboardHandler) writeMe(w http.ResponseWriter, r *http.Request, human
 	httpx.WriteJSON(w, http.StatusOK, meResponse{
 		ID: hu.ID, Name: hu.Name, Email: hu.Email, AvatarURL: hu.AvatarURL,
 		LastLoginAt: rfc3339Ptr(hu.LastLoginAt), EmailVerifiedAt: rfc3339Ptr(hu.EmailVerifiedAt), EmailVerificationRequired: h.RequireVerifiedEmail, CreatedAt: hu.CreatedAt.UTC().Format(time.RFC3339),
-		MFAEnabled: hu.MFAEnabled, Organizations: orgs,
+		MFAEnabled: hu.MFAEnabled, HasPassword: hu.HasPassword(), Organizations: orgs,
 	})
 }
 

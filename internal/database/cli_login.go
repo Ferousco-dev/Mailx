@@ -187,17 +187,19 @@ func (db *DB) DenyCLILogin(ctx context.Context, userCode string, now time.Time) 
 // racing second poll waits on the row lock, re-checks the WHERE against
 // the committed 'consumed' row and matches nothing, so only one key is
 // ever minted per login.
-func (db *DB) ClaimCLILogin(ctx context.Context, deviceCode string, now time.Time) (tenantID, clientName string, err error) {
+func (db *DB) ClaimCLILogin(ctx context.Context, deviceCode string, now time.Time) (tenantID, humanID, clientName string, err error) {
 	hash := hashDeviceCode(deviceCode)
 	err = db.pool.QueryRow(ctx, `
-		UPDATE cli_logins SET status = 'consumed', consumed_at = $2, last_polled_at = $2
-		WHERE device_code_hash = $1 AND status = 'approved' AND expires_at > $2
-		RETURNING tenant_id, client_name`, hash, now).Scan(&tenantID, &clientName)
+		UPDATE cli_logins c SET status = 'consumed', consumed_at = $2, last_polled_at = $2
+		WHERE c.device_code_hash = $1 AND c.status = 'approved' AND c.expires_at > $2
+		  AND EXISTS (SELECT 1 FROM humans h WHERE h.id = c.human_id AND h.deletion_requested_at IS NULL)
+		  AND EXISTS (SELECT 1 FROM tenants t WHERE t.id = c.tenant_id AND t.deletion_requested_at IS NULL)
+		RETURNING c.tenant_id, c.human_id, c.client_name`, hash, now).Scan(&tenantID, &humanID, &clientName)
 	if err == nil {
-		return tenantID, clientName, nil
+		return tenantID, humanID, clientName, nil
 	}
 	if !errors.Is(normalizeErr(err), ErrNotFound) {
-		return "", "", fmt.Errorf("database: claim cli login: %w", normalizeErr(err))
+		return "", "", "", fmt.Errorf("database: claim cli login: %w", normalizeErr(err))
 	}
 	// Not claimable: record the poll and report why, from the row as it
 	// was before this poll.
@@ -210,12 +212,12 @@ func (db *DB) ClaimCLILogin(ctx context.Context, deviceCode string, now time.Tim
 		WHERE c.id = prev.id
 		RETURNING c.status, c.expires_at, prev.last_polled_at`, hash, now).Scan(&status, &expires, &lastPoll)
 	if errors.Is(normalizeErr(err), ErrNotFound) {
-		return "", "", ErrCLILoginExpired
+		return "", "", "", ErrCLILoginExpired
 	}
 	if err != nil {
-		return "", "", fmt.Errorf("database: poll cli login: %w", normalizeErr(err))
+		return "", "", "", fmt.Errorf("database: poll cli login: %w", normalizeErr(err))
 	}
-	return "", "", cliLoginPollState(status, expires, lastPoll, now)
+	return "", "", "", cliLoginPollState(status, expires, lastPoll, now)
 }
 
 // cliLoginPollState says why a login could not be claimed, from the row as

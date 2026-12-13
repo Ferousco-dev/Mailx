@@ -6,6 +6,7 @@ import OAuthCallback from "./auth/OAuthCallback";
 import ForgotPassword from "./auth/ForgotPassword";
 import ResetPassword from "./auth/ResetPassword";
 import VerifyEmail from "./auth/VerifyEmail";
+import RestoreAccount from "./auth/RestoreAccount";
 import CheckEmail from "./auth/CheckEmail";
 import Onboarding from "./app/Onboarding";
 import Shell from "./app/Shell";
@@ -25,7 +26,7 @@ import { navigate, safeNext, useLocation } from "./lib/router";
 
 // Pages anyone can open. The two email-link pages work signed in or out.
 const SIGNED_OUT_ONLY = new Set(["/login", "/signup", "/forgot-password"]);
-const EITHER = new Set(["/reset-password", "/verify-email", "/v1/auth/oauth/github/callback", "/guide", "/privacy", "/terms"]);
+const EITHER = new Set(["/reset-password", "/verify-email", "/restore-account", "/v1/auth/oauth/github/callback", "/guide", "/privacy", "/terms"]);
 
 export default function App() {
   const loc = useLocation();
@@ -57,6 +58,7 @@ export default function App() {
   if (!ready) return null;
   if (path === "/v1/auth/oauth/github/callback") return <OAuthCallback search={search} />;
   if (path === "/verify-email") return <VerifyEmail token={params.get("token")} />;
+  if (path === "/restore-account") return <RestoreAccount token={params.get("token")} />;
   if (path === "/reset-password") return <ResetPassword token={params.get("token")} />;
   if (path === "/login") return <Login next={params.get("next")} />;
   if (path === "/signup") return <Signup next={params.get("next")} />;
