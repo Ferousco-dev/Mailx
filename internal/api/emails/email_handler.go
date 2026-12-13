@@ -23,6 +23,7 @@ import (
 	"github.com/Ferousco-dev/mailx/internal/mail"
 	"github.com/Ferousco-dev/mailx/internal/outbound"
 	"github.com/Ferousco-dev/mailx/internal/storage"
+	"github.com/Ferousco-dev/mailx/internal/tracking"
 )
 
 // v0.20 HTTP idempotency tuning. Retention matches the common (e.g.
@@ -217,13 +218,38 @@ func (h *EmailHandler) acceptOne(ctx context.Context, tenantID string, req sendE
 	// with the same Idempotency-Key does not change the fingerprint — the retry
 	// correctly replays the ORIGINAL accepted (already-rendered) message rather
 	// than re-rendering or conflicting.
+	var unsubURL, unsubMailto string
+	if req.Unsubscribe {
+		if req.UnsubscribeMailto != "" {
+			unsubMailto = strings.TrimSpace(req.UnsubscribeMailto)
+		} else if d, derr := maildomain.FromDomain(req.From); derr == nil && d != "" {
+			unsubMailto = "mailto:unsubscribe@" + d + "?subject=unsubscribe"
+		}
+		if h.TrackingBaseURL != "" && len(h.TrackingSecret) > 0 && len(req.To) > 0 {
+			tok, terr := tracking.Sign(h.TrackingSecret, tracking.Payload{
+				Kind:      tracking.KindUnsubscribe,
+				TenantID:  tenantID,
+				MessageID: id,
+				Recipient: req.To[0],
+				ExpiresAt: now.Add(tracking.DefaultUnsubscribeTTL).Unix(),
+			})
+			if terr != nil {
+				return Email{}, false, httpx.NewError(httpx.ErrInternal, "internal_error", "failed to sign unsubscribe link")
+			}
+			unsubURL = strings.TrimRight(h.TrackingBaseURL, "/") + "/unsubscribe/" + tok
+		}
+	}
+
 	built, err := outbound.Build(outbound.Request{
 		From: req.From, To: req.To, Cc: req.Cc, Bcc: req.Bcc,
-		EnvelopeRecipients: req.envelopeRecipients,
-		ReplyTo:            req.ReplyTo,
-		Subject:            subject, Text: text, HTML: html,
-		Attachments: req.attachments,
-		MessageID:   h.messageID(id), Date: now,
+		EnvelopeRecipients:      req.envelopeRecipients,
+		ReplyTo:                 req.ReplyTo,
+		Subject:                 subject, Text: text, HTML: html,
+		Attachments:             req.attachments,
+		MessageID:               h.messageID(id), Date: now,
+		ListUnsubscribeURL:      unsubURL,
+		ListUnsubscribeMailto:   unsubMailto,
+		ListUnsubscribeOneClick: unsubURL != "",
 	})
 	if err != nil {
 		return Email{}, false, httpx.NewError(httpx.ErrValidation, "invalid_message", err.Error())

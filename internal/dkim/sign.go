@@ -27,7 +27,8 @@ var (
 // From is mandatory (RFC 6376 5.4). Trace headers (Received, Return-Path) are
 // never signed. Bcc never exists in built messages, so it cannot be signed.
 var signedHeaders = []string{"from", "to", "cc", "subject", "date", "message-id",
-	"mime-version", "content-type", "content-transfer-encoding", "reply-to"}
+	"mime-version", "content-type", "content-transfer-encoding", "reply-to",
+	"list-unsubscribe", "list-unsubscribe-post"}
 
 // Options controls one signature. Domain is the d= value and MUST equal the
 // message's From domain (it is the authorized domain, already lowercased).

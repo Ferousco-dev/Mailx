@@ -171,8 +171,13 @@ func runFull() error {
 	if abuse.Enabled {
 		broadcastLimiter = abuse.Store
 	}
+	unsubBase := os.Getenv("MAILX_TRACKING_BASE_URL")
+	if unsubBase == "" {
+		unsubBase = os.Getenv("MAILX_SITE_URL")
+	}
 	expander := broadcast.New(db, store, dkimSvc, broadcastLimiter, abuse.Policy, ident.Name(),
-		broadcast.WithOnError(o.errLogger("broadcast")), broadcast.WithLogger(o.Log), broadcast.WithMetrics(o.Metrics))
+		broadcast.WithOnError(o.errLogger("broadcast")), broadcast.WithLogger(o.Log), broadcast.WithMetrics(o.Metrics),
+		broadcast.WithUnsubscribe(unsubBase, trackingSecret()))
 
 	components := []component{
 		o.logged("smtp", func(ctx context.Context) error { return runSMTPReceiver(ctx, store, o) }),

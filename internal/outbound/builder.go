@@ -51,8 +51,11 @@ type Request struct {
 	Text               string
 	HTML               string
 	Attachments        []Attachment
-	MessageID          string // e.g. "<hex@mailx.local>"; caller supplies so it can match the API's own email ID
-	Date               time.Time
+	MessageID               string // e.g. "<hex@mailx.local>"; caller supplies so it can match the API's own email ID
+	Date                    time.Time
+	ListUnsubscribeURL      string // https/http one-click unsubscribe URL (RFC 2369/8058)
+	ListUnsubscribeMailto   string // mailto: URI (RFC 2369)
+	ListUnsubscribeOneClick bool   // emits List-Unsubscribe-Post: List-Unsubscribe=One-Click when URL is set
 }
 
 // Built is the result of Build: Raw is the complete CRLF message ready for
@@ -78,6 +81,12 @@ func Build(req Request) (Built, error) {
 		return Built{}, err
 	}
 	if err := rejectControlChars("subject", req.Subject); err != nil {
+		return Built{}, err
+	}
+	if err := rejectControlChars("list_unsubscribe_url", req.ListUnsubscribeURL); err != nil {
+		return Built{}, err
+	}
+	if err := rejectControlChars("list_unsubscribe_mailto", req.ListUnsubscribeMailto); err != nil {
 		return Built{}, err
 	}
 	if strings.TrimSpace(req.Text) == "" && strings.TrimSpace(req.HTML) == "" && len(req.Attachments) == 0 {
@@ -174,6 +183,12 @@ func Build(req Request) (Built, error) {
 	writeHeader(&out, "Date", date.Format(time.RFC1123Z))
 	if req.MessageID != "" {
 		writeHeader(&out, "Message-ID", req.MessageID)
+	}
+	if lu := buildListUnsubscribeHeader(req.ListUnsubscribeURL, req.ListUnsubscribeMailto); lu != "" {
+		writeHeader(&out, "List-Unsubscribe", lu)
+		if req.ListUnsubscribeOneClick && strings.TrimSpace(req.ListUnsubscribeURL) != "" {
+			writeHeader(&out, "List-Unsubscribe-Post", "List-Unsubscribe=One-Click")
+		}
 	}
 	writeHeader(&out, "MIME-Version", "1.0")
 	writeHeader(&out, "Content-Type", topContentType)
@@ -313,6 +328,20 @@ func writeAlternativePart(mw *multipart.Writer, contentType, content string) err
 	}
 	_, err = w.Write([]byte(base64Wrap(content)))
 	return err
+}
+
+func buildListUnsubscribeHeader(unsubURL, unsubMailto string) string {
+	var parts []string
+	if u := strings.TrimSpace(unsubURL); u != "" {
+		parts = append(parts, "<"+u+">")
+	}
+	if m := strings.TrimSpace(unsubMailto); m != "" {
+		if !strings.HasPrefix(strings.ToLower(m), "mailto:") {
+			m = "mailto:" + m
+		}
+		parts = append(parts, "<"+m+">")
+	}
+	return strings.Join(parts, ", ")
 }
 
 func writeHeader(out *strings.Builder, name, value string) {

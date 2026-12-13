@@ -37,9 +37,12 @@ type sendEmailRequest struct {
 	// mutually exclusive with them, never combined (see validate below).
 	TemplateID  string            `json:"template_id"`
 	Variables   map[string]string `json:"variables"`
-	ScheduledAt *string           `json:"scheduled_at"` // RFC 3339; nil/absent = send now
-	TrackOpens  bool              `json:"track_opens"`
-	TrackClicks bool              `json:"track_clicks"`
+	ScheduledAt *string `json:"scheduled_at"` // RFC 3339; nil/absent = send now
+	TrackOpens  bool    `json:"track_opens"`
+	TrackClicks bool    `json:"track_clicks"`
+	// Unsubscribe adds RFC 8058 one-click List-Unsubscribe headers when true.
+	Unsubscribe       bool   `json:"unsubscribe,omitempty"`
+	UnsubscribeMailto string `json:"unsubscribe_mailto,omitempty"`
 
 	// Internal-only fields populated by SMTP submission (never decoded from JSON).
 	envelopeRecipients []string
