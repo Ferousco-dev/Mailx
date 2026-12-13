@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net"
 	"net/netip"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -46,6 +47,7 @@ func TestIsPublicIPBlocksAllNonPublicRanges(t *testing.T) {
 		"2001:10::1",
 		"2001:20::1",
 		"2001:db8::1",
+		"3fff::1",
 		"2002:7f00:1::1",
 		"fc00::1",
 		"fd12:3456:789a::1",
@@ -221,5 +223,34 @@ func TestClientPinsResolvedIPAgainstDNSRebinding(t *testing.T) {
 	}
 	if dialedAddr != "93.184.216.34:25" {
 		t.Fatalf("dialed address = %q, want validated IP literal 93.184.216.34:25", dialedAddr)
+	}
+}
+
+// TestDialPublicGivesEachAddressAShareOfTheTime: if the first address drops
+// packets, it must not use up the whole dial budget before the second,
+// healthy address is tried.
+func TestDialPublicGivesEachAddressAShareOfTheTime(t *testing.T) {
+	c := &Client{lookupIP: func(context.Context, string) ([]netip.Addr, error) {
+		return []netip.Addr{netip.MustParseAddr("8.8.8.8"), netip.MustParseAddr("1.1.1.1")}, nil
+	}}
+	base := func(ctx context.Context, _, address string) (net.Conn, error) {
+		if strings.HasPrefix(address, "8.8.8.8:") {
+			<-ctx.Done() // a black-holed address: waits until its time is up
+			return nil, ctx.Err()
+		}
+		client, server := net.Pipe()
+		server.Close()
+		return client, nil
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	start := time.Now()
+	conn, err := c.dialPublic(base)(ctx, "tcp", "mx.example:25")
+	if err != nil {
+		t.Fatalf("second, healthy address was never reached: %v", err)
+	}
+	conn.Close()
+	if took := time.Since(start); took > 4*time.Second {
+		t.Fatalf("dial took %v: the first address used the whole budget", took)
 	}
 }

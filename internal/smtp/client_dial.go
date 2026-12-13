@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net"
 	"net/netip"
+	"time"
 )
 
 // ErrDestinationBlocked reports that an outbound SMTP destination resolved to
@@ -28,6 +29,7 @@ var prohibitedPrefixes = []netip.Prefix{
 	netip.MustParsePrefix("240.0.0.0/4"),     // reserved / broadcast
 	netip.MustParsePrefix("2001::/23"),       // IETF protocol assignments (Teredo, ORCHID, benchmarking)
 	netip.MustParsePrefix("2001:db8::/32"),   // documentation
+	netip.MustParsePrefix("3fff::/20"),       // documentation (RFC 9637)
 	netip.MustParsePrefix("2002::/16"),       // 6to4 (can embed private IPv4)
 }
 
@@ -79,8 +81,10 @@ func (c *Client) dialPublic(base func(ctx context.Context, network, address stri
 			return nil, err
 		}
 		var errs []error
-		for _, ip := range addrs {
-			conn, dialErr := base(ctx, network, net.JoinHostPort(ip.String(), port))
+		for i, ip := range addrs {
+			attemptCtx, cancel := perAddressContext(ctx, len(addrs)-i)
+			conn, dialErr := base(attemptCtx, network, net.JoinHostPort(ip.String(), port))
+			cancel()
 			if dialErr == nil {
 				return conn, nil
 			}
@@ -88,6 +92,25 @@ func (c *Client) dialPublic(base func(ctx context.Context, network, address stri
 		}
 		return nil, errors.Join(errs...)
 	}
+}
+
+// minPerAddressDial is the least time one address gets, as in net.Dialer.
+const minPerAddressDial = 2 * time.Second
+
+// perAddressContext gives each remaining address an equal share of what is
+// left of ctx's deadline, so one address that drops packets cannot use up the
+// whole budget before a healthy one is tried (net.Dialer does the same when it
+// is given a hostname; dialing validated literals one by one must keep that).
+func perAddressContext(ctx context.Context, remaining int) (context.Context, context.CancelFunc) {
+	deadline, ok := ctx.Deadline()
+	if !ok || remaining <= 1 {
+		return context.WithCancel(ctx)
+	}
+	share := time.Until(deadline) / time.Duration(remaining)
+	if share < minPerAddressDial {
+		share = minPerAddressDial
+	}
+	return context.WithTimeout(ctx, share)
 }
 
 func (c *Client) resolvePublic(ctx context.Context, host string) ([]netip.Addr, error) {
