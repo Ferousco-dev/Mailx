@@ -1,6 +1,7 @@
 package database
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -73,34 +74,93 @@ func (db *DB) SetPendingMFA(ctx context.Context, humanID string, ciphertext, non
 	return normalizeErr(tx.Commit(ctx))
 }
 
-// ActivateMFA promotes the pending secret to active and enables MFA, recording
-// step as the last used TOTP step (the confirming code cannot be replayed).
-// The pending ciphertext is matched so a concurrent re-enroll cannot activate a
-// secret the caller did not verify. Returns ErrMFAConsumed otherwise.
-func (db *DB) ActivateMFA(ctx context.Context, humanID string, pendingCiphertext []byte, step int64) error {
-	tag, err := db.pool.Exec(ctx, `
+// ActivateMFA promotes the pending secret to active, records step as the last
+// used TOTP step, and revokes every other active session for the human in one
+// transaction (keeping keepSessionID alive when non-empty). Locking the human
+// row FOR UPDATE serializes against concurrent refresh rotations.
+func (db *DB) ActivateMFA(ctx context.Context, humanID string, pendingCiphertext []byte, step int64, keepSessionID string, now time.Time) error {
+	tx, err := db.pool.Begin(ctx)
+	if err != nil {
+		return normalizeErr(err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+
+	if _, err := tx.Exec(ctx, `SELECT 1 FROM humans WHERE id = $1 FOR UPDATE`, humanID); err != nil {
+		return normalizeErr(err)
+	}
+	tag, err := tx.Exec(ctx, `
 		UPDATE humans SET mfa_enabled = true,
 			mfa_secret_ciphertext = mfa_pending_secret_ciphertext, mfa_secret_nonce = mfa_pending_secret_nonce,
 			mfa_pending_secret_ciphertext = NULL, mfa_pending_secret_nonce = NULL,
-			mfa_last_used_step = $3, updated_at = now()
-		WHERE id = $1 AND NOT mfa_enabled AND mfa_pending_secret_ciphertext = $2`, humanID, pendingCiphertext, step)
+			mfa_last_used_step = $3, updated_at = $4
+		WHERE id = $1 AND NOT mfa_enabled AND mfa_pending_secret_ciphertext = $2`, humanID, pendingCiphertext, step, now)
 	if err != nil {
 		return normalizeErr(err)
 	}
 	if tag.RowsAffected() == 0 {
 		return ErrMFAConsumed
 	}
-	return nil
+	if keepSessionID == "" {
+		if _, err := tx.Exec(ctx, `UPDATE refresh_tokens SET revoked_at = $2 WHERE human_id = $1 AND revoked_at IS NULL`, humanID, now); err != nil {
+			return normalizeErr(err)
+		}
+	} else {
+		// Delete (not revoke) the other live tokens: a revoked token presented
+		// later reads as reuse, and Refresh answers reuse by revoking every
+		// session, which would sign out the session that just turned MFA on.
+		// A deleted token is simply unknown. Old, already-rotated tokens stay
+		// revoked, so replaying one is still caught as reuse.
+		if _, err := tx.Exec(ctx, `DELETE FROM refresh_tokens WHERE human_id = $1 AND id <> $2 AND revoked_at IS NULL`, humanID, keepSessionID); err != nil {
+			return normalizeErr(err)
+		}
+	}
+	return normalizeErr(tx.Commit(ctx))
 }
 
-// DisableMFA clears all MFA state for a human: secrets, backup codes, and
-// outstanding challenges.
-func (db *DB) DisableMFA(ctx context.Context, humanID string) error {
+// DisableMFA atomically verifies the supplied second factor (either a strictly
+// newer totpStep or an unused backupCodeHash) when MFA is enabled, then clears
+// all MFA state for the human: secrets, backup codes, and outstanding
+// challenges. Returns ErrMFAConsumed if the factor fails its guard.
+//
+// verifiedSecret is the secret ciphertext the TOTP code was checked against.
+// It must still be the active secret under the row lock, so a code for an old
+// secret cannot clear one enrolled since it was read.
+func (db *DB) DisableMFA(ctx context.Context, humanID string, totpStep *int64, verifiedSecret []byte, backupCodeHash string) error {
 	tx, err := db.pool.Begin(ctx)
 	if err != nil {
 		return normalizeErr(err)
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
+
+	var enabled bool
+	var lastStep *int64
+	var activeSecret []byte
+	if err := tx.QueryRow(ctx, `SELECT mfa_enabled, mfa_last_used_step, mfa_secret_ciphertext FROM humans WHERE id = $1 FOR UPDATE`, humanID).Scan(&enabled, &lastStep, &activeSecret); err != nil {
+		return normalizeErr(err)
+	}
+	if enabled {
+		switch {
+		case totpStep != nil:
+			if len(verifiedSecret) == 0 || !bytes.Equal(activeSecret, verifiedSecret) {
+				return ErrMFAConsumed
+			}
+			if lastStep != nil && *lastStep >= *totpStep {
+				return ErrMFAConsumed
+			}
+		case backupCodeHash != "":
+			tag, err := tx.Exec(ctx, `
+				UPDATE mfa_backup_codes SET used_at = now()
+				WHERE human_id = $1 AND code_hash = $2 AND used_at IS NULL`, humanID, backupCodeHash)
+			if err != nil {
+				return normalizeErr(err)
+			}
+			if tag.RowsAffected() == 0 {
+				return ErrMFAConsumed
+			}
+		default:
+			return ErrMFAConsumed
+		}
+	}
 	stmts := []string{
 		`UPDATE humans SET mfa_enabled = false, mfa_secret_ciphertext = NULL, mfa_secret_nonce = NULL,
 			mfa_pending_secret_ciphertext = NULL, mfa_pending_secret_nonce = NULL, mfa_last_used_step = NULL, updated_at = now()

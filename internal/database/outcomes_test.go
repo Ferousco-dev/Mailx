@@ -276,3 +276,100 @@ func TestPersistDeliveryOutcomeConcurrentDuplicateIsSingleTruth(t *testing.T) {
 		t.Fatalf("concurrent persistence duplicated or crossed tenant truth: state=%+v events=%+v", state, events)
 	}
 }
+
+// TestPersistDeliveryOutcomeReplayDoesNotRegressDeliveredStatus proves C3:
+// replaying an earlier retryable attempt after a later attempt committed a
+// terminal status must never overwrite messages.status from delivered back to
+// retrying.
+func TestPersistDeliveryOutcomeReplayDoesNotRegressDeliveredStatus(t *testing.T) {
+	db := newTestDB(t)
+	ctx := context.Background()
+	tenant := newTestTenant(t, db)
+	msg, err := db.InsertMessage(ctx, sampleNewMessage(t, tenant.ID))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	attempt1 := sampleAttempt(msg.ID, 1, DecisionRetry)
+	if err := db.PersistDeliveryOutcome(ctx, attempt1, false, nil); err != nil {
+		t.Fatalf("persist attempt 1: %v", err)
+	}
+
+	attempt2 := sampleAttempt(msg.ID, 2, DecisionTerminalSuccess)
+	attempt2.Accepted = true
+	attempt2.Kind = "accepted"
+	attempt2.FinalCode = 250
+	if err := db.PersistDeliveryOutcome(ctx, attempt2, false, nil); err != nil {
+		t.Fatalf("persist attempt 2: %v", err)
+	}
+
+	// Replay attempt 1 after attempt 2 already marked the message delivered.
+	if err := db.PersistDeliveryOutcome(ctx, attempt1, false, nil); err != nil {
+		t.Fatalf("replay attempt 1: %v", err)
+	}
+
+	state, err := db.LoadDeliveryState(ctx, msg.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if state.Status != StatusDelivered || !state.Terminal() {
+		t.Fatalf("delivered status regressed after attempt 1 replay: status=%q terminal=%v", state.Status, state.Terminal())
+	}
+}
+
+// TestPersistDeliveryOutcomeConcurrentReplayWithTerminalCommit proves C3 under
+// concurrency: many goroutines racing to replay attempt 1 while attempt 2
+// commits terminal delivery always leave the message delivered and terminal.
+func TestPersistDeliveryOutcomeConcurrentReplayWithTerminalCommit(t *testing.T) {
+	db := newTestDB(t)
+	ctx := context.Background()
+	tenant := newTestTenant(t, db)
+	msg, err := db.InsertMessage(ctx, sampleNewMessage(t, tenant.ID))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	attempt1 := sampleAttempt(msg.ID, 1, DecisionRetry)
+	if err := db.PersistDeliveryOutcome(ctx, attempt1, false, nil); err != nil {
+		t.Fatal(err)
+	}
+	attempt2 := sampleAttempt(msg.ID, 2, DecisionTerminalSuccess)
+	attempt2.Accepted = true
+	attempt2.Kind = "accepted"
+	attempt2.FinalCode = 250
+
+	const replayers = 16
+	start := make(chan struct{})
+	errs := make(chan error, replayers+1)
+	var wg sync.WaitGroup
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		<-start
+		errs <- db.PersistDeliveryOutcome(ctx, attempt2, false, nil)
+	}()
+	for range replayers {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			<-start
+			errs <- db.PersistDeliveryOutcome(ctx, attempt1, false, nil)
+		}()
+	}
+	close(start)
+	wg.Wait()
+	close(errs)
+
+	for err := range errs {
+		if err != nil {
+			t.Fatalf("concurrent persist failed: %v", err)
+		}
+	}
+	state, err := db.LoadDeliveryState(ctx, msg.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if state.Status != StatusDelivered || !state.Terminal() {
+		t.Fatalf("final status after concurrent replay = %q (terminal=%v), want delivered/true", state.Status, state.Terminal())
+	}
+}

@@ -85,6 +85,8 @@ func replyError(stage Stage, code int, enhanced, msg string) *DeliveryError {
 }
 
 // deliveryErrorFromRead wraps a transport read/write failure with its stage.
+// Transport I/O errors (EOF, ECONNRESET, read/write timeouts) are not remote
+// 5xx verdicts and must be treated as temporary (RFC 5321 §4.5.4.1).
 func deliveryErrorFromRead(stage Stage, err error) *DeliveryError {
-	return &DeliveryError{Stage: stage, Err: err}
+	return &DeliveryError{Stage: stage, Temporary: true, Err: err}
 }

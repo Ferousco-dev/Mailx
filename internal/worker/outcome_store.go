@@ -13,6 +13,11 @@ import (
 // but SMTP must not be attempted again.
 var ErrOutcomeAlreadyTerminal = errors.New("worker: delivery outcome already terminal")
 
+// ErrOutcomeConflict tells the worker that another process already persisted a
+// different outcome for the same attempt number. Retrying the identical Persist
+// call cannot succeed; the worker stops looping and yields the claim.
+var ErrOutcomeConflict = errors.New("worker: delivery outcome conflicts with durable attempt")
+
 // DurableDeliveryState is loaded before SMTP so a reclaimed queue job cannot
 // knowingly retransmit a message whose terminal outcome is already durable.
 type DurableDeliveryState struct {

@@ -50,6 +50,7 @@ func ParseMessage(raw string) (Message, error) {
 		To:                      to,
 		Cc:                      cc,
 		Bcc:                     bcc,
+		ReplyTo:                 first(values["reply-to"]),
 		Subject:                 first(values["subject"]),
 		Date:                    first(values["date"]),
 		MessageID:               first(values["message-id"]),
@@ -325,9 +326,30 @@ func parseAddressList(values []string) ([]string, error) {
 			result = append(result, address.Address)
 			continue
 		}
+		if needsAddressQuoting(address.Name) {
+			result = append(result, address.String())
+			continue
+		}
 		result = append(result, address.Name+" <"+address.Address+">")
 	}
 	return result, nil
+}
+
+// needsAddressQuoting reports whether a display name contains RFC 5322
+// specials, quotes, control chars, or non-ASCII bytes that must be quoted or
+// RFC 2047-encoded so re-parsing the formatted address preserves it intact.
+func needsAddressQuoting(name string) bool {
+	for i := 0; i < len(name); i++ {
+		c := name[i]
+		if c < 0x20 || c > 0x7e {
+			return true
+		}
+		switch c {
+		case '(', ')', '<', '>', '[', ']', ':', ';', '@', '\\', ',', '.', '"':
+			return true
+		}
+	}
+	return false
 }
 
 func first(values []string) string {

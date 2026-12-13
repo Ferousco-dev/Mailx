@@ -175,7 +175,7 @@ func (s *fakeOutcomeStore) Persist(ctx context.Context, messageID string, attemp
 	} else {
 		delete(s.next, messageID)
 	}
-	if attempt.Decision != retry.Retry {
+	if attempt.Decision != retry.Retry || outcome.Status == retry.StatusExhausted {
 		s.terminal[messageID] = true
 	}
 	return nil
@@ -482,8 +482,10 @@ func TestSingleWorkerExhaustionAcksNoThirdAttempt(t *testing.T) {
 	if err := q2.Enqueue(context.Background(), queue.Job{ID: "j1", MessageID: "m1", AvailableAt: sched1.NextRetryAt}); err != nil {
 		t.Fatal(err)
 	}
-	p2 := mustPool(t, q2, l, c, Config{Workers: 1}, WithClock(func() time.Time { return sched1.NextRetryAt }))
-	p2.states = p.states // simulate "same process, job re-claimed" by sharing state store
+	p2, err := NewPool(q2, l, c, p.outcomes, Config{Workers: 1}, WithClock(func() time.Time { return sched1.NextRetryAt }))
+	if err != nil {
+		t.Fatal(err)
+	}
 
 	// c is shared with p's earlier attempt, so wait for the CUMULATIVE
 	// total to reach 2, not for "1 more" (which would already be true).
@@ -543,21 +545,22 @@ func TestRetryStatePersistsAcrossClaimReleaseClaim(t *testing.T) {
 	if err := q.Enqueue(context.Background(), queue.Job{ID: "j1", MessageID: "m1"}); err != nil {
 		t.Fatal(err)
 	}
-	if p.states.len() != 0 {
-		t.Fatalf("state store must start empty, got %d", p.states.len())
+	durable, err := p.outcomes.Load(context.Background(), "m1")
+	if err != nil || durable.RetryState.Count() != 0 {
+		t.Fatalf("durable state must start empty, got %+v %v", durable, err)
 	}
 
 	runPoolForAttempts(t, p, q, 1, 2*time.Second)
 
-	if p.states.len() != 1 {
-		t.Fatalf("retry state must be RETAINED after a temporary failure (not deleted), got %d entries", p.states.len())
+	durable, err = p.outcomes.Load(context.Background(), "m1")
+	if err != nil {
+		t.Fatal(err)
 	}
-	state := p.states.get("j1")
-	if state.Count() != 1 {
-		t.Fatalf("expected 1 recorded delivery operation after first claim, got %d", state.Count())
+	if durable.RetryState.Count() != 1 || durable.Terminal {
+		t.Fatalf("expected 1 durable non-terminal delivery operation after first claim, got count=%d terminal=%v", durable.RetryState.Count(), durable.Terminal)
 	}
 
-	// Second claim cycle: must reuse the SAME state (same pool instance).
+	// Second claim cycle: reloads durable history from OutcomeStore.
 	q2 := mustQ(t, 4, queue.WithClock(func() time.Time { return sched1.NextRetryAt }))
 	if err := q2.Enqueue(context.Background(), queue.Job{ID: "j1", MessageID: "m1", AvailableAt: sched1.NextRetryAt}); err != nil {
 		t.Fatal(err)
@@ -569,8 +572,9 @@ func TestRetryStatePersistsAcrossClaimReleaseClaim(t *testing.T) {
 	if c.totalAttempts() != 2 {
 		t.Fatalf("expected exactly 2 attempts using persisted history, got %d", c.totalAttempts())
 	}
-	if p.states.len() != 0 {
-		t.Fatalf("state must be forgotten after the job reaches a terminal outcome, got %d", p.states.len())
+	durable, err = p.outcomes.Load(context.Background(), "m1")
+	if err != nil || !durable.Terminal || durable.RetryState.Count() != 2 {
+		t.Fatalf("expected durable terminal state with 2 attempts, got terminal=%v count=%d err=%v", durable.Terminal, durable.RetryState.Count(), err)
 	}
 }
 

@@ -18,6 +18,7 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"net/netip"
 	"strings"
 	"time"
 
@@ -63,8 +64,9 @@ type DeliveryResult struct {
 // Client delivers one message per Send call over a fresh TCP connection.
 // A zero Client is not usable; construct with NewClient.
 type Client struct {
-	config ClientConfig
-	dialer func(ctx context.Context, network, address string) (net.Conn, error)
+	config   ClientConfig
+	dialer   func(ctx context.Context, network, address string) (net.Conn, error)
+	lookupIP func(ctx context.Context, host string) ([]netip.Addr, error)
 }
 
 // NewClient validates config and returns a ready client.
@@ -82,10 +84,15 @@ func NewClient(config ClientConfig) (*Client, error) {
 		// "bind: cannot assign requested address" — never silently ignored.
 		dialer.LocalAddr = &net.TCPAddr{IP: normalized.SourceIP}
 	}
-	return &Client{
-		config: normalized,
-		dialer: dialer.DialContext,
-	}, nil
+	client := &Client{
+		config:   normalized,
+		dialer:   dialer.DialContext,
+		lookupIP: defaultLookupIP,
+	}
+	if !normalized.AllowPrivate {
+		client.dialer = client.dialPublic(dialer.DialContext)
+	}
+	return client, nil
 }
 
 // Send performs one outbound SMTP transaction. It is safe for concurrent use.
@@ -247,7 +254,7 @@ func (s *clientSession) run(ctx context.Context, req DeliveryRequest) (DeliveryR
 
 	// 6) Serialize + dot-stuff + terminate (see client_data.go).
 	if err := s.write(serializeForDATA(req.Raw)); err != nil {
-		return DeliveryResult{}, &DeliveryError{Stage: StageMessage, Err: err}
+		return DeliveryResult{}, &DeliveryError{Stage: StageMessage, Temporary: true, Err: err}
 	}
 
 	// 7) Final DATA response — the only signal of acceptance.

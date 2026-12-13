@@ -74,9 +74,9 @@ func decideFallback(err error) fallbackDecision {
 		// unusable, and the next MX may be a different implementation.
 		return tryNext
 	case smtp.StageMailFrom, smtp.StageRcptTo, smtp.StageData, smtp.StageMessage, smtp.StageDataResponse:
-		// The remote SMTP server engaged in the transaction and answered.
-		// Its answer is authoritative for this domain.
-		if te.Temporary {
+		// Only a remote 5xx reply (Code != 0 and !Temporary) is a permanent
+		// verdict; transport I/O errors (Code == 0) and 4xx replies are temporary.
+		if te.Temporary || te.Code == 0 {
 			return stopTemporary
 		}
 		return stopPermanent

@@ -91,14 +91,25 @@ func (p URLPolicy) resolveAndValidate(ctx context.Context, host string) ([]netip
 }
 
 func (p URLPolicy) allowed(ip netip.Addr) bool {
-	if !ip.IsValid() || ip.IsUnspecified() || ip.IsMulticast() {
+	if !ip.IsValid() || ip.Zone() != "" || ip.IsUnspecified() || ip.IsMulticast() {
 		return false
 	}
 	if p.AllowPrivate {
 		return true
 	}
-	if !ip.IsGlobalUnicast() || ip.IsPrivate() || ip.IsLoopback() || ip.IsLinkLocalUnicast() {
+	if !ip.IsGlobalUnicast() || ip.IsPrivate() || ip.IsLoopback() || ip.IsLinkLocalUnicast() || ip.IsLinkLocalMulticast() || ip.IsInterfaceLocalMulticast() {
 		return false
+	}
+	if ip.Is6() {
+		if !ipv6GlobalUnicast.Contains(ip) {
+			return false
+		}
+		for _, prefix := range prohibitedIPv6Prefixes {
+			if prefix.Contains(ip) {
+				return false
+			}
+		}
+		return true
 	}
 	for _, prefix := range prohibitedPrefixes {
 		if prefix.Contains(ip) {
@@ -108,17 +119,30 @@ func (p URLPolicy) allowed(ip netip.Addr) bool {
 	return true
 }
 
-var prohibitedPrefixes = []netip.Prefix{
-	netip.MustParsePrefix("0.0.0.0/8"),
-	netip.MustParsePrefix("100.64.0.0/10"),
-	netip.MustParsePrefix("192.0.0.0/24"),
-	netip.MustParsePrefix("192.0.2.0/24"),
-	netip.MustParsePrefix("198.18.0.0/15"),
-	netip.MustParsePrefix("198.51.100.0/24"),
-	netip.MustParsePrefix("203.0.113.0/24"),
-	netip.MustParsePrefix("240.0.0.0/4"),
-	netip.MustParsePrefix("2001:db8::/32"),
-}
+var (
+	ipv6GlobalUnicast = netip.MustParsePrefix("2000::/3")
+	// Special-purpose allocations inside 2000::/3 (IETF protocol assignments
+	// including Teredo 2001::/32, documentation, and 6to4). Non-2000::/3
+	// ranges such as NAT64 (64:ff9b::/96, 64:ff9b:1::/48), IPv4-compatible
+	// (::/96), IPv4-translated (::ffff:0:0:0/96), deprecated site-local
+	// (fec0::/10), discard (100::/64), and ULA (fc00::/7) are already
+	// excluded by ipv6GlobalUnicast.
+	prohibitedIPv6Prefixes = []netip.Prefix{
+		netip.MustParsePrefix("2001::/23"),
+		netip.MustParsePrefix("2001:db8::/32"),
+		netip.MustParsePrefix("2002::/16"),
+	}
+	prohibitedPrefixes = []netip.Prefix{
+		netip.MustParsePrefix("0.0.0.0/8"),
+		netip.MustParsePrefix("100.64.0.0/10"),
+		netip.MustParsePrefix("192.0.0.0/24"),
+		netip.MustParsePrefix("192.0.2.0/24"),
+		netip.MustParsePrefix("198.18.0.0/15"),
+		netip.MustParsePrefix("198.51.100.0/24"),
+		netip.MustParsePrefix("203.0.113.0/24"),
+		netip.MustParsePrefix("240.0.0.0/4"),
+	}
+)
 
 // DialContext repeats DNS/IP policy at connection time and dials the exact
 // validated answer, closing the creation-time DNS-rebinding gap.

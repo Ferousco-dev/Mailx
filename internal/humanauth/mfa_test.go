@@ -108,11 +108,33 @@ func TestMFAFullFlow(t *testing.T) {
 	if _, err := svc.Login(ctx, "ada@example.com", "Password123!"); err != nil {
 		t.Fatalf("login before confirm: %v", err)
 	}
-	if err := svc.ConfirmMFA(ctx, id, "000000"); !errors.Is(err, ErrMFACodeInvalid) && codeAt(t, enr.Secret, *f.clock) != "000000" {
+	if err := svc.ConfirmMFA(ctx, id, "", "000000"); !errors.Is(err, ErrMFACodeInvalid) && codeAt(t, enr.Secret, *f.clock) != "000000" {
 		t.Fatalf("wrong confirm code: %v", err)
 	}
-	if err := svc.ConfirmMFA(ctx, id, codeAt(t, enr.Secret, *f.clock)); err != nil {
+	// Pre-MFA sessions (other than keepSessionID) must be revoked on ConfirmMFA.
+	keepClaims, err := svc.VerifyAccessToken(ctx, sess.AccessToken)
+	if err != nil {
+		t.Fatal(err)
+	}
+	preMFASess, err := svc.Login(ctx, "ada@example.com", "Password123!")
+	if err != nil {
+		t.Fatalf("pre-mfa second login: %v", err)
+	}
+	if err := svc.ConfirmMFA(ctx, id, keepClaims.SessionID, codeAt(t, enr.Secret, *f.clock)); err != nil {
 		t.Fatalf("confirm: %v", err)
+	}
+	if _, err := svc.VerifyAccessToken(ctx, sess.AccessToken); err != nil {
+		t.Fatalf("confirming session should stay live: %v", err)
+	}
+	if _, err := svc.VerifyAccessToken(ctx, preMFASess.AccessToken); !errors.Is(err, ErrInvalidToken) {
+		t.Fatalf("pre-MFA session access token survived ConfirmMFA: err=%v", err)
+	}
+	if _, err := svc.Refresh(ctx, preMFASess.RefreshToken); !errors.Is(err, ErrRefreshTokenInvalid) {
+		t.Fatalf("pre-MFA refresh token survived ConfirmMFA: err=%v", err)
+	}
+	// That other device refreshing must not sign out the confirming session.
+	if _, err := svc.Refresh(ctx, sess.RefreshToken); err != nil {
+		t.Fatalf("confirming session was signed out after another device refreshed: %v", err)
 	}
 	if _, err := svc.EnrollMFA(ctx, id); !errors.Is(err, ErrMFAAlreadyEnabled) {
 		t.Fatalf("re-enroll while enabled: %v", err)
@@ -173,11 +195,28 @@ func TestMFAFullFlow(t *testing.T) {
 		t.Fatalf("expired challenge: %v", err)
 	}
 
-	// Disable requires the password.
-	if err := svc.DisableMFA(ctx, id, "wrong-password"); !errors.Is(err, ErrInvalidCredentials) {
+	// Disable requires BOTH the password AND a valid TOTP or backup code.
+	f.advance(31 * time.Second)
+	disableTOTP := codeAt(t, enr.Secret, *f.clock)
+	if err := svc.DisableMFA(ctx, id, "wrong-password", disableTOTP); !errors.Is(err, ErrInvalidCredentials) {
 		t.Fatalf("disable wrong password: %v", err)
 	}
-	if err := svc.DisableMFA(ctx, id, "Password123!"); err != nil {
+	if err := svc.DisableMFA(ctx, id, "Password123!", ""); !errors.Is(err, ErrMFACodeInvalid) {
+		t.Fatalf("disable missing code: got %v want ErrMFACodeInvalid", err)
+	}
+	wrongCode := "000000"
+	if disableTOTP == wrongCode {
+		wrongCode = "111111"
+	}
+	if err := svc.DisableMFA(ctx, id, "Password123!", wrongCode); !errors.Is(err, ErrMFACodeInvalid) {
+		t.Fatalf("disable wrong code: got %v want ErrMFACodeInvalid", err)
+	}
+	// Used backup code must be rejected.
+	if err := svc.DisableMFA(ctx, id, "Password123!", enr.BackupCodes[0]); !errors.Is(err, ErrMFACodeInvalid) {
+		t.Fatalf("disable reused backup code: got %v want ErrMFACodeInvalid", err)
+	}
+	// Valid TOTP code disables MFA.
+	if err := svc.DisableMFA(ctx, id, "Password123!", disableTOTP); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := svc.Login(ctx, "ada@example.com", "Password123!"); err != nil {

@@ -38,6 +38,23 @@ func TestURLPolicyRejectsSSRFAndMalformedDestinations(t *testing.T) {
 		"https://169.254.169.254/latest/meta-data", "https://[::1]", "https://[fc00::1]",
 		"https://[fe80::1]", "https://localhost", "https://private.example", "https://mixed.example",
 		"https://public.example:99999", "https://public.example\n.internal",
+		// H7: IPv6 translation/special prefixes and zone IDs must be rejected.
+		"https://[64:ff9b::169.254.169.254]/latest/meta-data",
+		"https://[64:ff9b:1::10.0.0.1]/hook",
+		"https://[::127.0.0.1]/hook",
+		"https://[::ffff:0:127.0.0.1]/hook",
+		"https://[2002:7f00:1::]/hook",
+		"https://[2001:0::1]/hook",
+		"https://[fec0::1]/hook",
+		"https://[100::1]/hook",
+		"https://[2606:4700:4700::1111%25eth0]/hook",
+	}
+	// Also test zoned IPv6 returned by DNS directly via allowed().
+	if policy.allowed(netip.MustParseAddr("2606:4700:4700::1111%eth0")) {
+		t.Fatal("zoned IPv6 address must be rejected")
+	}
+	if !policy.allowed(netip.MustParseAddr("2606:4700:4700::1111")) {
+		t.Fatal("public global unicast IPv6 must be allowed")
 	}
 	for _, raw := range bad {
 		t.Run(raw, func(t *testing.T) {

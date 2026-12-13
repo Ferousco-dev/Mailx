@@ -1,20 +1,32 @@
 package tracking
 
-import "testing"
+import (
+	"testing"
+	"time"
+)
 
 func TestSignVerifyRoundTrip(t *testing.T) {
 	secret := []byte("s3cret")
-	p := Payload{TenantID: "t1", MessageID: "m1", Recipient: "a@example.com", URL: "https://example.com/x"}
+	now := time.Now().UTC().Truncate(time.Second)
+	p := Payload{Kind: KindClick, TenantID: "t1", MessageID: "m1", Recipient: "a@example.com", URL: "https://example.com/x", ExpiresAt: now.Add(time.Hour).Unix()}
 	tok, err := Sign(secret, p)
 	if err != nil {
 		t.Fatal(err)
 	}
-	got, err := Verify(secret, tok)
+	got, err := VerifyAt(secret, tok, KindClick, now)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if got != p {
 		t.Fatalf("got %+v want %+v", got, p)
+	}
+	// Click token must be rejected as an open token.
+	if _, err := VerifyAt(secret, tok, KindOpen, now); err == nil {
+		t.Fatal("click token accepted on open kind")
+	}
+	// Expired token must be rejected.
+	if _, err := VerifyAt(secret, tok, KindClick, now.Add(2*time.Hour)); err == nil {
+		t.Fatal("expired token accepted")
 	}
 }
 
