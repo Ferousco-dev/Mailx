@@ -372,6 +372,13 @@ func (h *EmailHandler) resolveIdempotency(ctx context.Context, tenantID, idemKey
 		if perr != nil {
 			return Email{}, true, time.Time{}, perr
 		}
+		// Re-verify fingerprint after polling: the original holder may have
+		// failed admission and released the key, allowing another payload to
+		// claim and complete it in the meantime (H9).
+		if claim.Fingerprint != fingerprint {
+			return Email{}, true, time.Time{}, httpx.NewError(httpx.ErrConflictType, "idempotency_key_conflict",
+				"this Idempotency-Key was already used with a different request")
+		}
 	}
 
 	// claim.Status == completed here (poll only returns on completion or
@@ -431,6 +438,10 @@ func (h *EmailHandler) pollIdempotencyCompletion(ctx context.Context, tenantID, 
 		case <-ticker.C:
 			claim, err := h.DB.GetIdempotencyKey(ctx, tenantID, idempotency.OperationEmailsCreate, idemKey)
 			if err != nil {
+				if errors.Is(err, database.ErrNotFound) {
+					return database.IdempotencyRecord{}, httpx.NewError(httpx.ErrTemporarilyUnavailable, "idempotency_in_progress",
+						"the prior request with this Idempotency-Key did not complete; retry shortly")
+				}
 				return database.IdempotencyRecord{}, httpx.NewError(httpx.ErrInternal, "internal_error", "failed to check idempotency key status")
 			}
 			if claim.Status == database.IdempotencyCompleted {

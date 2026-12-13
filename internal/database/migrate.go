@@ -9,7 +9,14 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"time"
+
+	"github.com/jackc/pgx/v5/pgxpool"
 )
+
+// migrationAdvisoryLockKey is a fixed int64 key ("mailxmig") used with
+// pg_advisory_lock to serialize concurrent multi-node migrations (H20).
+const migrationAdvisoryLockKey int64 = 0x6d61696c786d6967
 
 //go:embed migrations/*.sql
 var migrationFS embed.FS
@@ -80,29 +87,52 @@ CREATE TABLE IF NOT EXISTS schema_migrations (
     applied_at  TIMESTAMPTZ NOT NULL DEFAULT now()
 );`
 
+// withMigrationLock acquires a session-level PostgreSQL advisory lock on one
+// dedicated pooled connection so simultaneous multi-replica startups serialize
+// cleanly instead of racing on DDL or schema_migrations_pkey.
+func (db *DB) withMigrationLock(ctx context.Context, fn func(conn *pgxpool.Conn) error) error {
+	conn, err := db.pool.Acquire(ctx)
+	if err != nil {
+		return fmt.Errorf("database: acquire migration connection: %w", err)
+	}
+	defer conn.Release()
+
+	if _, err := conn.Exec(ctx, `SELECT pg_advisory_lock($1)`, migrationAdvisoryLockKey); err != nil {
+		return fmt.Errorf("database: acquire migration advisory lock: %w", err)
+	}
+	defer func() {
+		unlockCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		_, _ = conn.Exec(unlockCtx, `SELECT pg_advisory_unlock($1)`, migrationAdvisoryLockKey)
+	}()
+	return fn(conn)
+}
+
 // Migrate applies every unapplied migration in order, each in its own
-// transaction. Idempotent; safe to call on every startup.
+// transaction. Idempotent; safe to call concurrently on multi-node startup.
 func (db *DB) Migrate(ctx context.Context) error {
 	migrations, err := loadMigrations()
 	if err != nil {
 		return err
 	}
-	if _, err := db.pool.Exec(ctx, schemaMigrationsDDL); err != nil {
-		return fmt.Errorf("database: ensure schema_migrations: %w", err)
-	}
-	applied, err := db.appliedVersions(ctx)
-	if err != nil {
-		return err
-	}
-	for _, m := range migrations {
-		if applied[m.version] {
-			continue
+	return db.withMigrationLock(ctx, func(conn *pgxpool.Conn) error {
+		if _, err := conn.Exec(ctx, schemaMigrationsDDL); err != nil {
+			return fmt.Errorf("database: ensure schema_migrations: %w", err)
 		}
-		if err := db.applyOne(ctx, m, m.up, "up"); err != nil {
+		applied, err := appliedVersionsConn(ctx, conn)
+		if err != nil {
 			return err
 		}
-	}
-	return nil
+		for _, m := range migrations {
+			if applied[m.version] {
+				continue
+			}
+			if err := applyOneConn(ctx, conn, m, m.up, "up"); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
 }
 
 // MigrateDownOne reverts the single most-recently-applied migration.
@@ -115,28 +145,39 @@ func (db *DB) MigrateDownOne(ctx context.Context) error {
 	for _, m := range migrations {
 		byVersion[m.version] = m
 	}
-	applied, err := db.appliedVersions(ctx)
-	if err != nil {
-		return err
-	}
-	latest := -1
-	for v := range applied {
-		if v > latest {
-			latest = v
+	return db.withMigrationLock(ctx, func(conn *pgxpool.Conn) error {
+		applied, err := appliedVersionsConn(ctx, conn)
+		if err != nil {
+			return err
 		}
-	}
-	if latest == -1 {
-		return nil // nothing applied; safe no-op
-	}
-	m, ok := byVersion[latest]
-	if !ok {
-		return fmt.Errorf("database: applied migration version %d has no corresponding embedded migration", latest)
-	}
-	return db.applyOne(ctx, m, m.down, "down")
+		latest := -1
+		for v := range applied {
+			if v > latest {
+				latest = v
+			}
+		}
+		if latest == -1 {
+			return nil // nothing applied; safe no-op
+		}
+		m, ok := byVersion[latest]
+		if !ok {
+			return fmt.Errorf("database: applied migration version %d has no corresponding embedded migration", latest)
+		}
+		return applyOneConn(ctx, conn, m, m.down, "down")
+	})
 }
 
 func (db *DB) appliedVersions(ctx context.Context) (map[int]bool, error) {
-	rows, err := db.pool.Query(ctx, `SELECT version FROM schema_migrations`)
+	conn, err := db.pool.Acquire(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("database: acquire connection: %w", err)
+	}
+	defer conn.Release()
+	return appliedVersionsConn(ctx, conn)
+}
+
+func appliedVersionsConn(ctx context.Context, conn *pgxpool.Conn) (map[int]bool, error) {
+	rows, err := conn.Query(ctx, `SELECT version FROM schema_migrations`)
 	if err != nil {
 		return nil, fmt.Errorf("database: query applied migrations: %w", err)
 	}
@@ -152,8 +193,8 @@ func (db *DB) appliedVersions(ctx context.Context) (map[int]bool, error) {
 	return applied, rows.Err()
 }
 
-func (db *DB) applyOne(ctx context.Context, m migration, sqlText string, direction string) error {
-	tx, err := db.pool.Begin(ctx)
+func applyOneConn(ctx context.Context, conn *pgxpool.Conn, m migration, sqlText string, direction string) error {
+	tx, err := conn.Begin(ctx)
 	if err != nil {
 		return fmt.Errorf("database: begin migration %06d (%s): %w", m.version, direction, err)
 	}

@@ -28,7 +28,10 @@ import (
 	"errors"
 	"fmt"
 	stdmail "net/mail"
+	"strings"
 	"time"
+
+	"github.com/jackc/pgx/v5"
 
 	"github.com/Ferousco-dev/mailx/internal/contact"
 )
@@ -127,25 +130,15 @@ type GDPRDeleteResult struct {
 	BroadcastRecipientsDeleted int
 }
 
-// DeleteSubjectData erases what ExportSubjectData would have reported -
-// see the package doc for exactly what is and is not in scope.
+// DeleteSubjectData erases what ExportSubjectData would have reported in ONE
+// transaction: deleting matching contacts (case-insensitively on both local
+// part and domain) FIRST so no concurrent SnapshotBroadcastBatch can copy them
+// into broadcast_recipients afterwards, then deleting broadcast_recipients and
+// recipients inside the same transaction (H17).
 func (db *DB) DeleteSubjectData(ctx context.Context, tenantID, email string) (GDPRDeleteResult, error) {
 	key, err := contact.Normalize(email)
 	if err != nil {
 		return GDPRDeleteResult{}, fmt.Errorf("database: %w", err)
-	}
-
-	recipients, err := db.findRecipientsByAddress(ctx, tenantID, key)
-	if err != nil {
-		return GDPRDeleteResult{}, err
-	}
-	broadcastSnapshots, err := db.findBroadcastSnapshotsByAddress(ctx, tenantID, key)
-	if err != nil {
-		return GDPRDeleteResult{}, err
-	}
-	broadcastRecipientIDs := make([]string, len(broadcastSnapshots))
-	for i, s := range broadcastSnapshots {
-		broadcastRecipientIDs[i] = s.ID
 	}
 
 	tx, err := db.pool.Begin(ctx)
@@ -155,21 +148,21 @@ func (db *DB) DeleteSubjectData(ctx context.Context, tenantID, email string) (GD
 	defer func() { _ = tx.Rollback(ctx) }()
 
 	var out GDPRDeleteResult
-	for _, r := range recipients {
-		if _, err := tx.Exec(ctx, `DELETE FROM recipients WHERE message_id = $1 AND address = $2`, r.MessageID, r.Address); err != nil {
-			return GDPRDeleteResult{}, fmt.Errorf("database: delete recipient row: %w", normalizeErr(err))
-		}
-		out.RecipientsDeleted++
+	tag, err := tx.Exec(ctx, `DELETE FROM contacts WHERE tenant_id = $1 AND LOWER(normalized_email) = LOWER($2)`, tenantID, key)
+	if err != nil {
+		return GDPRDeleteResult{}, fmt.Errorf("database: delete contact: %w", normalizeErr(err))
 	}
+	out.ContactDeleted = tag.RowsAffected() > 0
 
-	// broadcast_recipients keeps its own independent snapshot of a
-	// contact (email/name/attributes), NOT reachable via the contacts FK -
-	// see the package doc / DEC-209. Deleted outright (not scrubbed), same
-	// hard-delete policy already chosen for contacts/recipients above; this
-	// does reduce a broadcast's own historical sent-count analytics for an
-	// already-sent row, accepted as the simpler, more clearly-compliant
-	// tradeoff over keeping a scrubbed row around for counting purposes.
-	if len(broadcastRecipientIDs) > 0 {
+	broadcastSnapshots, err := findBroadcastSnapshotsByAddressTx(ctx, tx, tenantID, key)
+	if err != nil {
+		return GDPRDeleteResult{}, err
+	}
+	if len(broadcastSnapshots) > 0 {
+		broadcastRecipientIDs := make([]string, len(broadcastSnapshots))
+		for i, s := range broadcastSnapshots {
+			broadcastRecipientIDs[i] = s.ID
+		}
 		tag, err := tx.Exec(ctx, `DELETE FROM broadcast_recipients WHERE id = ANY($1)`, broadcastRecipientIDs)
 		if err != nil {
 			return GDPRDeleteResult{}, fmt.Errorf("database: delete broadcast_recipients row: %w", normalizeErr(err))
@@ -177,11 +170,16 @@ func (db *DB) DeleteSubjectData(ctx context.Context, tenantID, email string) (GD
 		out.BroadcastRecipientsDeleted = int(tag.RowsAffected())
 	}
 
-	tag, err := tx.Exec(ctx, `DELETE FROM contacts WHERE tenant_id = $1 AND normalized_email = $2`, tenantID, key)
+	recipients, err := findRecipientsByAddressTx(ctx, tx, tenantID, key)
 	if err != nil {
-		return GDPRDeleteResult{}, fmt.Errorf("database: delete contact: %w", normalizeErr(err))
+		return GDPRDeleteResult{}, err
 	}
-	out.ContactDeleted = tag.RowsAffected() > 0
+	for _, r := range recipients {
+		if _, err := tx.Exec(ctx, `DELETE FROM recipients WHERE message_id = $1 AND address = $2`, r.MessageID, r.Address); err != nil {
+			return GDPRDeleteResult{}, fmt.Errorf("database: delete recipient row: %w", normalizeErr(err))
+		}
+		out.RecipientsDeleted++
+	}
 
 	if err := tx.Commit(ctx); err != nil {
 		return GDPRDeleteResult{}, fmt.Errorf("database: commit gdpr delete: %w", normalizeErr(err))
@@ -191,25 +189,22 @@ func (db *DB) DeleteSubjectData(ctx context.Context, tenantID, email string) (GD
 
 func (db *DB) getContactByNormalizedEmail(ctx context.Context, tenantID, normalizedEmail string) (Contact, error) {
 	row := db.pool.QueryRow(ctx,
-		`SELECT `+contactColumns+` FROM contacts WHERE tenant_id = $1 AND normalized_email = $2`,
+		`SELECT `+contactColumns+` FROM contacts WHERE tenant_id = $1 AND LOWER(normalized_email) = LOWER($2) ORDER BY created_at LIMIT 1`,
 		tenantID, normalizedEmail,
 	)
 	return scanContact(row)
 }
 
-// findRecipientsByAddress scans this tenant's recipients (joined through
-// messages for tenant scoping) and keeps only rows whose address matches
-// normalizedEmail once decoded the same way - see the package/type docs
-// for why an exact-string match is not sufficient here.
-//
-// Known limitation (RSK-041): this is a full scan of the tenant's
-// recipients, decoded row-by-row in Go - acceptable for this operator-only
-// CLI path today, but could exceed the CLI's fixed context deadline on a
-// tenant with a very large recipient history. A real fix needs an indexed
-// normalized-address column populated at INSERT time (messages.go);
-// deferred as a separate, larger change.
+type gdprQuerier interface {
+	Query(ctx context.Context, sql string, args ...any) (pgx.Rows, error)
+}
+
 func (db *DB) findRecipientsByAddress(ctx context.Context, tenantID, normalizedEmail string) ([]GDPRRecipientRecord, error) {
-	rows, err := db.pool.Query(ctx, `
+	return findRecipientsByAddressTx(ctx, db.pool, tenantID, normalizedEmail)
+}
+
+func findRecipientsByAddressTx(ctx context.Context, q gdprQuerier, tenantID, normalizedEmail string) ([]GDPRRecipientRecord, error) {
+	rows, err := q.Query(ctx, `
 		SELECT r.message_id, r.address, r.status, r.created_at
 		FROM recipients r
 		JOIN messages m ON m.id = r.message_id
@@ -226,22 +221,19 @@ func (db *DB) findRecipientsByAddress(ctx context.Context, tenantID, normalizedE
 		if err := rows.Scan(&r.MessageID, &r.Address, &r.Status, &r.CreatedAt); err != nil {
 			return nil, err
 		}
-		if key, ok := decodeRecipientAddress(r.Address); ok && key == normalizedEmail {
+		if key, ok := decodeRecipientAddress(r.Address); ok && strings.EqualFold(key, normalizedEmail) {
 			out = append(out, r)
 		}
 	}
 	return out, rows.Err()
 }
 
-// findBroadcastSnapshotsByAddress scans this tenant's broadcast_recipients
-// (its email column is a plain address snapshot, not bracket/display-name
-// form like recipients.address, but still run through the same normalize
-// step for a correct case-insensitive match against key) and returns every
-// full row whose email matches - used by BOTH ExportSubjectData (must
-// report these, see GDPRBroadcastSnapshot's doc) and DeleteSubjectData
-// (deletes them by ID), one query instead of two divergent ones.
 func (db *DB) findBroadcastSnapshotsByAddress(ctx context.Context, tenantID, normalizedEmail string) ([]GDPRBroadcastSnapshot, error) {
-	rows, err := db.pool.Query(ctx, `
+	return findBroadcastSnapshotsByAddressTx(ctx, db.pool, tenantID, normalizedEmail)
+}
+
+func findBroadcastSnapshotsByAddressTx(ctx context.Context, q gdprQuerier, tenantID, normalizedEmail string) ([]GDPRBroadcastSnapshot, error) {
+	rows, err := q.Query(ctx, `
 		SELECT id, broadcast_id, email, name, attributes, status, created_at
 		FROM broadcast_recipients WHERE tenant_id = $1`,
 		tenantID,
@@ -258,7 +250,7 @@ func (db *DB) findBroadcastSnapshotsByAddress(ctx context.Context, tenantID, nor
 			return nil, err
 		}
 		key, err := contact.Normalize(s.Email)
-		if err != nil || key != normalizedEmail {
+		if err != nil || !strings.EqualFold(key, normalizedEmail) {
 			continue
 		}
 		if len(attrs) > 0 {

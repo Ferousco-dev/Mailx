@@ -326,23 +326,66 @@ func (db *DB) HasPendingBroadcastRecipients(ctx context.Context, broadcastID str
 	return false, fmt.Errorf("database: check pending broadcast recipients: %w", normalizeErr(err))
 }
 
-// TryCompleteBroadcast marks the broadcast completed when snapshotting has
-// finished AND no recipient remains pending. "Completed" means orchestration
-// is done — every recipient is either suppressed or handed to the existing
-// delivery pipeline — NEVER that mail reached an inbox (see design doc).
-func (db *DB) TryCompleteBroadcast(ctx context.Context, id string) (completed bool, err error) {
-	pending, err := db.HasPendingBroadcastRecipients(ctx, id)
-	if err != nil {
-		return false, err
+// ReleaseBroadcastRecipients clears claimed_at on unprocessed pending rows
+// after an early batch exit (rate limit, out of credit, transient error) so
+// they are immediately eligible on a later tick instead of waiting 5 minutes.
+func (db *DB) ReleaseBroadcastRecipients(ctx context.Context, ids []string) error {
+	if len(ids) == 0 {
+		return nil
 	}
-	if pending {
+	if _, err := db.pool.Exec(ctx, `
+		UPDATE broadcast_recipients
+		SET claimed_at = NULL
+		WHERE id = ANY($1) AND status = 'pending'`, ids); err != nil {
+		return fmt.Errorf("database: release broadcast recipients: %w", normalizeErr(err))
+	}
+	return nil
+}
+
+// TryCompleteBroadcast marks the broadcast completed when snapshotting has
+// finished AND no recipient remains pending, in ONE transaction locked on the
+// broadcast row FOR UPDATE so it strictly serializes with SnapshotBroadcastBatch
+// and can never complete while a final snapshot batch is committing (H1).
+func (db *DB) TryCompleteBroadcast(ctx context.Context, id string) (completed bool, err error) {
+	tx, err := db.pool.Begin(ctx)
+	if err != nil {
+		return false, fmt.Errorf("database: begin complete broadcast: %w", normalizeErr(err))
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+
+	var status string
+	var snapshotComplete bool
+	if err := tx.QueryRow(ctx, `
+		SELECT status, snapshot_complete
+		FROM broadcasts
+		WHERE id = $1
+		FOR UPDATE`, id).Scan(&status, &snapshotComplete); err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return false, nil
+		}
+		return false, fmt.Errorf("database: lock broadcast for completion: %w", normalizeErr(err))
+	}
+	if status != "expanding" || !snapshotComplete {
 		return false, nil
 	}
-	tag, err := db.pool.Exec(ctx, `
+
+	var one int
+	err = tx.QueryRow(ctx, `SELECT 1 FROM broadcast_recipients WHERE broadcast_id = $1 AND status = 'pending' LIMIT 1`, id).Scan(&one)
+	if err == nil {
+		return false, nil
+	}
+	if !errors.Is(err, pgx.ErrNoRows) {
+		return false, fmt.Errorf("database: check pending broadcast recipients: %w", normalizeErr(err))
+	}
+
+	tag, err := tx.Exec(ctx, `
 		UPDATE broadcasts SET status = 'completed', completed_at = now(), updated_at = now()
 		WHERE id = $1 AND status = 'expanding' AND snapshot_complete = true`, id)
 	if err != nil {
 		return false, fmt.Errorf("database: complete broadcast: %w", normalizeErr(err))
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return false, fmt.Errorf("database: commit broadcast completion: %w", normalizeErr(err))
 	}
 	return tag.RowsAffected() > 0, nil
 }

@@ -238,6 +238,19 @@ func (e *Expander) process(ctx context.Context, b database.Broadcast) {
 // recipient 'pending' for a later tick — this IS the broadcast's
 // backpressure: it never bypasses v0.31, it just proceeds more slowly.
 func (e *Expander) materializeBatch(ctx context.Context, b database.Broadcast, fromDomain string, pending []database.BroadcastRecipient) {
+	releaseRemaining := func(fromIdx int) {
+		if fromIdx >= len(pending) {
+			return
+		}
+		ids := make([]string, 0, len(pending)-fromIdx)
+		for _, rem := range pending[fromIdx:] {
+			ids = append(ids, rem.ID)
+		}
+		if err := e.db.ReleaseBroadcastRecipients(ctx, ids); err != nil {
+			e.onError(fmt.Errorf("broadcast %s: release claimed recipients: %w", b.ID, err))
+		}
+	}
+
 	keys := make([]string, 0, len(pending))
 	keyOf := make(map[string]string, len(pending))
 	for _, r := range pending {
@@ -249,10 +262,11 @@ func (e *Expander) materializeBatch(ctx context.Context, b database.Broadcast, f
 	suppressed, err := e.db.SuppressedForTenant(ctx, b.TenantID, keys)
 	if err != nil {
 		e.onError(fmt.Errorf("broadcast %s: suppression check: %w", b.ID, err))
+		releaseRemaining(0)
 		return // unknown suppression state: fail safe, retry next tick, no sends
 	}
 
-	for _, r := range pending {
+	for i, r := range pending {
 		if suppressed[keyOf[r.ID]] {
 			if err := e.db.MarkBroadcastRecipientSuppressed(ctx, r.ID); err != nil {
 				e.onError(fmt.Errorf("broadcast recipient %s: mark suppressed: %w", r.ID, err))
@@ -276,12 +290,14 @@ func (e *Expander) materializeBatch(ctx context.Context, b database.Broadcast, f
 			if reason == "no_credit" {
 				e.holdBack(b.ID)
 			}
+			releaseRemaining(i)
 			e.metrics.BroadcastExpansionBatch("materialize", reason)
-			return // stop this batch; unprocessed rows stay 'pending' for the next tick
+			return // stop this batch; unprocessed rows stay 'pending' and unclaimed
 		}
 
 		if err := e.materializeOne(ctx, b, fromDomain, r); err != nil {
 			if errors.Is(err, database.ErrBroadcastStateConflict) {
+				releaseRemaining(i)
 				return
 			}
 			if errors.Is(err, database.ErrPlanLimit) {
@@ -289,6 +305,7 @@ func (e *Expander) materializeBatch(ctx context.Context, b database.Broadcast, f
 				// broadcast waits, pending, until a top-up or tomorrow's
 				// free allowance. Nobody is dropped.
 				e.holdBack(b.ID)
+				releaseRemaining(i)
 				e.metrics.BroadcastExpansionBatch("materialize", "no_credit")
 				return
 			}
