@@ -72,7 +72,7 @@ func newRelayRig(t *testing.T, opts smtptest.Options, readTimeout time.Duration,
 		t.Fatal(err)
 	}
 	rig.metrics = metrics
-	client, err := smtp.NewClient(smtp.ClientConfig{ReadTimeout: readTimeout, AuthObserver: metrics,
+	client, err := smtp.NewClient(smtp.ClientConfig{ReadTimeout: readTimeout, AuthObserver: metrics, AllowPrivate: true,
 		TLS: smtp.TLSConfig{RootCAs: pki.Pool, HandshakeTimeout: 10 * time.Second, Observer: metrics}})
 	if err != nil {
 		t.Fatal(err)
@@ -228,7 +228,7 @@ func TestDirectDeliveryToMXOfferingAuthNeverSendsAUTH(t *testing.T) {
 	pki := smtptest.NewPKI(t)
 	cert := pki.Leaf(t, []string{"localhost"}, nil, time.Hour)
 	mx := smtptest.Start(t, smtptest.Options{Advertise: true, Cert: &cert, AuthPost: "PLAIN LOGIN", AuthUser: relayUser, AuthPass: relayPass})
-	client, _ := smtp.NewClient(smtp.ClientConfig{TLS: smtp.TLSConfig{RootCAs: pki.Pool}})
+	client, _ := smtp.NewClient(smtp.ClientConfig{AllowPrivate: true, TLS: smtp.TLSConfig{RootCAs: pki.Pool}})
 	svc, _ := transfer.NewService(client)
 	rt := routedTransfer{svc, map[string]string{"mx.dest.example": mx.Addr("127.0.0.1")}}
 	engine, _ := delivery.NewEngine(domainResolver{}, rt, delivery.Config{SMTPPort: 25, Shuffle: func([]dns.MX) {}}) // no Relay

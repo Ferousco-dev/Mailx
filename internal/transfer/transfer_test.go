@@ -25,6 +25,7 @@ func newTestClient(t *testing.T) *smtp.Client {
 		DialTimeout:  2 * time.Second,
 		ReadTimeout:  2 * time.Second,
 		WriteTimeout: 2 * time.Second,
+		AllowPrivate: true,
 	})
 	if err != nil {
 		t.Fatal(err)

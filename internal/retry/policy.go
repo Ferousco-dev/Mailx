@@ -33,7 +33,10 @@ func Decide(result delivery.Result, err error) Decision {
 		return TerminalSuccess
 	}
 
-	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+	// Internal per-hop timeouts (SMTP dial timeout, STARTTLS handshake timeout)
+	// wrap context.DeadlineExceeded inside a temporary delivery.Error. Only
+	// classify caller cancellation or caller deadline (KindContext) as terminal.
+	if result.Kind == delivery.KindContext || errors.Is(err, context.Canceled) {
 		return TerminalFailure
 	}
 
@@ -45,8 +48,7 @@ func Decide(result delivery.Result, err error) Decision {
 		delivery.KindDNSNotFound,
 		delivery.KindDNSNullMX,
 		delivery.KindDNSFailure,
-		delivery.KindTransferPermanent,
-		delivery.KindContext:
+		delivery.KindTransferPermanent:
 		return TerminalFailure
 	default:
 		return TerminalFailure

@@ -129,7 +129,7 @@ func normalHandler(_ *testing.T, c net.Conn, s *scriptedServer) {
 }
 
 func testClientConfig() ClientConfig {
-	return ClientConfig{Identity: "mailx-test", DialTimeout: 2 * time.Second, ReadTimeout: 2 * time.Second, WriteTimeout: 2 * time.Second}
+	return ClientConfig{Identity: "mailx-test", DialTimeout: 2 * time.Second, ReadTimeout: 2 * time.Second, WriteTimeout: 2 * time.Second, AllowPrivate: true}
 }
 
 func TestClientHappyPath(t *testing.T) {
