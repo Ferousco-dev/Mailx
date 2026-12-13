@@ -344,6 +344,7 @@ func (h *EmailHandler) acceptOne(ctx context.Context, tenantID string, req sendE
 		Subject: subject, MessageIDHeader: h.messageID(id),
 		Recipients: recipients, AvailableAt: scheduledAt, IdempotencyCompletion: idemCompletion,
 		SenderDomain: fromDomain, UnbilledRecipients: len(recipients) - deliverable,
+		Tags: req.Tags,
 	})
 	if errors.Is(err, database.ErrPlanLimit) {
 		// Out of free emails and credit, decided in the same transaction
@@ -396,6 +397,7 @@ func (h *EmailHandler) acceptOne(ctx context.Context, tenantID string, req sendE
 	}
 
 	res := emailFromRow(msg, recipientsFromInputs(id, recipients))
+	res.Tags = req.Tags
 	for _, a := range attachments {
 		res.Attachments = append(res.Attachments, EmailAttachment{
 			Filename:    a.Filename,
@@ -587,6 +589,9 @@ func (h *EmailHandler) HandleGet(w http.ResponseWriter, r *http.Request) {
 	}
 
 	resource := emailFromRow(msg, recipients)
+	if tags, err := h.DB.ListMessageTags(r.Context(), msg.ID); err == nil && len(tags) > 0 {
+		resource.Tags = tags
+	}
 	// Body is only available while the message is in flight: once its
 	// content is forgotten there is nothing to load (v0.48).
 	if resource.ContentDeleted {
@@ -650,7 +655,25 @@ func (h *EmailHandler) HandleList(w http.ResponseWriter, r *http.Request) {
 		status = &s
 	}
 
-	rows, err := h.DB.ListMessages(r.Context(), tenantID, status, limit, after)
+	var tagFilter *database.MessageTag
+	if raw := q.Get("tag"); raw != "" {
+		name, val, ok := strings.Cut(raw, ":")
+		if !ok {
+			name, val, ok = strings.Cut(raw, "=")
+		}
+		if !ok || strings.TrimSpace(name) == "" || strings.TrimSpace(val) == "" {
+			httpx.WriteError(w, r, httpx.NewError(httpx.ErrValidation, "invalid_tag_filter", "tag filter must be in name:value format"))
+			return
+		}
+		tf := database.MessageTag{Name: strings.TrimSpace(name), Value: strings.TrimSpace(val)}
+		if err := database.ValidateMessageTags([]database.MessageTag{tf}); err != nil {
+			httpx.WriteError(w, r, httpx.NewError(httpx.ErrValidation, "invalid_tag_filter", err.Error()))
+			return
+		}
+		tagFilter = &tf
+	}
+
+	rows, err := h.DB.ListMessagesFiltered(r.Context(), tenantID, status, tagFilter, limit, after)
 	if err != nil {
 		httpx.WriteError(w, r, httpx.NewError(httpx.ErrInternal, "internal_error", "failed to list emails"))
 		return
@@ -665,9 +688,16 @@ func (h *EmailHandler) HandleList(w http.ResponseWriter, r *http.Request) {
 		httpx.WriteError(w, r, httpx.NewError(httpx.ErrInternal, "internal_error", "failed to list emails"))
 		return
 	}
+	tagsByMsg, err := h.DB.ListMessageTagsForMessages(r.Context(), ids)
+	if err != nil {
+		httpx.WriteError(w, r, httpx.NewError(httpx.ErrInternal, "internal_error", "failed to list emails"))
+		return
+	}
 	resp := EmailList{Data: make([]Email, 0, len(rows))}
 	for _, msg := range rows {
-		resp.Data = append(resp.Data, emailFromRow(msg, recipients[msg.ID]))
+		e := emailFromRow(msg, recipients[msg.ID])
+		e.Tags = tagsByMsg[msg.ID]
+		resp.Data = append(resp.Data, e)
 	}
 	if len(rows) == limit {
 		last := rows[len(rows)-1]

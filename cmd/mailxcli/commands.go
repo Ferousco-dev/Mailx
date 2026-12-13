@@ -327,7 +327,7 @@ func (a app) send(ctx context.Context, args []string) error {
 	fs := a.flags("send")
 	var req client.SendRequest
 	var to, cc, bcc listFlag
-	var attachFiles, rawHeaders multiFlag
+	var attachFiles, rawHeaders, rawTags multiFlag
 	fs.StringVar(&req.From, "from", "", "sender, on a verified domain (required)")
 	fs.Var(&to, "to", "recipient; repeat or separate with commas (required)")
 	fs.Var(&cc, "cc", "copy recipient")
@@ -339,6 +339,7 @@ func (a app) send(ctx context.Context, args []string) error {
 	htmlFile := fs.String("html-file", "", "read the HTML body from this file")
 	fs.Var(&attachFiles, "attach", "attach a file (repeatable)")
 	fs.Var(&rawHeaders, "header", "custom header as Name: Value (repeatable)")
+	fs.Var(&rawTags, "tag", "email tag as name=value or name:value (repeatable)")
 	if help, err := parse(fs, args); help || err != nil {
 		return err
 	}
@@ -384,6 +385,17 @@ func (a app) send(ctx context.Context, args []string) error {
 			}
 			req.Headers[k] = v
 		}
+	}
+	for _, raw := range rawTags {
+		k, v, ok := strings.Cut(raw, "=")
+		if !ok {
+			k, v, ok = strings.Cut(raw, ":")
+		}
+		k, v = strings.TrimSpace(k), strings.TrimSpace(v)
+		if !ok || k == "" || v == "" {
+			return usageError("each --tag must be name=value or name:value")
+		}
+		req.Tags = append(req.Tags, client.Tag{Name: k, Value: v})
 	}
 	req.To, req.Cc, req.Bcc = to, cc, bcc
 	switch {

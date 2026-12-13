@@ -140,6 +140,12 @@ type Attachment struct {
 	ContentID   string `json:"content_id,omitempty"`
 }
 
+// Tag is a key/value label attached to an email.
+type Tag struct {
+	Name  string `json:"name"`
+	Value string `json:"value"`
+}
+
 // SendRequest is the body of POST /v1/emails.
 type SendRequest struct {
 	From        string            `json:"from"`
@@ -152,6 +158,7 @@ type SendRequest struct {
 	Text        string            `json:"text,omitempty"`
 	Attachments []Attachment      `json:"attachments,omitempty"`
 	Headers     map[string]string `json:"headers,omitempty"`
+	Tags        []Tag             `json:"tags,omitempty"`
 }
 
 // NewIdempotencyKey returns a random key so a retried send is not sent twice.

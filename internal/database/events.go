@@ -81,6 +81,7 @@ type Event struct {
 	OccurredAt            time.Time
 	Metadata              map[string]any
 	DeliveryAttemptNumber *int
+	Tags                  []MessageTag
 }
 
 // AppendEvent inserts one event. Metadata is small, genuinely

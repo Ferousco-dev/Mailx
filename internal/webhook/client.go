@@ -94,6 +94,9 @@ func payloadFor(event database.Event) (EventEnvelope, error) {
 			data["topic_id"] = v
 		}
 	}
+	if len(event.Tags) > 0 {
+		data["tags"] = event.Tags
+	}
 	return EventEnvelope{ID: event.ID, Type: publicType, APIVersion: APIVersion, CreatedAt: event.OccurredAt, Data: data}, nil
 }
 

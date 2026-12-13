@@ -43,8 +43,9 @@ type sendEmailRequest struct {
 	// Unsubscribe adds RFC 8058 one-click List-Unsubscribe headers when true.
 	Unsubscribe       bool              `json:"unsubscribe,omitempty"`
 	UnsubscribeMailto string            `json:"unsubscribe_mailto,omitempty"`
-	Attachments       []AttachmentInput `json:"attachments,omitempty"`
-	Headers           map[string]string `json:"headers,omitempty"`
+	Attachments       []AttachmentInput     `json:"attachments,omitempty"`
+	Headers           map[string]string     `json:"headers,omitempty"`
+	Tags              []database.MessageTag `json:"tags,omitempty"`
 
 	// Internal-only fields populated by SMTP submission (never decoded from JSON).
 	envelopeRecipients []string
@@ -94,6 +95,11 @@ func (req sendEmailRequest) validate(now time.Time, maxRecipients int) (schedule
 			return time.Time{}, httpx.NewError(httpx.ErrValidation, "invalid_headers", err.Error())
 		}
 	}
+	if len(req.Tags) > 0 {
+		if err := database.ValidateMessageTags(req.Tags); err != nil {
+			return time.Time{}, httpx.NewError(httpx.ErrValidation, "invalid_tags", err.Error())
+		}
+	}
 	t, perr := httpx.ParseSendAt(req.ScheduledAt, now)
 	if perr != nil {
 		perr.Code = "invalid_scheduled_at"
@@ -121,8 +127,9 @@ type Email struct {
 	Subject     string     `json:"subject"`
 	HTML        *string           `json:"html,omitempty"`
 	Text        *string           `json:"text,omitempty"`
-	Attachments []EmailAttachment `json:"attachments,omitempty"`
-	Status      string            `json:"status"`
+	Attachments []EmailAttachment     `json:"attachments,omitempty"`
+	Tags        []database.MessageTag `json:"tags,omitempty"`
+	Status      string                `json:"status"`
 	CreatedAt   time.Time  `json:"created_at"`
 	QueuedAt    *time.Time `json:"queued_at,omitempty"`
 	DeliveredAt *time.Time `json:"delivered_at,omitempty"`
