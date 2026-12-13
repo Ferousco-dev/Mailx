@@ -19,14 +19,8 @@ func (s *clientSession) readReply() (int, string, string, error) {
 		enhanced string
 		texts    []string
 	)
-	deadline, err := s.effectiveDeadline(s.config.ReadTimeout)
-	if err != nil {
+	if err := s.setReadDeadline(s.config.ReadTimeout); err != nil {
 		return 0, "", "", err
-	}
-	if !deadline.IsZero() {
-		if err := s.conn.SetReadDeadline(deadline); err != nil {
-			return 0, "", "", err
-		}
 	}
 	for i := 0; i < s.config.MaxReplyLines; i++ {
 		if s.ctx != nil && s.ctx.Err() != nil {

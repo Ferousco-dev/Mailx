@@ -20,6 +20,7 @@ import (
 	"net"
 	"net/netip"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/Ferousco-dev/mailx/internal/mail"
@@ -177,12 +178,15 @@ type clientSession struct {
 	auth            AuthInfo
 	ctx             context.Context
 	sessionDeadline time.Time
+	deadlineMu      sync.Mutex
 }
 
 // effectiveDeadline returns the tightest active deadline across perOp,
 // sessionDeadline, and ctx.Deadline(), failing immediately if ctx is already
 // canceled (so post-cancellation calls such as QUIT never overwrite the
-// socket deadline with a fresh 5-minute timeout).
+// socket deadline with a fresh 5-minute timeout). Callers setting socket
+// deadlines must hold deadlineMu so watchContext cannot race between the
+// ctx.Err() check and Set*Deadline.
 func (s *clientSession) effectiveDeadline(perOp time.Duration) (time.Time, error) {
 	if s.ctx != nil && s.ctx.Err() != nil {
 		return time.Time{}, s.ctx.Err()
@@ -202,6 +206,32 @@ func (s *clientSession) effectiveDeadline(perOp time.Duration) (time.Time, error
 	return d, nil
 }
 
+func (s *clientSession) setReadDeadline(perOp time.Duration) error {
+	s.deadlineMu.Lock()
+	defer s.deadlineMu.Unlock()
+	deadline, err := s.effectiveDeadline(perOp)
+	if err != nil {
+		return err
+	}
+	if !deadline.IsZero() {
+		return s.conn.SetReadDeadline(deadline)
+	}
+	return nil
+}
+
+func (s *clientSession) setWriteDeadline(perOp time.Duration) error {
+	s.deadlineMu.Lock()
+	defer s.deadlineMu.Unlock()
+	deadline, err := s.effectiveDeadline(perOp)
+	if err != nil {
+		return err
+	}
+	if !deadline.IsZero() {
+		return s.conn.SetWriteDeadline(deadline)
+	}
+	return nil
+}
+
 func (s *clientSession) close() {
 	if s.conn != s.raw {
 		// Bound the close_notify write so a stalled peer cannot hold the worker.
@@ -218,7 +248,9 @@ func (s *clientSession) watchContext(ctx context.Context) func() {
 	go func() {
 		select {
 		case <-ctx.Done():
+			s.deadlineMu.Lock()
 			_ = s.raw.SetDeadline(time.Unix(1, 0))
+			s.deadlineMu.Unlock()
 		case <-done:
 		}
 	}()
@@ -339,14 +371,8 @@ func (s *clientSession) command(line string) (int, string, string, error) {
 }
 
 func (s *clientSession) write(payload string) error {
-	deadline, err := s.effectiveDeadline(s.config.WriteTimeout)
-	if err != nil {
+	if err := s.setWriteDeadline(s.config.WriteTimeout); err != nil {
 		return err
-	}
-	if !deadline.IsZero() {
-		if err := s.conn.SetWriteDeadline(deadline); err != nil {
-			return err
-		}
 	}
 	buf := []byte(payload)
 	for len(buf) > 0 {
