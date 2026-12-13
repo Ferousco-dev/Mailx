@@ -197,7 +197,7 @@ func TestOAuthRespectsMFA(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := f.svc.ConfirmMFA(ctx, sess.Human.ID, codeAt(t, enr.Secret, *f.clock)); err != nil {
+	if err := f.svc.ConfirmMFA(ctx, sess.Human.ID, "", codeAt(t, enr.Secret, *f.clock)); err != nil {
 		t.Fatal(err)
 	}
 	_, err = f.svc.CompleteOAuth(ctx, "google", "good-code", startState(t, f.svc))

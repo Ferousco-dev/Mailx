@@ -168,6 +168,9 @@ func (db *DB) TouchLoginAndCreateRefreshToken(ctx context.Context, humanID strin
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
 
+	if _, err := tx.Exec(ctx, `SELECT 1 FROM humans WHERE id = $1 FOR UPDATE`, humanID); err != nil {
+		return RefreshToken{}, time.Time{}, fmt.Errorf("database: lock human for login: %w", normalizeErr(err))
+	}
 	if _, err := tx.Exec(ctx,
 		`UPDATE humans SET last_login_at = $2, updated_at = $2 WHERE id = $1 AND (last_login_at IS NULL OR last_login_at < $2)`,
 		humanID, loginAt); err != nil {
@@ -332,11 +335,18 @@ func (db *DB) RotateRefreshToken(ctx context.Context, oldID, humanID, tokenHash 
 // human — the session-wide compromise response to a detected reuse of an
 // already-rotated token.
 func (db *DB) RevokeAllRefreshTokensForHuman(ctx context.Context, humanID string, now time.Time) error {
-	_, err := db.pool.Exec(ctx, `UPDATE refresh_tokens SET revoked_at = $2 WHERE human_id = $1 AND revoked_at IS NULL`, humanID, now)
+	tx, err := db.pool.Begin(ctx)
 	if err != nil {
+		return fmt.Errorf("database: begin revoke refresh tokens: %w", normalizeErr(err))
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	if _, err := tx.Exec(ctx, `SELECT 1 FROM humans WHERE id = $1 FOR UPDATE`, humanID); err != nil {
+		return fmt.Errorf("database: lock human for session revocation: %w", normalizeErr(err))
+	}
+	if _, err := tx.Exec(ctx, `UPDATE refresh_tokens SET revoked_at = $2 WHERE human_id = $1 AND revoked_at IS NULL`, humanID, now); err != nil {
 		return normalizeErr(err)
 	}
-	return nil
+	return normalizeErr(tx.Commit(ctx))
 }
 
 // CreateOrganization creates a tenant and inserts the creating human as
