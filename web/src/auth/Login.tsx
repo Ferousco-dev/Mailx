@@ -94,7 +94,9 @@ export default function Login({ next, initialMfaToken }: { next: string | null; 
   }
 
   // Signed out here, but the server could not be told (see logOut).
-  const incomplete = new URLSearchParams(location.search).get("signout") === "incomplete";
+  const query = new URLSearchParams(location.search);
+  const incomplete = query.get("signout") === "incomplete";
+  const deleted = query.get("deleted") === "1";
   const signupHref = "/signup" + (next ? `?next=${encodeURIComponent(target)}` : "");
   return (
     <AuthLayout
@@ -106,6 +108,9 @@ export default function Login({ next, initialMfaToken }: { next: string | null; 
         <AuthAlert message={error} />
         {incomplete && !error && (
           <AuthAlert message="You're signed out on this device, but we couldn't reach MailX to end the session. If someone else may use this device, change your password to end every session." />
+        )}
+        {deleted && !error && (
+          <p className="ok-note" role="status">Your account will be deleted for good in 30 days. Check your email if you change your mind.</p>
         )}
         <GitHubButton next={target} onError={setError} />
         <TextField

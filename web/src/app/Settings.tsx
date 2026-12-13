@@ -6,7 +6,7 @@ import { Skel, SkelText } from "./Skeleton";
 import { Avatar } from "./Avatar";
 import { AuthAlert } from "../auth/AuthFields";
 import { ApiError } from "../lib/api";
-import { authed, forgotPassword, logOut, resendVerification } from "../lib/session";
+import { authed, deleteAccount, forgotPassword, logOut, resendVerification } from "../lib/session";
 import { confirm } from "./Confirm";
 import { CopyButton } from "./parts";
 import { shortDate } from "./types";
@@ -70,6 +70,7 @@ export default function Settings() {
               Sign out
             </button>
           </div>
+          <DeleteAccount email={me.email} hasPassword={me.has_password !== false} mfaOn={Boolean(me.mfa_enabled)} />
         </section>
       </div>
     </>
@@ -495,6 +496,116 @@ function TwoStep({ on }: { on: boolean }) {
         </form>
       )}
       <AuthAlert message={error} />
+    </div>
+  );
+}
+
+function DeleteAccount({ email, hasPassword, mfaOn }: { email: string; hasPassword: boolean; mfaOn: boolean }) {
+  const [open, setOpen] = useState(false);
+  const [confirmEmail, setConfirmEmail] = useState("");
+  const [password, setPassword] = useState("");
+  const [code, setCode] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  async function submit(e: FormEvent) {
+    e.preventDefault();
+    if (confirmEmail.trim().toLowerCase() !== email.trim().toLowerCase()) {
+      return setError("Type your email address to confirm.");
+    }
+    if (hasPassword && !password) {
+      return setError("Enter your password to confirm.");
+    }
+    if (mfaOn && !code.trim()) {
+      return setError("Enter the code from your authenticator app or a backup code.");
+    }
+    if (!(await confirm({
+      title: "Delete your account?",
+      text: "Your account will be deleted for good in 30 days. You won't be able to sign in. We'll email you a link in case you change your mind.",
+      yes: "Delete account",
+      danger: true,
+    }))) return;
+
+    setBusy(true);
+    setError(null);
+    try {
+      await deleteAccount(confirmEmail.trim(), password, code.trim());
+      navigate("/login?deleted=1", true);
+    } catch (err) {
+      setError(msg(err));
+      setBusy(false);
+    }
+  }
+
+  return (
+    <div className="settings-block">
+      <div className="settings-row">
+        <div>
+          <h2>Delete account</h2>
+          <p className="muted small">Your account will be deleted for good in 30 days. You won't be able to sign in.</p>
+        </div>
+        {!open && (
+          <button type="button" className="btn btn-ghost btn-danger-text" onClick={() => { setOpen(true); setError(null); }}>
+            Delete account
+          </button>
+        )}
+      </div>
+
+      {open && (
+        <form className="inline-form" onSubmit={submit} noValidate>
+          <AuthAlert message={error} />
+          <label className="field-label" htmlFor="delete-email">Type {email} to confirm</label>
+          <input
+            id="delete-email"
+            className="input"
+            type="email"
+            autoComplete="off"
+            placeholder={email}
+            value={confirmEmail}
+            onChange={(e) => setConfirmEmail(e.target.value)}
+          />
+          {hasPassword && (
+            <>
+              <label className="field-label" htmlFor="delete-password">Password</label>
+              <input
+                id="delete-password"
+                className="input"
+                type="password"
+                autoComplete="current-password"
+                placeholder="Your password"
+                value={password}
+                onChange={(e) => setPassword(e.target.value)}
+              />
+            </>
+          )}
+          {mfaOn && (
+            <>
+              <label className="field-label" htmlFor="delete-mfa">Two-step code</label>
+              <input
+                id="delete-mfa"
+                className="input"
+                type="text"
+                autoComplete="one-time-code"
+                placeholder="6-digit app code or backup code"
+                value={code}
+                onChange={(e) => setCode(e.target.value)}
+              />
+            </>
+          )}
+          <div className="row-actions">
+            <button type="submit" className="btn btn-danger btn-sm" disabled={busy}>
+              {busy ? "Deleting..." : "Delete account"}
+            </button>
+            <button
+              type="button"
+              className="btn btn-ghost btn-sm"
+              onClick={() => { setOpen(false); setConfirmEmail(""); setPassword(""); setCode(""); setError(null); }}
+            >
+              Cancel
+            </button>
+          </div>
+        </form>
+      )}
     </div>
   );
 }

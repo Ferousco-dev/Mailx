@@ -27,6 +27,17 @@ type Human struct {
 	// EmailVerifiedAt is nil until the human consumes an email
 	// verification token (migration 000034). Gates nothing (DEC-243).
 	EmailVerifiedAt *time.Time
+	// DeletionRequestedAt and PurgeAfter are set together when the person
+	// requests account deletion (migration 000040). Non-nil blocks sign-in
+	// and live sessions until restored or permanently purged after 30 days.
+	DeletionRequestedAt *time.Time
+	PurgeAfter          *time.Time
+}
+
+// HasPassword reports whether the account has a usable password (OAuth-only
+// accounts store unusablePasswordHash until they set one).
+func (h Human) HasPassword() bool {
+	return h.PasswordHash != "" && h.PasswordHash != unusablePasswordHash
 }
 
 // RefreshToken is one issued refresh token row (see migration 000025).
@@ -52,14 +63,29 @@ func normalizeEmail(email string) string {
 }
 
 // CreateHuman inserts a new human account. Returns ErrConflict if the
-// (case-insensitive) email is already taken.
+// (case-insensitive) email is already taken or belongs to a permanently
+// purged account.
 func (db *DB) CreateHuman(ctx context.Context, name, email, passwordHash string) (Human, error) {
+	tx, err := db.pool.Begin(ctx)
+	if err != nil {
+		return Human{}, fmt.Errorf("database: begin create human: %w", normalizeErr(err))
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+
+	blocked, err := db.emailPermanentlyBlockedTx(ctx, tx, email)
+	if err != nil {
+		return Human{}, err
+	}
+	if blocked {
+		return Human{}, ErrEmailPermanentlyBlocked
+	}
+
 	id, err := newID()
 	if err != nil {
 		return Human{}, err
 	}
 	var h Human
-	err = db.pool.QueryRow(ctx, `
+	err = tx.QueryRow(ctx, `
 		INSERT INTO humans (id, name, normalized_email, email, password_hash)
 		VALUES ($1, $2, $3, $4, $5)
 		RETURNING id, name, email, password_hash, role, created_at, updated_at`,
@@ -67,6 +93,9 @@ func (db *DB) CreateHuman(ctx context.Context, name, email, passwordHash string)
 	).Scan(&h.ID, &h.Name, &h.Email, &h.PasswordHash, &h.Role, &h.CreatedAt, &h.UpdatedAt)
 	if err != nil {
 		return Human{}, normalizeErr(err)
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return Human{}, fmt.Errorf("database: commit create human: %w", normalizeErr(err))
 	}
 	return h, nil
 }
@@ -76,10 +105,10 @@ func (db *DB) CreateHuman(ctx context.Context, name, email, passwordHash string)
 func (db *DB) GetHumanByEmail(ctx context.Context, email string) (Human, error) {
 	var h Human
 	err := db.pool.QueryRow(ctx, `
-		SELECT id, name, email, password_hash, role, created_at, updated_at, last_login_at, avatar_url, mfa_enabled, email_verified_at
+		SELECT id, name, email, password_hash, role, created_at, updated_at, last_login_at, avatar_url, mfa_enabled, email_verified_at, deletion_requested_at, purge_after
 		FROM humans WHERE normalized_email = $1`,
 		normalizeEmail(email),
-	).Scan(&h.ID, &h.Name, &h.Email, &h.PasswordHash, &h.Role, &h.CreatedAt, &h.UpdatedAt, &h.LastLoginAt, &h.AvatarURL, &h.MFAEnabled, &h.EmailVerifiedAt)
+	).Scan(&h.ID, &h.Name, &h.Email, &h.PasswordHash, &h.Role, &h.CreatedAt, &h.UpdatedAt, &h.LastLoginAt, &h.AvatarURL, &h.MFAEnabled, &h.EmailVerifiedAt, &h.DeletionRequestedAt, &h.PurgeAfter)
 	if err != nil {
 		return Human{}, normalizeErr(err)
 	}
@@ -90,9 +119,9 @@ func (db *DB) GetHumanByEmail(ctx context.Context, email string) (Human, error) 
 func (db *DB) GetHuman(ctx context.Context, id string) (Human, error) {
 	var h Human
 	err := db.pool.QueryRow(ctx, `
-		SELECT id, name, email, password_hash, role, created_at, updated_at, last_login_at, avatar_url, mfa_enabled, email_verified_at
+		SELECT id, name, email, password_hash, role, created_at, updated_at, last_login_at, avatar_url, mfa_enabled, email_verified_at, deletion_requested_at, purge_after
 		FROM humans WHERE id = $1`, id,
-	).Scan(&h.ID, &h.Name, &h.Email, &h.PasswordHash, &h.Role, &h.CreatedAt, &h.UpdatedAt, &h.LastLoginAt, &h.AvatarURL, &h.MFAEnabled, &h.EmailVerifiedAt)
+	).Scan(&h.ID, &h.Name, &h.Email, &h.PasswordHash, &h.Role, &h.CreatedAt, &h.UpdatedAt, &h.LastLoginAt, &h.AvatarURL, &h.MFAEnabled, &h.EmailVerifiedAt, &h.DeletionRequestedAt, &h.PurgeAfter)
 	if err != nil {
 		return Human{}, normalizeErr(err)
 	}
@@ -213,8 +242,13 @@ func (db *DB) GetRefreshTokenByHash(ctx context.Context, tokenHash string) (Refr
 func (db *DB) RefreshSessionActive(ctx context.Context, id, humanID string, now time.Time) (bool, error) {
 	var ok bool
 	err := db.pool.QueryRow(ctx, `
-		SELECT EXISTS (SELECT 1 FROM refresh_tokens
-		WHERE id = $1 AND human_id = $2 AND revoked_at IS NULL AND expires_at > $3)`, id, humanID, now).Scan(&ok)
+		SELECT EXISTS (
+			SELECT 1 FROM refresh_tokens rt
+			JOIN humans h ON h.id = rt.human_id
+			WHERE rt.id = $1 AND rt.human_id = $2
+			  AND rt.revoked_at IS NULL AND rt.expires_at > $3
+			  AND h.deletion_requested_at IS NULL
+		)`, id, humanID, now).Scan(&ok)
 	if err != nil {
 		return false, normalizeErr(err)
 	}
@@ -261,9 +295,14 @@ func (db *DB) RotateRefreshToken(ctx context.Context, oldID, humanID, tokenHash 
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
 
-	if _, err := tx.Exec(ctx, `SELECT 1 FROM humans WHERE id = $1 FOR UPDATE`, humanID); err != nil {
-		return RefreshToken{}, fmt.Errorf("database: lock human for refresh rotation: %w", normalizeErr(err))
+	var deleting *time.Time
+	if err := tx.QueryRow(ctx, `SELECT deletion_requested_at FROM humans WHERE id = $1 FOR UPDATE`, humanID).Scan(&deleting); err != nil {
+		return RefreshToken{}, fmt.Errorf("database: lock human for rotate refresh token: %w", normalizeErr(err))
 	}
+	if deleting != nil {
+		return RefreshToken{}, ErrRefreshTokenRotationLost
+	}
+
 	tag, err := tx.Exec(ctx, `UPDATE refresh_tokens SET revoked_at = $2 WHERE id = $1 AND revoked_at IS NULL`, oldID, now)
 	if err != nil {
 		return RefreshToken{}, fmt.Errorf("database: revoke old refresh token: %w", normalizeErr(err))
@@ -442,10 +481,15 @@ func (db *DB) ResetPassword(ctx context.Context, tokenID, humanID, newPasswordHa
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
 
-	if _, err := tx.Exec(ctx, `SELECT 1 FROM humans WHERE id = $1 FOR UPDATE`, humanID); err != nil {
+	var deleting *time.Time
+	if err := tx.QueryRow(ctx, `SELECT deletion_requested_at FROM humans WHERE id = $1 FOR UPDATE`, humanID).Scan(&deleting); err != nil {
 		return fmt.Errorf("database: lock human for password reset: %w", normalizeErr(err))
 	}
-	tag, err := tx.Exec(ctx, `UPDATE password_reset_tokens SET used_at = $2 WHERE id = $1 AND used_at IS NULL`, tokenID, now)
+	if deleting != nil {
+		return ErrPasswordResetTokenConsumed
+	}
+
+	tag, err := tx.Exec(ctx, `UPDATE password_reset_tokens SET used_at = $2 WHERE id = $1 AND used_at IS NULL AND expires_at > $2`, tokenID, now)
 	if err != nil {
 		return fmt.Errorf("database: consume password reset token: %w", normalizeErr(err))
 	}
@@ -471,8 +515,12 @@ func (db *DB) ResetPassword(ctx context.Context, tokenID, humanID, newPasswordHa
 func (db *DB) DashboardAccess(ctx context.Context, tenantID, humanID string) (role string, verified bool, err error) {
 	err = db.pool.QueryRow(ctx, `
 		SELECT m.role, h.email_verified_at IS NOT NULL
-		FROM tenant_members m JOIN humans h ON h.id = m.human_id
-		WHERE m.tenant_id = $1 AND m.human_id = $2`, tenantID, humanID).Scan(&role, &verified)
+		FROM tenant_members m
+		JOIN humans h ON h.id = m.human_id
+		JOIN tenants t ON t.id = m.tenant_id
+		WHERE m.tenant_id = $1 AND m.human_id = $2
+		  AND h.deletion_requested_at IS NULL
+		  AND t.deletion_requested_at IS NULL`, tenantID, humanID).Scan(&role, &verified)
 	if err != nil {
 		return "", false, normalizeErr(err)
 	}

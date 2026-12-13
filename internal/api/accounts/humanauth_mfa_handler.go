@@ -112,6 +112,8 @@ func (h *HumanAuthHandler) handleOAuthCallback(w http.ResponseWriter, r *http.Re
 	switch {
 	case err == nil:
 		httpx.WriteJSON(w, http.StatusOK, sessionResponseFrom(session))
+	case errors.Is(err, humanauth.ErrInvalidCredentials):
+		httpx.WriteError(w, r, httpx.NewError(httpx.ErrAuthentication, "invalid_credentials", "invalid email or password"))
 	case errors.Is(err, humanauth.ErrOAuthProviderNotConfigured):
 		httpx.WriteError(w, r, httpx.NewError(httpx.ErrNotFoundType, "oauth_provider_not_configured", "this sign-in provider is not configured on this server"))
 	case errors.Is(err, humanauth.ErrOAuthStateInvalid):

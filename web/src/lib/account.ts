@@ -6,7 +6,7 @@ import { identityChanged } from "./identity";
 // The signed-in person's account and the organization the app is acting for.
 
 export type Org = { id: string; name: string };
-export type Me = { id: string; name: string; email: string; avatar_url?: string | null; email_verified_at: string | null; email_verification_required?: boolean; mfa_enabled?: boolean; organizations: Org[] };
+export type Me = { id: string; name: string; email: string; avatar_url?: string | null; email_verified_at: string | null; email_verification_required?: boolean; mfa_enabled?: boolean; has_password?: boolean; organizations: Org[] };
 
 const ORG_KEY = "mailx.org"; // which org was open last; an id, not a secret
 let me: Me | null = null;

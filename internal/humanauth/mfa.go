@@ -297,5 +297,8 @@ func (s *Service) VerifyMFA(ctx context.Context, challengeToken, code string) (S
 	if err != nil {
 		return Session{}, fmt.Errorf("humanauth: get human: %w", err)
 	}
+	if h.DeletionRequestedAt != nil {
+		return Session{}, ErrMFAChallengeInvalid
+	}
 	return s.completeLogin(ctx, h)
 }

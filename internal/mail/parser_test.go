@@ -619,3 +619,20 @@ func FuzzParseMessageDoesNotPanic(f *testing.F) {
 		_, _ = ParseMessage(raw)
 	})
 }
+
+func TestParseMessagePreservesQuotedCommaDisplayNameAndReplyTo(t *testing.T) {
+	raw := "From: sender@example.com\r\n" +
+		"To: \"Doe, Jane\" <jane@example.com>\r\n" +
+		"Reply-To: support@example.com\r\n" +
+		"Subject: hi\r\n\r\nhello\r\n"
+	msg, err := ParseMessage(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if msg.ReplyTo != "support@example.com" {
+		t.Fatalf("ReplyTo = %q, want support@example.com", msg.ReplyTo)
+	}
+	if len(msg.To) != 1 || msg.To[0] != `"Doe, Jane" <jane@example.com>` {
+		t.Fatalf("To = %v, want quoted comma display name", msg.To)
+	}
+}
