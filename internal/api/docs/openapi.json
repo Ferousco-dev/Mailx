@@ -281,6 +281,24 @@
         }
       }
     },
+    "/cli/logout": {
+      "post": {
+        "summary": "Revoke the calling CLI API key",
+        "security": [
+          {
+            "ApiKeyAuth": []
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Revoked"
+          },
+          "401": {
+            "description": "Error"
+          }
+        }
+      }
+    },
     "/auth/signup": {
       "post": {
         "summary": "Create a human account",

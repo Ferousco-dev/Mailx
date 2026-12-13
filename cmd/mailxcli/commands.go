@@ -194,11 +194,34 @@ func (a app) logout(args []string) error {
 	if len(args) > 0 {
 		return usageError("logout takes no arguments")
 	}
+	var revoked, revokeFailed bool
+	if cfg, err := config.Load(a.env); err == nil && cfg.APIKey != "" {
+		apiURL := cfg.APIURL
+		if apiURL == "" {
+			apiURL = config.DefaultAPIURL
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		err := client.New(apiURL, cfg.APIKey, "mailx-cli/"+buildinfo.Get().Version).Logout(ctx)
+		cancel()
+		switch {
+		case err == nil || client.IsStatus(err, http.StatusUnauthorized):
+			revoked = true
+		default:
+			revokeFailed = true
+		}
+	}
 	path, err := config.Remove(a.env)
 	if err != nil {
 		return err
 	}
-	fmt.Fprintf(a.stdout, "Signed out. Removed %s.\n", path)
+	switch {
+	case revoked:
+		fmt.Fprintf(a.stdout, "Signed out and revoked API key. Removed %s.\n", path)
+	case revokeFailed:
+		fmt.Fprintf(a.stdout, "Removed %s. Could not reach server to revoke the key; revoke it in the dashboard.\n", path)
+	default:
+		fmt.Fprintf(a.stdout, "Signed out. Removed %s.\n", path)
+	}
 	if a.env("MAILX_API_KEY") != "" {
 		fmt.Fprintln(a.stdout, "MAILX_API_KEY is still set in this shell.")
 	}

@@ -306,6 +306,11 @@ func (c *Client) PollLogin(ctx context.Context, deviceCode string) (LoginResult,
 	return out, err
 }
 
+// Logout revokes the client's API key on the server.
+func (c *Client) Logout(ctx context.Context) error {
+	return c.do(ctx, http.MethodPost, "/v1/cli/logout", nil, nil, nil, nil)
+}
+
 // ErrorCode is the API error code in err, or "".
 func ErrorCode(err error) string {
 	var ae *APIError

@@ -126,6 +126,19 @@ func (h *CLILoginHandler) HandleToken(w http.ResponseWriter, r *http.Request) {
 		httpx.WriteError(w, r, httpx.NewError(httpx.ErrInternal, "internal_error", "failed to check the login"))
 		return
 	}
+	if humanID != "" {
+		// Re-check org ownership at mint time: an owner removed after
+		// approving the login must not still mint a CLI API key (Audit M6).
+		isOwner, err := h.DB.IsTenantOwner(r.Context(), tenantID, humanID)
+		if err != nil {
+			httpx.WriteError(w, r, httpx.NewError(httpx.ErrInternal, "internal_error", "failed to check organization ownership"))
+			return
+		}
+		if !isOwner {
+			httpx.WriteError(w, r, httpx.NewError(httpx.ErrInvalidRequest, "access_denied", "the approving account is no longer an organization owner"))
+			return
+		}
+	}
 	tenant, err := h.DB.GetTenant(r.Context(), tenantID)
 	if err != nil {
 		httpx.WriteError(w, r, httpx.NewError(httpx.ErrInternal, "internal_error", "failed to load the organization"))
@@ -149,6 +162,22 @@ type cliLoginView struct {
 	UserCode   string `json:"user_code"`
 	ClientName string `json:"client_name"`
 	ExpiresAt  string `json:"expires_at"`
+}
+
+// HandleLogout is POST /v1/cli/logout (API-key authenticated): revokes the
+// calling API key itself so `mailx logout` invalidates the server credential
+// immediately instead of only deleting local config (Audit M6).
+func (h *CLILoginHandler) HandleLogout(w http.ResponseWriter, r *http.Request) {
+	keyID := httpx.APIKeyIDFromContext(r.Context())
+	if keyID == "" {
+		httpx.WriteError(w, r, httpx.NewError(httpx.ErrAuthentication, "invalid_api_key", "missing or invalid API key"))
+		return
+	}
+	if err := h.DB.RevokeAPIKey(r.Context(), keyID); err != nil && !errors.Is(err, database.ErrNotFound) {
+		httpx.WriteError(w, r, httpx.NewError(httpx.ErrInternal, "internal_error", "failed to revoke API key"))
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
 }
 
 // HandleGet is GET /v1/cli/login/{code} (human JWT): what the approval page
