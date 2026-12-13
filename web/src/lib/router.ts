@@ -3,7 +3,8 @@ import { useEffect, useState, type MouseEvent } from "react";
 // A small router: three pages do not need a dependency.
 
 const listeners = new Set<() => void>();
-window.addEventListener("popstate", () => listeners.forEach((fn) => fn()));
+// The public pages are also rendered at build time (src/prerender.tsx), where there is no window.
+if (typeof window !== "undefined") window.addEventListener("popstate", () => listeners.forEach((fn) => fn()));
 
 export function navigate(to: string, replace = false) {
   if (replace) history.replaceState(null, "", to);

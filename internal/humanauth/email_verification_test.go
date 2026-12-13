@@ -36,7 +36,7 @@ func TestSignUpSendsVerificationAndVerifyEmail(t *testing.T) {
 		t.Fatal(err)
 	}
 	ctx := context.Background()
-	sess, err := svc.SignUp(ctx, "Ada", "ada@example.com", "hunter22hunter")
+	sess, err := svc.SignUp(ctx, "Ada", "ada@example.com", "Hunter22hunter!")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -85,13 +85,13 @@ func TestSignUpSucceedsWhenVerificationEmailFails(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	sess, err := svc.SignUp(context.Background(), "Ada", "ada@example.com", "hunter22hunter")
+	sess, err := svc.SignUp(context.Background(), "Ada", "ada@example.com", "Hunter22hunter!")
 	if err != nil || sess.AccessToken == "" {
 		t.Fatalf("signup must succeed despite mail failure: %v", err)
 	}
 	// No mailer at all: same.
 	svc2, _ := NewService(db, testSecret())
-	if _, err := svc2.SignUp(context.Background(), "Bo", "bo@example.com", "hunter22hunter"); err != nil {
+	if _, err := svc2.SignUp(context.Background(), "Bo", "bo@example.com", "Hunter22hunter!"); err != nil {
 		t.Fatalf("signup without mailer: %v", err)
 	}
 }
@@ -107,7 +107,7 @@ func TestVerifyEmailExpiredToken(t *testing.T) {
 		t.Fatal(err)
 	}
 	ctx := context.Background()
-	if _, err := svc.SignUp(ctx, "Ada", "ada@example.com", "hunter22hunter"); err != nil {
+	if _, err := svc.SignUp(ctx, "Ada", "ada@example.com", "Hunter22hunter!"); err != nil {
 		t.Fatal(err)
 	}
 	raw := tokenFromText(t, mailer.verifySnapshot()[0].text)
@@ -125,7 +125,7 @@ func TestResendVerificationSupersedesOldToken(t *testing.T) {
 		t.Fatal(err)
 	}
 	ctx := context.Background()
-	if _, err := svc.SignUp(ctx, "Ada", "ada@example.com", "hunter22hunter"); err != nil {
+	if _, err := svc.SignUp(ctx, "Ada", "ada@example.com", "Hunter22hunter!"); err != nil {
 		t.Fatal(err)
 	}
 	if err := svc.ResendVerification(ctx, "unknown@example.com"); err != nil {
@@ -163,7 +163,7 @@ func TestConcurrentResendsLeaveExactlyOneValidToken(t *testing.T) {
 		t.Fatal(err)
 	}
 	ctx := context.Background()
-	if _, err := svc.SignUp(ctx, "Ada", "ada@example.com", "hunter22hunter"); err != nil {
+	if _, err := svc.SignUp(ctx, "Ada", "ada@example.com", "Hunter22hunter!"); err != nil {
 		t.Fatal(err)
 	}
 	for round := 0; round < 10; round++ {
@@ -212,7 +212,7 @@ func TestFailedResendDoesNotInvalidateTheWorkingVerificationLink(t *testing.T) {
 		t.Fatal(err)
 	}
 	ctx := context.Background()
-	if _, err := svc.SignUp(ctx, "Ada", "ada@example.com", "hunter22hunter"); err != nil {
+	if _, err := svc.SignUp(ctx, "Ada", "ada@example.com", "Hunter22hunter!"); err != nil {
 		t.Fatal(err)
 	}
 	firstToken := tokenFromText(t, mailer.verifySnapshot()[0].text)

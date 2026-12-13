@@ -75,14 +75,14 @@ func TestSignUpAndDuplicateEmail(t *testing.T) {
 		t.Fatal(err)
 	}
 	ctx := context.Background()
-	sess, err := svc.SignUp(ctx, "Ada", "ada@example.com", "hunter22hunter")
+	sess, err := svc.SignUp(ctx, "Ada", "ada@example.com", "Hunter22hunter!")
 	if err != nil {
 		t.Fatal(err)
 	}
 	if sess.AccessToken == "" || sess.RefreshToken == "" {
 		t.Fatal("expected tokens")
 	}
-	if _, err := svc.SignUp(ctx, "Ada2", "ada@example.com", "anotherpassword"); err != ErrEmailTaken {
+	if _, err := svc.SignUp(ctx, "Ada2", "ada@example.com", "Anotherpassword1!"); err != ErrEmailTaken {
 		t.Fatalf("expected ErrEmailTaken, got %v", err)
 	}
 }
@@ -98,7 +98,7 @@ func TestLoginRecordsLastLoginButSignUpDoesNot(t *testing.T) {
 		t.Fatal(err)
 	}
 	ctx := context.Background()
-	if _, err := svc.SignUp(ctx, "Ada", "ada@example.com", "hunter22hunter"); err != nil {
+	if _, err := svc.SignUp(ctx, "Ada", "ada@example.com", "Hunter22hunter!"); err != nil {
 		t.Fatal(err)
 	}
 	h, err := db.GetHumanByEmail(ctx, "ada@example.com")
@@ -109,7 +109,7 @@ func TestLoginRecordsLastLoginButSignUpDoesNot(t *testing.T) {
 		t.Fatalf("expected no last_login_at right after signup, got %v", *h.LastLoginAt)
 	}
 
-	firstLoginSess, err := svc.Login(ctx, "ada@example.com", "hunter22hunter")
+	firstLoginSess, err := svc.Login(ctx, "ada@example.com", "Hunter22hunter!")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -119,7 +119,7 @@ func TestLoginRecordsLastLoginButSignUpDoesNot(t *testing.T) {
 	firstLoginAt := *firstLoginSess.Human.LastLoginAt
 
 	time.Sleep(10 * time.Millisecond)
-	secondLoginSess, err := svc.Login(ctx, "ada@example.com", "hunter22hunter")
+	secondLoginSess, err := svc.Login(ctx, "ada@example.com", "Hunter22hunter!")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -147,10 +147,10 @@ func TestLoginSuccessAndFailureModesIndistinguishable(t *testing.T) {
 		t.Fatal(err)
 	}
 	ctx := context.Background()
-	if _, err := svc.SignUp(ctx, "Ada", "ada@example.com", "correct-password"); err != nil {
+	if _, err := svc.SignUp(ctx, "Ada", "ada@example.com", "Correct-password1"); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := svc.Login(ctx, "ada@example.com", "correct-password"); err != nil {
+	if _, err := svc.Login(ctx, "ada@example.com", "Correct-password1"); err != nil {
 		t.Fatal(err)
 	}
 	_, wrongPwErr := svc.Login(ctx, "ada@example.com", "wrong-password")
@@ -167,7 +167,7 @@ func TestRefreshRotatesAndOldTokenStopsWorking(t *testing.T) {
 		t.Fatal(err)
 	}
 	ctx := context.Background()
-	sess, err := svc.SignUp(ctx, "Ada", "ada@example.com", "correct-password")
+	sess, err := svc.SignUp(ctx, "Ada", "ada@example.com", "Correct-password1")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -195,7 +195,7 @@ func TestConcurrentRefreshOnlyOneWins(t *testing.T) {
 		t.Fatal(err)
 	}
 	ctx := context.Background()
-	sess, err := svc.SignUp(ctx, "Ada", "ada@example.com", "correct-password")
+	sess, err := svc.SignUp(ctx, "Ada", "ada@example.com", "Correct-password1")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -226,7 +226,7 @@ func TestRefreshReuseOfRevokedTokenRevokesWholeSession(t *testing.T) {
 		t.Fatal(err)
 	}
 	ctx := context.Background()
-	sess, err := svc.SignUp(ctx, "Ada", "ada@example.com", "correct-password")
+	sess, err := svc.SignUp(ctx, "Ada", "ada@example.com", "Correct-password1")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -253,7 +253,7 @@ func TestLogoutRevokesToken(t *testing.T) {
 		t.Fatal(err)
 	}
 	ctx := context.Background()
-	sess, err := svc.SignUp(ctx, "Ada", "ada@example.com", "correct-password")
+	sess, err := svc.SignUp(ctx, "Ada", "ada@example.com", "Correct-password1")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -272,7 +272,7 @@ func TestCreateAndListOrganizations(t *testing.T) {
 		t.Fatal(err)
 	}
 	ctx := context.Background()
-	sess, err := svc.SignUp(ctx, "Ada", "ada@example.com", "correct-password")
+	sess, err := svc.SignUp(ctx, "Ada", "ada@example.com", "Correct-password1")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -373,7 +373,7 @@ func TestForgotPasswordOnlyEmailsKnownAccounts(t *testing.T) {
 		t.Fatal(err)
 	}
 	ctx := context.Background()
-	if _, err := svc.SignUp(ctx, "Ada", "ada@example.com", "hunter22hunter"); err != nil {
+	if _, err := svc.SignUp(ctx, "Ada", "ada@example.com", "Hunter22hunter!"); err != nil {
 		t.Fatal(err)
 	}
 
@@ -406,12 +406,12 @@ func TestResetPasswordFlow(t *testing.T) {
 		t.Fatal(err)
 	}
 	ctx := context.Background()
-	if _, err := svc.SignUp(ctx, "Ada", "ada@example.com", "hunter22hunter"); err != nil {
+	if _, err := svc.SignUp(ctx, "Ada", "ada@example.com", "Hunter22hunter!"); err != nil {
 		t.Fatal(err)
 	}
 	// SignUp mints a refresh token; log in again to have a second one, so we
 	// can prove ResetPassword revokes ALL of them.
-	if _, err := svc.Login(ctx, "ada@example.com", "hunter22hunter"); err != nil {
+	if _, err := svc.Login(ctx, "ada@example.com", "Hunter22hunter!"); err != nil {
 		t.Fatal(err)
 	}
 
@@ -436,25 +436,25 @@ func TestResetPasswordFlow(t *testing.T) {
 		t.Fatal("expected short password to be rejected")
 	}
 
-	if err := svc.ResetPassword(ctx, rawToken, "brandNewPassword1"); err != nil {
+	if err := svc.ResetPassword(ctx, rawToken, "BrandNewPassword1!"); err != nil {
 		t.Fatal(err)
 	}
 
 	// The old password no longer works; the new one does.
-	if _, err := svc.Login(ctx, "ada@example.com", "hunter22hunter"); err == nil {
+	if _, err := svc.Login(ctx, "ada@example.com", "Hunter22hunter!"); err == nil {
 		t.Fatal("expected old password to be rejected after reset")
 	}
-	if _, err := svc.Login(ctx, "ada@example.com", "brandNewPassword1"); err != nil {
+	if _, err := svc.Login(ctx, "ada@example.com", "BrandNewPassword1!"); err != nil {
 		t.Fatalf("expected new password to work: %v", err)
 	}
 
 	// Reusing the same token must fail (single-use).
-	if err := svc.ResetPassword(ctx, rawToken, "anotherPassword2"); !errors.Is(err, ErrPasswordResetTokenInvalid) {
+	if err := svc.ResetPassword(ctx, rawToken, "AnotherPassword2!"); !errors.Is(err, ErrPasswordResetTokenInvalid) {
 		t.Fatalf("expected ErrPasswordResetTokenInvalid on reuse, got %v", err)
 	}
 
 	// Unknown token is rejected with the same generic error (anti-enumeration).
-	if err := svc.ResetPassword(ctx, "not-a-real-token", "somePassword3"); !errors.Is(err, ErrPasswordResetTokenInvalid) {
+	if err := svc.ResetPassword(ctx, "not-a-real-token", "SomePassword3!"); !errors.Is(err, ErrPasswordResetTokenInvalid) {
 		t.Fatalf("expected ErrPasswordResetTokenInvalid for unknown token, got %v", err)
 	}
 }
@@ -470,7 +470,7 @@ func TestResetPasswordExpiredToken(t *testing.T) {
 		t.Fatal(err)
 	}
 	ctx := context.Background()
-	if _, err := svc.SignUp(ctx, "Ada", "ada@example.com", "hunter22hunter"); err != nil {
+	if _, err := svc.SignUp(ctx, "Ada", "ada@example.com", "Hunter22hunter!"); err != nil {
 		t.Fatal(err)
 	}
 	if err := svc.ForgotPassword(ctx, "ada@example.com"); err != nil {
@@ -484,7 +484,7 @@ func TestResetPasswordExpiredToken(t *testing.T) {
 	}
 
 	current = start.Add(PasswordResetTokenTTL + time.Second)
-	if err := svc.ResetPassword(ctx, rawToken, "brandNewPassword1"); !errors.Is(err, ErrPasswordResetTokenInvalid) {
+	if err := svc.ResetPassword(ctx, rawToken, "BrandNewPassword1!"); !errors.Is(err, ErrPasswordResetTokenInvalid) {
 		t.Fatalf("expected ErrPasswordResetTokenInvalid for expired token, got %v", err)
 	}
 }
@@ -504,7 +504,7 @@ func TestResetPasswordDuringConcurrentRefreshEndsAllSessions(t *testing.T) {
 		t.Fatal(err)
 	}
 	ctx := context.Background()
-	sess, err := svc.SignUp(ctx, "Ada", "ada@example.com", "hunter22hunter")
+	sess, err := svc.SignUp(ctx, "Ada", "ada@example.com", "Hunter22hunter!")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -530,7 +530,7 @@ func TestResetPasswordDuringConcurrentRefreshEndsAllSessions(t *testing.T) {
 		done <- struct{}{}
 	}()
 	go func() {
-		resetErr = svc.ResetPassword(ctx, rawToken, "brandNewPassword1")
+		resetErr = svc.ResetPassword(ctx, rawToken, "BrandNewPassword1!")
 		done <- struct{}{}
 	}()
 	<-done
@@ -545,5 +545,35 @@ func TestResetPasswordDuringConcurrentRefreshEndsAllSessions(t *testing.T) {
 		if _, err := svc.Refresh(ctx, refreshed.RefreshToken); err == nil {
 			t.Fatal("expected the token minted by a racing refresh to be revoked by the password reset, but it still works")
 		}
+	}
+}
+
+func TestValidEmail(t *testing.T) {
+	for _, ok := range []string{"ada@example.com", "a.b+tag@mail.example.co.uk", " Ada@Example.com "} {
+		if !ValidEmail(ok) {
+			t.Errorf("ValidEmail(%q) = false, want true", ok)
+		}
+	}
+	for _, bad := range []string{"kjenkjfnje", "", "ada@", "@example.com", "ada@localhost", "ada@example", "ada@@example.com",
+		"Ada <ada@example.com>", "<ada@example.com>", "ada@example.com.", "ada @example.com", "ada@exa_mple.com", "ada@1.2.3.4"} {
+		if ValidEmail(bad) {
+			t.Errorf("ValidEmail(%q) = true, want false", bad)
+		}
+	}
+}
+
+func TestCheckPassword(t *testing.T) {
+	for _, ok := range []string{"Hunter22hunter!", "Abcdef1_", "Ab1@efgh", "Ab1.efgh", "Pässwört9#"} {
+		if err := CheckPassword(ok); err != nil {
+			t.Errorf("CheckPassword(%q) = %v, want nil", ok, err)
+		}
+	}
+	for _, weak := range []string{"", "Ab1_", "hunter22hunter!", "HUNTERhunter!", "Hunter22hunter", "Hunter22 hunter", "12345678"} {
+		if err := CheckPassword(weak); !errors.Is(err, ErrWeakPassword) {
+			t.Errorf("CheckPassword(%q) = %v, want ErrWeakPassword", weak, err)
+		}
+	}
+	if err := CheckPassword("A1_" + strings.Repeat("a", 70)); !errors.Is(err, ErrPasswordTooLong) {
+		t.Errorf("73-byte password: got %v, want ErrPasswordTooLong", err)
 	}
 }

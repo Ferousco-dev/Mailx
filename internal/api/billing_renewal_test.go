@@ -170,7 +170,7 @@ func newRenewalFixture(t *testing.T, withBox bool) *renewalFixture {
 	mailer := &captureMailer{}
 	f := &renewalFixture{db: db, svc: svc, cfg: cfg, mux: mux, fc: fc, mailer: mailer, renewer: subscriptions.NewRenewer(db, cfg, mailer, nil)}
 	ctx := context.Background()
-	f.owner, err = svc.SignUp(ctx, "Ada", "ada@example.com", "hunter22hunter")
+	f.owner, err = svc.SignUp(ctx, "Ada", "ada@example.com", "Hunter22hunter!")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -228,7 +228,7 @@ func (f *renewalFixture) enable(t *testing.T) {
 
 func TestAutoRenewToggleOwnerOnlyAndNeverCharges(t *testing.T) {
 	f := newRenewalFixture(t, true)
-	other, err := f.svc.SignUp(context.Background(), "Eve", "eve@example.com", "hunter22hunter")
+	other, err := f.svc.SignUp(context.Background(), "Eve", "eve@example.com", "Hunter22hunter!")
 	if err != nil {
 		t.Fatal(err)
 	}

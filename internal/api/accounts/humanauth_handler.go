@@ -54,9 +54,33 @@ func sessionResponseFrom(s humanauth.Session) sessionResponse {
 }
 
 type signupRequest struct {
-	Name     string `json:"name"`
-	Email    string `json:"email"`
-	Password string `json:"password"`
+	Name        string `json:"name"`
+	Email       string `json:"email"`
+	Password    string `json:"password"`
+	AcceptTerms bool   `json:"accept_terms"`
+}
+
+// passwordProblem maps the password rule's errors to the words the web forms
+// use (web/src/lib/password.ts); nil for any other error.
+func passwordProblem(err error) *httpx.APIError {
+	switch {
+	case errors.Is(err, humanauth.ErrWeakPassword):
+		return httpx.NewError(httpx.ErrValidation, "weak_password", "Use at least 8 characters, with a capital letter, a number and a symbol like _ @ or .")
+	case errors.Is(err, humanauth.ErrPasswordTooLong):
+		return httpx.NewError(httpx.ErrValidation, "password_too_long", "Use 72 characters or fewer.")
+	}
+	return nil
+}
+
+// invalidEmail uses the same words as the web forms (web/src/lib/email.ts).
+func invalidEmail() *httpx.APIError {
+	return httpx.NewError(httpx.ErrValidation, "invalid_email", "Enter an email address like you@example.com.")
+}
+
+// termsNotAccepted is the one refusal for every way of creating an account
+// (sign-up, GitHub, invite) without the Terms and Privacy policy accepted.
+func termsNotAccepted() *httpx.APIError {
+	return httpx.NewError(httpx.ErrValidation, "terms_not_accepted", "To create an account, agree to the Terms of service and Privacy policy on the sign-up page.")
 }
 
 func (h *HumanAuthHandler) HandleSignup(w http.ResponseWriter, r *http.Request) {
@@ -69,10 +93,22 @@ func (h *HumanAuthHandler) HandleSignup(w http.ResponseWriter, r *http.Request) 
 		httpx.WriteError(w, r, httpx.NewError(httpx.ErrInvalidRequest, "invalid_json", "request body is not valid JSON"))
 		return
 	}
+	if !req.AcceptTerms {
+		httpx.WriteError(w, r, termsNotAccepted())
+		return
+	}
 	session, err := h.Svc.SignUp(r.Context(), req.Name, req.Email, req.Password)
 	if err != nil {
 		if errors.Is(err, humanauth.ErrEmailTaken) {
 			httpx.WriteError(w, r, httpx.NewError(httpx.ErrConflictType, "email_taken", "an account with this email already exists"))
+			return
+		}
+		if errors.Is(err, humanauth.ErrInvalidEmail) {
+			httpx.WriteError(w, r, invalidEmail())
+			return
+		}
+		if perr := passwordProblem(err); perr != nil {
+			httpx.WriteError(w, r, perr)
 			return
 		}
 		httpx.WriteError(w, r, httpx.NewError(httpx.ErrValidation, "invalid_signup", err.Error()))
@@ -208,6 +244,10 @@ func (h *HumanAuthHandler) HandleResetPassword(w http.ResponseWriter, r *http.Re
 	if err := h.Svc.ResetPassword(r.Context(), req.Token, req.NewPassword); err != nil {
 		if errors.Is(err, humanauth.ErrPasswordResetTokenInvalid) {
 			httpx.WriteError(w, r, httpx.NewError(httpx.ErrValidation, "invalid_reset_token", "this reset link is invalid or has expired"))
+			return
+		}
+		if perr := passwordProblem(err); perr != nil {
+			httpx.WriteError(w, r, perr)
 			return
 		}
 		httpx.WriteError(w, r, httpx.NewError(httpx.ErrValidation, "invalid_reset", err.Error()))
@@ -361,6 +401,10 @@ func (h *HumanAuthHandler) HandleCreateInvite(w http.ResponseWriter, r *http.Req
 			httpx.WriteError(w, r, httpx.NewError(httpx.ErrForbidden, "not_org_owner", "only an organization owner can send invitations"))
 			return
 		}
+		if errors.Is(err, humanauth.ErrInvalidEmail) {
+			httpx.WriteError(w, r, invalidEmail())
+			return
+		}
 		if aerr := subscriptions.PlanLimitAPIError(err, false); aerr != nil {
 			httpx.WriteError(w, r, aerr)
 			return
@@ -376,6 +420,8 @@ type acceptInviteRequest struct {
 	Token    string `json:"token"`
 	Name     string `json:"name"`     // only used when the caller has no existing session
 	Password string `json:"password"` // only used when the caller has no existing session
+	// AcceptTerms is required when the caller has no session (a new account).
+	AcceptTerms bool `json:"accept_terms"`
 }
 
 // HandleAcceptInvite is the single combined accept endpoint (operator
@@ -406,6 +452,10 @@ func (h *HumanAuthHandler) HandleAcceptInvite(w http.ResponseWriter, r *http.Req
 		}
 		existingHumanID = claims.HumanID
 	}
+	if existingHumanID == "" && !req.AcceptTerms { // this would create a new account
+		httpx.WriteError(w, r, termsNotAccepted())
+		return
+	}
 	result, err := h.Svc.AcceptOrgInvitation(r.Context(), req.Token, existingHumanID, req.Name, req.Password)
 	if err != nil {
 		switch {
@@ -417,6 +467,8 @@ func (h *HumanAuthHandler) HandleAcceptInvite(w http.ResponseWriter, r *http.Req
 			httpx.WriteError(w, r, httpx.NewError(httpx.ErrForbidden, "invitation_email_mismatch", "this invitation was sent to a different email address"))
 		case errors.Is(err, humanauth.ErrEmailTaken):
 			httpx.WriteError(w, r, httpx.NewError(httpx.ErrConflictType, "email_taken", "an account with this email already exists; log in and try again"))
+		case passwordProblem(err) != nil:
+			httpx.WriteError(w, r, passwordProblem(err))
 		default:
 			httpx.WriteError(w, r, httpx.NewError(httpx.ErrValidation, "invalid_invitation", err.Error()))
 		}

@@ -34,6 +34,16 @@ func parse(fs *flag.FlagSet, args []string) (help bool, err error) {
 	return false, nil
 }
 
+func isHelp(arg string) bool { return arg == "-h" || arg == "--help" || arg == "help" }
+
+const domainsUsage = `Usage:
+  mailx domains list            Your domains and their state
+  mailx domains add NAME        Add a domain and print the TXT record that proves you own it
+  mailx domains verify NAME     Check the domain's DNS now
+
+DKIM and SPF records are in the dashboard once the domain is verified.
+`
+
 func (a app) flags(name string) *flag.FlagSet {
 	fs := flag.NewFlagSet("mailx "+name, flag.ContinueOnError)
 	fs.SetOutput(a.stderr)
@@ -502,6 +512,11 @@ func (a app) domains(ctx context.Context, args []string) error {
 		return usageError("use `mailx domains list`, `mailx domains add NAME` or `mailx domains verify NAME`")
 	}
 	sub, rest := args[0], args[1:]
+	// Help never needs a sign-in.
+	if isHelp(sub) || (len(rest) > 0 && isHelp(rest[0])) {
+		fmt.Fprint(a.stdout, domainsUsage)
+		return nil
+	}
 	c, _, err := a.client()
 	if err != nil {
 		return err

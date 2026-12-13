@@ -1,0 +1,63 @@
+name: Release CLI
+
+# Push a tag like v0.50.0 to publish the `mailx` CLI. Each build is a single
+# file with no runtime needed. The install scripts (web/public/install.sh,
+# install.ps1) and `mailx update` download these files and check them
+# against checksums.txt before installing.
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: read
+
+jobs:
+  release:
+    name: Build and publish
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Check out
+        uses: actions/checkout@v4
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+
+      - name: Test the CLI
+        run: go test ./cmd/mailxcli/... ./internal/buildinfo/...
+
+      - name: Build every target
+        env:
+          VERSION: ${{ github.ref_name }}
+          COMMIT: ${{ github.sha }}
+          # The hosted MailX address, set as a repository variable
+          # (Settings > Secrets and variables > Actions > Variables).
+          API_URL: ${{ vars.MAILX_API_URL }}
+        run: |
+          set -eu
+          mkdir -p dist
+          pkg=github.com/Ferousco-dev/mailx/internal/buildinfo
+          cfg=github.com/Ferousco-dev/mailx/cmd/mailxcli/internal/config
+          case "$API_URL" in
+            https://*) ;;
+            *) echo "Set the MAILX_API_URL repository variable to the hosted https:// address first." >&2; exit 1 ;;
+          esac
+          for target in linux/amd64 linux/arm64 darwin/amd64 darwin/arm64 windows/amd64 windows/arm64; do
+            os=${target%/*}; arch=${target#*/}
+            ext=""; [ "$os" = windows ] && ext=".exe"
+            CGO_ENABLED=0 GOOS=$os GOARCH=$arch go build -trimpath \
+              -ldflags "-s -w -X $pkg.Version=$VERSION -X $pkg.Commit=${COMMIT:0:7} -X $cfg.DefaultAPIURL=$API_URL" \
+              -o "dist/mailx_${os}_${arch}${ext}" ./cmd/mailxcli
+          done
+          (cd dist && sha256sum mailx_* > checksums.txt)
+          cat dist/checksums.txt
+
+      - name: Publish the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: gh release create "$TAG" dist/* --title "$TAG" --generate-notes --verify-tag

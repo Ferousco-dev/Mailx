@@ -1,1 +1,11 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32"><rect width="32" height="32" rx="8" fill="#0b0b0c"/></svg>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="570 212 723 723" role="img" aria-label="MailX">
+  <style>@media (prefers-color-scheme: dark) { .flap { fill: #f4f4f2 } }</style>
+  <!-- the rocket and its smoke are cut out, so the page shows through -->
+  <mask id="cut"><rect x="570" y="212" width="723" height="723" fill="#fff"/><path d="M922,306 C876,312 843,400 837,522 C814,538 796,563 793,600 C842,584 1002,584 1051,600 C1048,563 1030,538 1007,522 C1001,400 968,312 922,306 Z"/><path d="M881,586 H963 L952,606 H892 Z"/><path d="M909,626 C912,619 932,619 935,626 C938,688 955,730 985,765 C1030,760 1060,790 1062,822 C1110,815 1150,845 1162,885 L1170,925 H712 L716,885 C728,850 755,833 782,842 C790,790 820,758 858,752 C890,720 906,688 909,626 Z"/></mask>
+  <g mask="url(#cut)">
+    <path fill="#9a9a9e" d="M580,500 C580,472 602,450 630,450 H797 C812,340 862,262 922,262 C982,262 1032,340 1047,450 H1233 C1261,450 1283,472 1283,500 V546 L947,651 C931,656 913,656 897,651 L580,556 Z"/>
+    <path class="flap" fill="#0b0b0c" d="M580,606 C580,590 592,580 607,585 L906,669 C916,672 928,672 938,669 L1256,582 C1271,578 1283,588 1283,604 V835 C1283,863 1261,885 1233,885 H630 C602,885 580,863 580,835 Z"/>
+  </g>
+  <circle cx="922" cy="385" r="18" fill="#9a9a9e"/>
+  <circle cx="922" cy="445" r="15" fill="#9a9a9e"/>
+</svg>

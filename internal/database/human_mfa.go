@@ -228,13 +228,19 @@ const unusablePasswordHash = "!oauth-no-password"
 // password first, then link, or reset the password.
 var ErrOAuthAccountRequiresPasswordLogin = errors.New("database: an account with this email already has a password; log in with it to link this sign-in method")
 
+// ErrOAuthNewAccountNeedsTerms: the sign-in would create a new account, but it
+// did not start from the sign-up page with the Terms and Privacy policy accepted.
+var ErrOAuthNewAccountNeedsTerms = errors.New("database: creating an account needs the terms accepted")
+
 // ResolveOAuthHuman finds or creates the human for a provider identity, in one
 // transaction: (1) an existing identity link wins; (2) otherwise a human with
 // the same (case-insensitive, same normalization as CreateHuman) email is
 // LINKED, not duplicated - but ONLY if that account has no real password (see
 // ErrOAuthAccountRequiresPasswordLogin); (3) otherwise a new human is created
-// with an unusable password. Callers must only pass a provider-verified email.
-func (db *DB) ResolveOAuthHuman(ctx context.Context, provider, providerUserID, email, name string, avatarURL *string) (Human, bool, error) {
+// with an unusable password, but only when mayCreate (the person accepted the
+// Terms and Privacy policy); otherwise ErrOAuthNewAccountNeedsTerms and nothing
+// is written. Callers must only pass a provider-verified email.
+func (db *DB) ResolveOAuthHuman(ctx context.Context, provider, providerUserID, email, name string, avatarURL *string, mayCreate bool) (Human, bool, error) {
 	tx, err := db.pool.Begin(ctx)
 	if err != nil {
 		return Human{}, false, normalizeErr(err)
@@ -253,6 +259,9 @@ func (db *DB) ResolveOAuthHuman(ctx context.Context, provider, providerUserID, e
 			return Human{}, false, ErrOAuthAccountRequiresPasswordLogin
 		}
 		if errors.Is(err, pgx.ErrNoRows) {
+			if !mayCreate {
+				return Human{}, false, ErrOAuthNewAccountNeedsTerms
+			}
 			id, idErr := newID()
 			if idErr != nil {
 				return Human{}, false, idErr

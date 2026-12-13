@@ -1,4 +1,6 @@
 import { PageHead } from "./Shell";
+import { SkelTable } from "./Skeleton";
+import EmptyState from "./EmptyState";
 import { useEffect, useState } from "react";
 import { ApiError } from "../lib/api";
 import { currentOrg, orgApi } from "../lib/account";
@@ -8,8 +10,8 @@ const when = (iso: string) => new Date(iso).toLocaleString("en-US", { month: "sh
 
 export function EmailRows({ rows, error }: { rows: Email[] | null; error: string | null }) {
   if (error) return <p className="empty">{error}</p>;
-  if (!rows) return <p className="empty">Loading...</p>;
-  if (rows.length === 0) return <p className="empty">Nothing sent yet. Emails show up here as soon as you send one.</p>;
+  if (!rows) return <SkelTable />;
+  if (rows.length === 0) return <EmptyState bare art="emails" title="No emails yet" text="They show up here as soon as you send one." />;
   return (
     <div className="table emails" role="table">
       <div className="tr th" role="row"><span>To</span><span>Subject</span><span>Status</span><span>Sent</span></div>

@@ -42,6 +42,9 @@ var (
 	// pre-registered a victim's email with a password they control capture
 	// the victim's own subsequent OAuth login onto the attacker's account.
 	ErrOAuthAccountRequiresPasswordLogin = errors.New("humanauth: an account with this email already has a password; log in with it first to link this sign-in method")
+	// ErrTermsNotAccepted: the request would create an account without the
+	// Terms and Privacy policy accepted.
+	ErrTermsNotAccepted = errors.New("humanauth: the terms must be accepted to create an account")
 )
 
 // OAuthProvider is one configured provider. Endpoint URLs must be https.
@@ -126,7 +129,15 @@ func WithOAuthProvider(p *OAuthProvider) Option {
 func (s *Service) OAuthConfigured(provider string) bool { return s.oauth[provider] != nil }
 
 // StartOAuth creates a single-use state and returns the provider consent URL.
-func (s *Service) StartOAuth(ctx context.Context, provider string) (string, error) {
+// termsMark ends the raw state of a sign-in started from the sign-up page with
+// the Terms and Privacy policy accepted. Only the state's hash is stored, so a
+// state cannot gain the mark later: any change makes it unknown.
+const termsMark = ".t"
+
+// StartOAuth begins a provider sign-in. acceptTerms says the person ticked the
+// Terms and Privacy policy box; without it the sign-in can only reach an
+// existing account, never create one.
+func (s *Service) StartOAuth(ctx context.Context, provider string, acceptTerms bool) (string, error) {
 	p := s.oauth[provider]
 	if p == nil {
 		return "", ErrOAuthProviderNotConfigured
@@ -134,6 +145,9 @@ func (s *Service) StartOAuth(ctx context.Context, provider string) (string, erro
 	state, err := generateRawToken()
 	if err != nil {
 		return "", err
+	}
+	if acceptTerms {
+		state += termsMark
 	}
 	if err := s.db.CreateOAuthState(ctx, hashRawToken(state), provider, s.now().Add(OAuthStateTTL)); err != nil {
 		return "", fmt.Errorf("humanauth: store oauth state: %w", err)
@@ -201,9 +215,12 @@ func (s *Service) CompleteOAuth(ctx context.Context, provider, code, state strin
 	if strings.HasPrefix(u.AvatarURL, "https://") {
 		avatar = &u.AvatarURL
 	}
-	h, _, err := s.db.ResolveOAuthHuman(ctx, provider, u.ID, u.Email, name, avatar)
+	h, _, err := s.db.ResolveOAuthHuman(ctx, provider, u.ID, u.Email, name, avatar, strings.HasSuffix(state, termsMark))
 	if errors.Is(err, database.ErrOAuthAccountRequiresPasswordLogin) {
 		return Session{}, ErrOAuthAccountRequiresPasswordLogin
+	}
+	if errors.Is(err, database.ErrOAuthNewAccountNeedsTerms) {
+		return Session{}, ErrTermsNotAccepted
 	}
 	if err != nil {
 		return Session{}, fmt.Errorf("humanauth: resolve oauth human: %w", err)

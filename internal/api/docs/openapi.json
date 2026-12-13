@@ -290,7 +290,7 @@
         "responses": {
           "201": {"description": "Created", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Session"}}}},
           "409": {"description": "Email already registered", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/APIError"}}}},
-          "422": {"description": "Validation error", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/APIError"}}}}
+          "422": {"description": "Validation error, or terms_not_accepted when accept_terms is not true", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/APIError"}}}}
         }
       }
     },
@@ -311,7 +311,7 @@
         "summary": "Start Google/GitHub sign-in",
         "description": "Public. provider is google or github. Returns the provider consent URL carrying a single-use, 10-minute state value. 404 oauth_provider_not_configured when that provider's MAILX_*_OAUTH_CLIENT_ID/SECRET are unset. IP rate-limited like login.",
         "security": [],
-        "parameters": [{"name": "provider", "in": "path", "required": true, "schema": {"type": "string", "enum": ["google", "github"]}}],
+        "parameters": [{"name": "provider", "in": "path", "required": true, "schema": {"type": "string", "enum": ["google", "github"]}}, {"name": "accept_terms", "in": "query", "required": false, "description": "true when started from the sign-up page with the Terms of service and Privacy policy accepted. Only then can the callback create a new account; without it the callback can only sign in to an existing one (422 terms_not_accepted otherwise).", "schema": {"type": "boolean"}}],
         "responses": {
           "200": {"description": "OK", "content": {"application/json": {"schema": {"type": "object", "properties": {"authorization_url": {"type": "string"}}}}}},
           "404": {"description": "Provider not configured", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/APIError"}}}}
@@ -331,7 +331,8 @@
         "responses": {
           "200": {"description": "OK", "content": {"application/json": {"schema": {"oneOf": [{"$ref": "#/components/schemas/Session"}, {"$ref": "#/components/schemas/MFAChallenge"}]}}}},
           "401": {"description": "invalid_oauth_state or oauth_provider_error", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/APIError"}}}},
-          "404": {"description": "Provider not configured", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/APIError"}}}}
+          "404": {"description": "Provider not configured", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/APIError"}}}},
+          "422": {"description": "terms_not_accepted: this sign-in would create a new account but did not start with accept_terms=true", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/APIError"}}}}
         }
       }
     },
@@ -508,7 +509,7 @@
         "summary": "Get the caller's profile and organizations",
         "description": "Requires a human access token (HumanAuth).",
         "security": [{"HumanAuth": []}],
-        "responses": { "200": {"description": "OK", "content": {"application/json": {"schema": {"type": "object", "properties": {"id": {"type": "string"}, "name": {"type": "string"}, "email": {"type": "string"}, "avatar_url": {"type": "string", "nullable": true}, "last_login_at": {"type": "string", "format": "date-time", "nullable": true}, "email_verified_at": {"type": "string", "format": "date-time", "nullable": true, "description": "Null until the account's email is verified. When email_verification_required is true, the account cannot act on an organization (dashboard API, owner actions, CLI approval) until it is set (DEC-265)."}, "email_verification_required": {"type": "boolean", "description": "True when this server can send confirmation emails, so a confirmed email is required. False on a server with no system mailer: nothing is gated."}, "created_at": {"type": "string", "format": "date-time"}, "organizations": {"type": "array", "items": {"$ref": "#/components/schemas/Organization"}}}}}}}, "401": {"description": "Missing or invalid access token", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/APIError"}}}} }
+        "responses": { "200": {"description": "OK", "content": {"application/json": {"schema": {"type": "object", "properties": {"id": {"type": "string"}, "name": {"type": "string"}, "email": {"type": "string"}, "avatar_url": {"type": "string", "nullable": true}, "last_login_at": {"type": "string", "format": "date-time", "nullable": true}, "email_verified_at": {"type": "string", "format": "date-time", "nullable": true, "description": "Null until the account's email is verified. When email_verification_required is true, the account cannot act on an organization (dashboard API, owner actions, CLI approval) until it is set (DEC-265)."}, "email_verification_required": {"type": "boolean", "description": "True when this server can send confirmation emails, so a confirmed email is required. False on a server with no system mailer: nothing is gated."}, "mfa_enabled": {"type": "boolean", "description": "True once two-step sign-in (TOTP) is confirmed for this account."}, "created_at": {"type": "string", "format": "date-time"}, "organizations": {"type": "array", "items": {"$ref": "#/components/schemas/Organization"}}}}}}}, "401": {"description": "Missing or invalid access token", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/APIError"}}}} }
       },
       "patch": {
         "summary": "Update the caller's name and/or avatar_url",
@@ -516,6 +517,41 @@
         "security": [{"HumanAuth": []}],
         "requestBody": {"required": true, "content": {"application/json": {"schema": {"type": "object", "properties": {"name": {"type": "string", "minLength": 1, "maxLength": 200}, "avatar_url": {"type": "string", "description": "Absolute http(s) URL, max 2048 chars; empty string clears it."}}}}}},
         "responses": { "200": {"description": "OK", "content": {"application/json": {"schema": {"type": "object", "properties": {"id": {"type": "string"}, "name": {"type": "string"}, "email": {"type": "string"}, "avatar_url": {"type": "string", "nullable": true}, "last_login_at": {"type": "string", "format": "date-time", "nullable": true}, "email_verified_at": {"type": "string", "format": "date-time", "nullable": true, "description": "Null until the account's email is verified. When email_verification_required is true, the account cannot act on an organization (dashboard API, owner actions, CLI approval) until it is set (DEC-265)."}, "email_verification_required": {"type": "boolean", "description": "True when this server can send confirmation emails, so a confirmed email is required. False on a server with no system mailer: nothing is gated."}, "created_at": {"type": "string", "format": "date-time"}, "organizations": {"type": "array", "items": {"$ref": "#/components/schemas/Organization"}}}}}}}, "401": {"description": "Missing or invalid access token", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/APIError"}}}}, "422": {"description": "Invalid name or URL", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/APIError"}}}} }
+      }
+    },
+    "/me/avatar": {
+      "put": {
+        "summary": "Upload the caller's profile picture",
+        "description": "Requires a human access token (HumanAuth). The body is the image itself (PNG, JPEG or GIF, at most 5 MB and 4096 x 4096 pixels), with its type as Content-Type. MailX crops it to a square and stores a fresh 256 x 256 JPEG; nothing else from the file is kept. Each upload gets a new random address in avatar_url (/v1/avatars/{id}) and the old one stops working. Limited to a few uploads a minute per person. Returns the profile, as GET /v1/me.",
+        "security": [{"HumanAuth": []}],
+        "requestBody": {"required": true, "content": {"image/png": {"schema": {"type": "string", "format": "binary"}}, "image/jpeg": {"schema": {"type": "string", "format": "binary"}}, "image/gif": {"schema": {"type": "string", "format": "binary"}}}},
+        "responses": {
+          "200": {"description": "Saved; the profile with the new avatar_url"},
+          "401": {"description": "Missing or invalid access token", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/APIError"}}}},
+          "415": {"description": "Not a PNG, JPEG or GIF Content-Type", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/APIError"}}}},
+          "422": {"description": "Not a readable image (invalid_image) or too large (image_too_large)", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/APIError"}}}},
+          "429": {"description": "Too many uploads (avatar_rate_limited)", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/APIError"}}}}
+        }
+      },
+      "delete": {
+        "summary": "Remove the caller's profile picture",
+        "description": "Requires a human access token (HumanAuth). Deletes the uploaded picture and clears avatar_url. Returns the profile, as GET /v1/me.",
+        "security": [{"HumanAuth": []}],
+        "responses": {
+          "200": {"description": "Removed"},
+          "401": {"description": "Missing or invalid access token", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/APIError"}}}}
+        }
+      }
+    },
+    "/avatars/{id}": {
+      "get": {
+        "summary": "Get an uploaded profile picture",
+        "description": "No sign-in: the id is random and appears only in that person's avatar_url. Always image/jpeg with nosniff and a locked-down Content-Security-Policy; cached for good, since a new upload gets a new id.",
+        "parameters": [{"name": "id", "in": "path", "required": true, "schema": {"type": "string", "pattern": "^[0-9a-f]{32}$"}}],
+        "responses": {
+          "200": {"description": "The picture", "content": {"image/jpeg": {"schema": {"type": "string", "format": "binary"}}}},
+          "404": {"description": "No such picture (removed or replaced)"}
+        }
       }
     },
     "/orgs/{id}": {
@@ -625,7 +661,7 @@
           "200": {"description": "OK. \"session\" is present only when this call created a new account.", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/AcceptInviteResponse"}}}},
           "403": {"description": "Invitation is for a different email than the authenticated account", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/APIError"}}}},
           "409": {"description": "An account with the invitation's email already exists (log in and retry)", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/APIError"}}}},
-          "422": {"description": "Invalid request, or the invitation token is invalid/expired/accepted", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/APIError"}}}}
+          "422": {"description": "Invalid request, terms_not_accepted (new account without accept_terms), or the invitation token is invalid/expired/accepted", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/APIError"}}}}
         }
       }
     },
@@ -927,7 +963,7 @@
         "operationId": "getEmailsId"
       }
     },
-    "/usage": {"get": {"summary": "Balance and today's sending allowance", "description": "Requires emails:read. Returns the account's prepaid balance (credit_emails) and today's usage in recipients (UTC day). Every account gets free_daily free emails a day; past that each recipient uses one credit. A send that would go past the free allowance without enough credit, or past daily_cap, is refused with 429 daily_send_limit_reached. metered is false on a self-hosted server without billing, where nothing is counted or charged.", "responses": {"200": {"description": "OK", "content": {"application/json": {"schema": {"type": "object", "properties": {"metered": {"type": "boolean"}, "plan": {"type": "string", "enum": ["free", "payg", "plus", "pro"], "description": "plus and pro are retired monthly plans that last until their paid period ends"}, "credit_emails": {"type": "integer"}, "used_today": {"type": "integer"}, "free_daily": {"type": "integer"}, "free_left_today": {"type": "integer"}, "daily_cap": {"type": "integer"}}}}}}, "401": {"description": "Missing or invalid API key", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/APIError"}}}}, "403": {"description": "API key lacks emails:read", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/APIError"}}}}}}},
+    "/usage": {"get": {"tags": ["Usage"], "summary": "Balance and today's sending allowance", "description": "Requires emails:read. Returns the account's prepaid balance (credit_emails) and today's usage in recipients (UTC day). Every account gets free_daily free emails a day; past that each recipient uses one credit. A send that would go past the free allowance without enough credit, or past daily_cap, is refused with 429 daily_send_limit_reached. metered is false on a self-hosted server without billing, where nothing is counted or charged.", "responses": {"200": {"description": "OK", "content": {"application/json": {"schema": {"type": "object", "properties": {"metered": {"type": "boolean"}, "plan": {"type": "string", "enum": ["free", "payg", "plus", "pro"], "description": "plus and pro are retired monthly plans that last until their paid period ends"}, "credit_emails": {"type": "integer"}, "used_today": {"type": "integer"}, "free_daily": {"type": "integer"}, "free_left_today": {"type": "integer"}, "daily_cap": {"type": "integer"}}}}}}, "401": {"description": "Missing or invalid API key", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/APIError"}}}}, "403": {"description": "API key lacks emails:read", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/APIError"}}}}}}},
     "/events": {
       "get": {
         "summary": "List durable events",
@@ -3477,11 +3513,12 @@
       },
       "SignUpRequest": {
         "type": "object",
-        "required": ["name", "email", "password"],
+        "required": ["name", "email", "password", "accept_terms"],
         "properties": {
           "name": {"type": "string", "example": "Ada Lovelace"},
           "email": {"type": "string", "format": "email"},
-          "password": {"type": "string", "format": "password", "minLength": 8}
+          "password": {"type": "string", "format": "password", "minLength": 8, "maxLength": 72, "description": "At least 8 characters with a capital letter, a number and a symbol; at most 72 bytes. Otherwise 422 weak_password or password_too_long. The email must be a real address with a dotted domain, otherwise 422 invalid_email."},
+          "accept_terms": {"type": "boolean", "description": "Must be true: the person agreed to the Terms of service and Privacy policy. Otherwise 422 terms_not_accepted and nothing is created."}
         }
       },
       "LoginRequest": {
@@ -3592,7 +3629,8 @@
         "properties": {
           "token": {"type": "string"},
           "name": {"type": "string", "description": "Required only when accepting with no existing session (creates the account)."},
-          "password": {"type": "string", "format": "password", "minLength": 8, "description": "Required only when accepting with no existing session (creates the account)."}
+          "password": {"type": "string", "format": "password", "minLength": 8, "description": "Required only when accepting with no existing session (creates the account)."},
+          "accept_terms": {"type": "boolean", "description": "Must be true when accepting with no existing session (creates the account): the person agreed to the Terms of service and Privacy policy. Otherwise 422 terms_not_accepted."}
         }
       },
       "AcceptInviteResponse": {
@@ -5598,6 +5636,10 @@
     {
       "name": "Emails",
       "description": "Send transactional email, list and retrieve past sends, and inspect delivery events."
+    },
+    {
+      "name": "Usage",
+      "description": "Your balance and how many emails you sent today."
     },
     {
       "name": "Domains",

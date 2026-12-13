@@ -9,6 +9,9 @@ export default defineConfig({
     port: 5173,
     strictPort: true,
     proxy: {
+      // The API reference is served by the API itself.
+      "/docs": "http://localhost:8080",
+      "/openapi.json": "http://localhost:8080",
       "/v1": {
         target: "http://localhost:8080",
         // GitHub sends the browser back to /v1/auth/oauth/github/callback.

@@ -80,7 +80,7 @@ func codeAt(t *testing.T, secret string, now time.Time) string {
 
 func loginChallenge(t *testing.T, svc *Service, email string) string {
 	t.Helper()
-	_, err := svc.Login(context.Background(), email, "password123")
+	_, err := svc.Login(context.Background(), email, "Password123!")
 	var mfa *MFARequiredError
 	if !errors.As(err, &mfa) || mfa.ChallengeToken == "" {
 		t.Fatalf("expected MFA challenge, got %v", err)
@@ -91,7 +91,7 @@ func loginChallenge(t *testing.T, svc *Service, email string) string {
 func TestMFAFullFlow(t *testing.T) {
 	f := newMFAService(t)
 	svc, ctx := f.svc, context.Background()
-	sess, err := svc.SignUp(ctx, "Ada", "ada@example.com", "password123")
+	sess, err := svc.SignUp(ctx, "Ada", "ada@example.com", "Password123!")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -105,7 +105,7 @@ func TestMFAFullFlow(t *testing.T) {
 		t.Fatalf("bad enrollment: %+v", enr)
 	}
 	// Not active before confirm: login still yields a full session.
-	if _, err := svc.Login(ctx, "ada@example.com", "password123"); err != nil {
+	if _, err := svc.Login(ctx, "ada@example.com", "Password123!"); err != nil {
 		t.Fatalf("login before confirm: %v", err)
 	}
 	if err := svc.ConfirmMFA(ctx, id, "000000"); !errors.Is(err, ErrMFACodeInvalid) && codeAt(t, enr.Secret, *f.clock) != "000000" {
@@ -177,10 +177,10 @@ func TestMFAFullFlow(t *testing.T) {
 	if err := svc.DisableMFA(ctx, id, "wrong-password"); !errors.Is(err, ErrInvalidCredentials) {
 		t.Fatalf("disable wrong password: %v", err)
 	}
-	if err := svc.DisableMFA(ctx, id, "password123"); err != nil {
+	if err := svc.DisableMFA(ctx, id, "Password123!"); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := svc.Login(ctx, "ada@example.com", "password123"); err != nil {
+	if _, err := svc.Login(ctx, "ada@example.com", "Password123!"); err != nil {
 		t.Fatalf("login after disable: %v", err)
 	}
 }
@@ -190,7 +190,7 @@ func TestMFANotConfigured(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	sess, err := svc.SignUp(context.Background(), "B", "b@example.com", "password123")
+	sess, err := svc.SignUp(context.Background(), "B", "b@example.com", "Password123!")
 	if err != nil {
 		t.Fatal(err)
 	}

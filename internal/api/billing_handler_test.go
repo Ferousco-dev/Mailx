@@ -124,7 +124,7 @@ func chargeSuccess(tenantID, plan, ref string, amount int64) []byte {
 func TestBillingCheckoutOwnerOnly(t *testing.T) {
 	b := newBillingAPI(t)
 	ctx := context.Background()
-	owner, err := b.svc.SignUp(ctx, "Ada", "ada@example.com", "hunter22hunter")
+	owner, err := b.svc.SignUp(ctx, "Ada", "ada@example.com", "Hunter22hunter!")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -132,7 +132,7 @@ func TestBillingCheckoutOwnerOnly(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	other, err := b.svc.SignUp(ctx, "Eve", "eve@example.com", "hunter22hunter")
+	other, err := b.svc.SignUp(ctx, "Eve", "eve@example.com", "Hunter22hunter!")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -160,7 +160,7 @@ func TestBillingCheckoutOwnerOnly(t *testing.T) {
 
 func TestBillingCheckoutRejectsInvalidRequestsBeforePaystack(t *testing.T) {
 	b := newBillingAPI(t)
-	owner, err := b.svc.SignUp(context.Background(), "Ada", "ada@example.com", "hunter22hunter")
+	owner, err := b.svc.SignUp(context.Background(), "Ada", "ada@example.com", "Hunter22hunter!")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -380,9 +380,9 @@ func mustSign(t *testing.T, key string, body []byte) string {
 func TestBillingSubscriptionMembersOnly(t *testing.T) {
 	b := newBillingAPI(t)
 	ctx := context.Background()
-	owner, _ := b.svc.SignUp(ctx, "Ada", "ada@example.com", "hunter22hunter")
+	owner, _ := b.svc.SignUp(ctx, "Ada", "ada@example.com", "Hunter22hunter!")
 	org, _ := b.svc.CreateOrganization(ctx, owner.Human.ID, "Acme", "")
-	other, _ := b.svc.SignUp(ctx, "Eve", "eve@example.com", "hunter22hunter")
+	other, _ := b.svc.SignUp(ctx, "Eve", "eve@example.com", "Hunter22hunter!")
 	rec := b.do(t, "GET", "/v1/billing/subscription?tenant_id="+org.ID, owner.AccessToken, nil)
 	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"plan":"free"`) {
 		t.Fatalf("member: %d %s", rec.Code, rec.Body)
@@ -395,7 +395,7 @@ func TestBillingSubscriptionMembersOnly(t *testing.T) {
 func TestBillingSubscriptionShowsActivePaidPeriod(t *testing.T) {
 	b := newBillingAPI(t)
 	ctx := context.Background()
-	owner, err := b.svc.SignUp(ctx, "Ada", "ada@example.com", "hunter22hunter")
+	owner, err := b.svc.SignUp(ctx, "Ada", "ada@example.com", "Hunter22hunter!")
 	if err != nil {
 		t.Fatal(err)
 	}

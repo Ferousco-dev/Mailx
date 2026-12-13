@@ -14,16 +14,24 @@ import Emails from "./app/Emails";
 import Domains from "./app/Domains";
 import ApiKeys from "./app/ApiKeys";
 import Billing from "./app/Billing";
+import Metrics from "./app/Metrics";
+import Settings from "./app/Settings";
 import { currentHuman, onSessionChange, restore } from "./lib/session";
 import { currentOrg, useMe } from "./lib/account";
+import Landing from "./landing/Landing";
+import { Privacy, Terms } from "./landing/Pages";
+import { Docs } from "./landing/Docs";
 import { navigate, safeNext, useLocation } from "./lib/router";
 
 // Pages anyone can open. The two email-link pages work signed in or out.
 const SIGNED_OUT_ONLY = new Set(["/login", "/signup", "/forgot-password"]);
-const EITHER = new Set(["/reset-password", "/verify-email", "/v1/auth/oauth/github/callback"]);
+const EITHER = new Set(["/reset-password", "/verify-email", "/v1/auth/oauth/github/callback", "/guide", "/privacy", "/terms"]);
 
 export default function App() {
-  const { path, search } = useLocation();
+  const loc = useLocation();
+  // Static hosts may serve the pre-rendered pages as /privacy/; treat that as /privacy.
+  const path = loc.path.length > 1 ? loc.path.replace(/\/+$/, "") : loc.path;
+  const { search } = loc;
   const params = new URLSearchParams(search);
   const [ready, setReady] = useState(false);
   const [, bump] = useState(0);
@@ -34,14 +42,18 @@ export default function App() {
   }, []);
 
   const signedIn = currentHuman() !== null;
-  const open = SIGNED_OUT_ONLY.has(path) || EITHER.has(path);
+  const open = SIGNED_OUT_ONLY.has(path) || EITHER.has(path) || path.startsWith("/guide/");
 
   useEffect(() => {
     if (!ready) return;
-    if (!signedIn && !open) navigate(`/login?next=${encodeURIComponent(path + search)}`, true);
+    if (!signedIn && !open && path !== "/") navigate(`/login?next=${encodeURIComponent(path + search)}`, true);
     else if (signedIn && SIGNED_OUT_ONLY.has(path)) navigate(safeNext(params.get("next")), true);
   }, [ready, signedIn, open, path, search]); // eslint-disable-line react-hooks/exhaustive-deps
 
+  // Public pages need no session, so they show at once (no blank flash over the pre-rendered HTML).
+  if (path === "/guide" || path.startsWith("/guide/")) return <Docs path={path} />;
+  if (path === "/privacy") return <Privacy />;
+  if (path === "/terms") return <Terms />;
   if (!ready) return null;
   if (path === "/v1/auth/oauth/github/callback") return <OAuthCallback search={search} />;
   if (path === "/verify-email") return <VerifyEmail token={params.get("token")} />;
@@ -49,6 +61,7 @@ export default function App() {
   if (path === "/login") return <Login next={params.get("next")} />;
   if (path === "/signup") return <Signup next={params.get("next")} />;
   if (path === "/forgot-password") return <ForgotPassword />;
+  if (!signedIn && path === "/") return <Landing />; // the public home page
   if (!signedIn) return null;
   return <SignedIn path={path} params={params} />;
 }
@@ -61,6 +74,6 @@ function SignedIn({ path, params }: { path: string; params: URLSearchParams }) {
   if (me.email_verification_required && !me.email_verified_at) return <CheckEmail />;
   if (path === "/cli") return <CliApprove code={params.get("code")} />;
   if (path === "/setup" || !currentOrg()) return <Onboarding />;
-  const Page = { "/": Overview, "/emails": Emails, "/domains": Domains, "/api-keys": ApiKeys, "/billing": Billing }[path] ?? Overview;
+  const Page = { "/": Overview, "/emails": Emails, "/metrics": Metrics, "/domains": Domains, "/api-keys": ApiKeys, "/billing": Billing, "/settings": Settings }[path] ?? Overview;
   return <Shell><Page /></Shell>;
 }

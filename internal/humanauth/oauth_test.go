@@ -51,9 +51,12 @@ func (f *fakeGoogle) provider() *OAuthProvider {
 	return p
 }
 
-func startState(t *testing.T, svc *Service) string {
+// startState begins a sign-in from the sign-up page (Terms accepted).
+func startState(t *testing.T, svc *Service) string { return startStateWith(t, svc, true) }
+
+func startStateWith(t *testing.T, svc *Service, acceptTerms bool) string {
 	t.Helper()
-	u, err := svc.StartOAuth(context.Background(), "google")
+	u, err := svc.StartOAuth(context.Background(), "google", acceptTerms)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -98,7 +101,7 @@ func TestOAuthNewAccountLinkAndState(t *testing.T) {
 	// PR #26): silently linking here would let an attacker who pre-registers
 	// a victim's email with a password they control capture the victim's own
 	// later OAuth login onto the attacker's account.
-	if _, err := svc.SignUp(ctx, "Alan", "alan@example.com", "password123"); err != nil {
+	if _, err := svc.SignUp(ctx, "Alan", "alan@example.com", "Password123!"); err != nil {
 		t.Fatal(err)
 	}
 	fg.sub, fg.email = "g-456", "ALAN@example.com"
@@ -106,7 +109,7 @@ func TestOAuthNewAccountLinkAndState(t *testing.T) {
 		t.Fatalf("expected ErrOAuthAccountRequiresPasswordLogin, got %v", err)
 	}
 	// The password account must be entirely untouched by the refused attempt.
-	if _, err := svc.Login(ctx, "alan@example.com", "password123"); err != nil {
+	if _, err := svc.Login(ctx, "alan@example.com", "Password123!"); err != nil {
 		t.Fatalf("password account should be unaffected by the refused link: %v", err)
 	}
 
@@ -163,7 +166,7 @@ func TestOAuthProviderErrorsAndNotConfigured(t *testing.T) {
 	if _, err := svc.CompleteOAuth(ctx, "google", "good-code", startState(t, svc)); !errors.Is(err, ErrOAuthProvider) {
 		t.Fatalf("unverified email: %v", err)
 	}
-	if _, err := svc.StartOAuth(ctx, "github"); !errors.Is(err, ErrOAuthProviderNotConfigured) {
+	if _, err := svc.StartOAuth(ctx, "github", true); !errors.Is(err, ErrOAuthProviderNotConfigured) {
 		t.Fatalf("github not configured: %v", err)
 	}
 	if _, err := svc.CompleteOAuth(ctx, "github", "x", "y"); !errors.Is(err, ErrOAuthProviderNotConfigured) {
@@ -201,5 +204,41 @@ func TestOAuthRespectsMFA(t *testing.T) {
 	var mfa *MFARequiredError
 	if !errors.As(err, &mfa) {
 		t.Fatalf("oauth on MFA account returned %v, want MFARequiredError", err)
+	}
+}
+
+// A sign-in that did not start with the Terms accepted can reach an existing
+// account but never create one, and the mark can't be added to a state later.
+func TestOAuthCreatesAccountOnlyWithTermsAccepted(t *testing.T) {
+	fg := newFakeGoogle(t)
+	db := newTestDB(t)
+	svc, err := NewService(db, testSecret(), WithOAuthProvider(fg.provider()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+
+	if _, err := svc.CompleteOAuth(ctx, "google", "good-code", startStateWith(t, svc, false)); !errors.Is(err, ErrTermsNotAccepted) {
+		t.Fatalf("new account without terms: got %v, want ErrTermsNotAccepted", err)
+	}
+	if _, err := db.GetHumanByEmail(ctx, "grace@example.com"); err == nil {
+		t.Fatal("an account was created without the terms accepted")
+	}
+
+	// Adding the mark to a state from the login page makes it unknown.
+	plain := startStateWith(t, svc, false)
+	if _, err := svc.CompleteOAuth(ctx, "google", "good-code", plain+termsMark); !errors.Is(err, ErrOAuthStateInvalid) {
+		t.Fatalf("tampered state: got %v, want ErrOAuthStateInvalid", err)
+	}
+
+	// With the terms accepted the account is created...
+	s1, err := svc.CompleteOAuth(ctx, "google", "good-code", startStateWith(t, svc, true))
+	if err != nil {
+		t.Fatalf("new account with terms: %v", err)
+	}
+	// ...and later sign-ins from the login page (no box) reach it.
+	s2, err := svc.CompleteOAuth(ctx, "google", "good-code", startStateWith(t, svc, false))
+	if err != nil || s2.Human.ID != s1.Human.ID {
+		t.Fatalf("existing account from login page: %v", err)
 	}
 }

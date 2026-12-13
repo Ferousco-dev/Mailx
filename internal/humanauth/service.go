@@ -11,9 +11,11 @@ import (
 	"log/slog"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/Ferousco-dev/mailx/internal/database"
 	"github.com/Ferousco-dev/mailx/internal/secretbox"
+	"github.com/Ferousco-dev/mailx/internal/suppression"
 	"golang.org/x/crypto/bcrypt"
 )
 
@@ -200,8 +202,14 @@ func (s *Service) mintSession(ctx context.Context, h database.Human) (Session, e
 func (s *Service) SignUp(ctx context.Context, name, email, password string) (Session, error) {
 	name = strings.TrimSpace(name)
 	email = strings.TrimSpace(email)
-	if name == "" || email == "" || len(password) < 8 {
-		return Session{}, fmt.Errorf("humanauth: name, email, and a password of at least 8 characters are required")
+	if name == "" || email == "" {
+		return Session{}, fmt.Errorf("humanauth: name and email are required")
+	}
+	if err := CheckPassword(password); err != nil {
+		return Session{}, err
+	}
+	if !ValidEmail(email) {
+		return Session{}, ErrInvalidEmail
 	}
 	hash, err := bcrypt.GenerateFromPassword([]byte(password), bcrypt.DefaultCost)
 	if err != nil {
@@ -431,8 +439,8 @@ func (s *Service) ForgotPassword(ctx context.Context, email string) error {
 // compromise-response posture already used for detected refresh-token
 // reuse (DEC-208).
 func (s *Service) ResetPassword(ctx context.Context, rawToken, newPassword string) error {
-	if len(newPassword) < 8 {
-		return fmt.Errorf("humanauth: password must be at least 8 characters")
+	if err := CheckPassword(newPassword); err != nil {
+		return err
 	}
 	rec, err := s.db.GetPasswordResetTokenByHash(ctx, hashRawToken(rawToken))
 	if err != nil {
@@ -517,6 +525,9 @@ func (s *Service) InviteToOrganization(ctx context.Context, inviterHumanID, tena
 	}
 	if !isOwner {
 		return ErrNotOrgOwner
+	}
+	if !ValidEmail(email) {
+		return ErrInvalidEmail
 	}
 	// Early UX check only; the authoritative member cap is enforced under a
 	// row lock at accept time (DEC-223). Wraps database.ErrPlanLimit.
@@ -663,8 +674,11 @@ func (s *Service) AcceptOrgInvitation(ctx context.Context, rawToken, existingHum
 	}
 
 	name := strings.TrimSpace(signupName)
-	if name == "" || len(signupPassword) < 8 {
-		return AcceptOrgInvitationResult{}, fmt.Errorf("humanauth: name and a password of at least 8 characters are required to accept this invitation")
+	if err := CheckPassword(signupPassword); err != nil {
+		return AcceptOrgInvitationResult{}, err
+	}
+	if name == "" {
+		return AcceptOrgInvitationResult{}, fmt.Errorf("humanauth: name is required to accept this invitation")
 	}
 	hash, err := bcrypt.GenerateFromPassword([]byte(signupPassword), bcrypt.DefaultCost)
 	if err != nil {
@@ -690,6 +704,54 @@ func (s *Service) AcceptOrgInvitation(ctx context.Context, rawToken, existingHum
 // normalizeEmailForCompare mirrors database's unexported normalizeEmail
 // (lowercase + trim) — duplicated here rather than exported across the
 // package boundary for one comparison.
+// Password rules for every new password (sign-up, invite sign-up, reset). Old
+// passwords keep working at sign-in; the rule applies when one is set.
+var (
+	ErrWeakPassword        = errors.New("humanauth: password needs 8+ characters with a capital letter, a number and a symbol")
+	ErrPasswordTooLong     = errors.New("humanauth: password is longer than 72 bytes")
+	maxPasswordBytes   int = 72 // bcrypt ignores everything past 72 bytes, so a longer one would not all count
+)
+
+// CheckPassword returns ErrWeakPassword or ErrPasswordTooLong, or nil. The web
+// forms run the same rule first (web/src/lib/password.ts).
+func CheckPassword(pw string) error {
+	if len(pw) > maxPasswordBytes {
+		return ErrPasswordTooLong
+	}
+	var upper, digit, symbol bool
+	n := 0
+	for _, r := range pw {
+		n++
+		switch {
+		case unicode.IsUpper(r):
+			upper = true
+		case unicode.IsDigit(r):
+			digit = true
+		case !unicode.IsLetter(r) && !unicode.IsSpace(r):
+			symbol = true
+		}
+	}
+	if n < 8 || !upper || !digit || !symbol {
+		return ErrWeakPassword
+	}
+	return nil
+}
+
+// ErrInvalidEmail: the address is not a usable email address.
+var ErrInvalidEmail = errors.New("humanauth: invalid email address")
+
+// ValidEmail reports whether email is a real-looking address a person can
+// receive mail at: the same strict parser suppressions use, plus a domain with
+// at least one dot (no bare hosts like "localhost"). Every account email passes
+// through it; the web forms run the same rule first (web/src/lib/email.ts).
+func ValidEmail(email string) bool {
+	norm, err := suppression.Normalize(email)
+	if err != nil || norm != strings.ToLower(strings.TrimSpace(email)) {
+		return false // also refuses <...> brackets and a trailing root dot, which Normalize strips
+	}
+	return strings.Contains(norm[strings.LastIndexByte(norm, '@')+1:], ".")
+}
+
 func normalizeEmailForCompare(email string) string {
 	return strings.ToLower(strings.TrimSpace(email))
 }

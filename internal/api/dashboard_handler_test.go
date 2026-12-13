@@ -72,7 +72,7 @@ type dashFixture struct {
 func newDashFixture(t *testing.T, d dashAPI) dashFixture {
 	t.Helper()
 	ctx := context.Background()
-	owner, err := d.svc.SignUp(ctx, "Ada", "ada@example.com", "hunter22hunter")
+	owner, err := d.svc.SignUp(ctx, "Ada", "ada@example.com", "Hunter22hunter!")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -80,7 +80,7 @@ func newDashFixture(t *testing.T, d dashAPI) dashFixture {
 	if err != nil {
 		t.Fatal(err)
 	}
-	member, err := d.svc.SignUp(ctx, "Bob", "bob@example.com", "hunter22hunter")
+	member, err := d.svc.SignUp(ctx, "Bob", "bob@example.com", "Hunter22hunter!")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -91,7 +91,7 @@ func newDashFixture(t *testing.T, d dashAPI) dashFixture {
 	if err := d.db.AcceptOrgInvitationForExistingHuman(ctx, inv.ID, org.ID, member.Human.ID, time.Now()); err != nil {
 		t.Fatal(err)
 	}
-	outsider, err := d.svc.SignUp(ctx, "Eve", "eve@example.com", "hunter22hunter")
+	outsider, err := d.svc.SignUp(ctx, "Eve", "eve@example.com", "Hunter22hunter!")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -132,7 +132,7 @@ func TestDashboardMe(t *testing.T) {
 	rec := d.do(t, "GET", "/v1/me", f.member.AccessToken, nil)
 	m := decodeJSON(t, rec)
 	orgs, _ := m["organizations"].([]any)
-	if rec.Code != 200 || m["email"] != "bob@example.com" || len(orgs) != 1 {
+	if rec.Code != 200 || m["email"] != "bob@example.com" || len(orgs) != 1 || m["mfa_enabled"] != false {
 		t.Fatalf("GET /v1/me: %d %s", rec.Code, rec.Body)
 	}
 	rec = d.do(t, "PATCH", "/v1/me", f.member.AccessToken, map[string]string{"name": " Robert ", "avatar_url": "https://img.example/b.png"})

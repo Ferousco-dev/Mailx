@@ -6,6 +6,7 @@ import Link from "../components/Link";
 import Icon from "../components/Icon";
 import { ApiError } from "../lib/api";
 import { forgotPassword } from "../lib/session";
+import { EMAIL_HINT, looksLikeEmail } from "../lib/email";
 
 export default function ForgotPassword() {
   const [email, setEmail] = useState("");
@@ -15,6 +16,7 @@ export default function ForgotPassword() {
 
   async function submit(e: FormEvent) {
     e.preventDefault();
+    if (!looksLikeEmail(email)) return setError(EMAIL_HINT);
     setBusy(true);
     setError(null);
     try {

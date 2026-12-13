@@ -15,12 +15,14 @@ type Options = { method?: string; body?: unknown; token?: string | null; noRefer
 
 export async function request<T>(path: string, { method = "GET", body, token, noReferrer, org }: Options = {}): Promise<T> {
   const headers: Record<string, string> = { Accept: "application/json" };
-  if (body !== undefined) headers["Content-Type"] = "application/json";
+  // A file (Blob) goes up as it is, with its own type; anything else as JSON.
+  const raw = typeof Blob !== "undefined" && body instanceof Blob;
+  if (body !== undefined) headers["Content-Type"] = raw ? (body as Blob).type : "application/json";
   if (token) headers.Authorization = `Bearer ${token}`;
   if (org) headers["X-MailX-Org"] = org; // the web app acting for this organization
   let res: Response;
   try {
-    res = await fetch(path, { method, headers, body: body === undefined ? undefined : JSON.stringify(body), credentials: "same-origin", referrerPolicy: noReferrer ? "no-referrer" : undefined });
+    res = await fetch(path, { method, headers, body: body === undefined ? undefined : raw ? (body as Blob) : JSON.stringify(body), credentials: "same-origin", referrerPolicy: noReferrer ? "no-referrer" : undefined });
   } catch {
     throw new ApiError(0, "network", "Could not reach MailX. Check your connection and try again.");
   }

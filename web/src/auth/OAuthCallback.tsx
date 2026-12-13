@@ -9,6 +9,7 @@ import { navigate, safeNext } from "../lib/router";
 
 export default function OAuthCallback({ search }: { search: string }) {
   const [error, setError] = useState<string | null>(null);
+  const [needsTerms, setNeedsTerms] = useState(false);
   const [mfa, setMfa] = useState<{ token: string; next: string } | null>(null);
   const once = useRef(false);
 
@@ -20,12 +21,17 @@ export default function OAuthCallback({ search }: { search: string }) {
         if (mfa) setMfa({ token: mfa.mfa_token, next });
         else navigate(safeNext(next), true);
       })
-      .catch((e) => setError(e instanceof ApiError ? e.message : "GitHub sign-in didn't finish. Try again."));
+      .catch((e) => {
+        if (e instanceof ApiError && e.code === "terms_not_accepted") {
+          setNeedsTerms(true);
+          setError("There's no MailX account for this GitHub yet. Create one on the sign-up page and agree to the Terms first.");
+        } else setError(e instanceof ApiError ? e.message : "GitHub sign-in didn't finish. Try again.");
+      });
   }, [search]);
 
   if (mfa) return <Login next={mfa.next} initialMfaToken={mfa.token} />;
   return (
-    <AuthLayout title={error ? "Sign-in didn't finish" : "Signing you in..."} footer={error ? <Link to="/login">Back to sign in</Link> : undefined}>
+    <AuthLayout title={error ? "Sign-in didn't finish" : "Signing you in..."} footer={error ? (needsTerms ? <Link to="/signup">Create an account</Link> : <Link to="/login">Back to sign in</Link>) : undefined}>
       <div className="auth-form"><AuthAlert message={error} /></div>
     </AuthLayout>
   );

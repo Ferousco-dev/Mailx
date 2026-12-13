@@ -35,7 +35,8 @@ const usage = `MailX: deliver your email, then forget it.
 
 Usage:
   mailx login                     Sign in with your browser
-  mailx login --with-key          Paste an API key instead (no browser)
+  mailx login --no-browser        Print the sign-in link to open on any device
+  mailx login --with-key          Paste an API key instead
   mailx logout                    Remove the saved key
   mailx whoami                    Show where you are signed in
   mailx balance                   Your balance and today's free emails
@@ -45,10 +46,20 @@ Usage:
   mailx domains list
   mailx domains add NAME          Add a domain and print its DNS records
   mailx domains verify NAME       Check the domain's DNS now
+  mailx update                    Update mailx to the latest version
   mailx version
 
+Add --help to any command for its options.
 Settings: MAILX_API_KEY and MAILX_API_URL override the saved values.
 `
+
+// simpleHelp is --help for the commands that take no options.
+var simpleHelp = map[string]string{
+	"logout":  "Removes the saved key from this computer.",
+	"whoami":  "Shows which server you're signed in to and checks the key still works.",
+	"balance": "Shows your balance, today's free emails and today's limit.",
+	"version": "Shows the installed version.",
+}
 
 func main() {
 	a := app{env: os.Getenv, stdin: os.Stdin, stdout: os.Stdout, stderr: os.Stderr}
@@ -67,6 +78,12 @@ func (a app) run(ctx context.Context, args []string) int {
 	if len(args) == 0 {
 		fmt.Fprint(a.stdout, usage)
 		return 0
+	}
+	if len(args) == 2 && isHelp(args[1]) {
+		if line, ok := simpleHelp[args[0]]; ok {
+			fmt.Fprintf(a.stdout, "Usage: mailx %s\n\n%s\n", args[0], line)
+			return 0
+		}
 	}
 	var err error
 	switch args[0] {
@@ -91,6 +108,8 @@ func (a app) run(ctx context.Context, args []string) int {
 		err = a.logs(ctx, args[1:])
 	case "domains":
 		err = a.domains(ctx, args[1:])
+	case "update", "upgrade":
+		err = a.update(ctx, args[1:])
 	default:
 		fmt.Fprintf(a.stderr, "mailx: unknown command %q\n\n%s", args[0], usage)
 		return 2

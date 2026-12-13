@@ -6,6 +6,7 @@ import Link from "../components/Link";
 import Icon from "../components/Icon";
 import { ApiError } from "../lib/api";
 import { resetPassword } from "../lib/session";
+import { PASSWORD_HINT, passwordProblem } from "../lib/password";
 
 export default function ResetPassword({ token }: { token: string | null }) {
   const [password, setPassword] = useState("");
@@ -13,7 +14,8 @@ export default function ResetPassword({ token }: { token: string | null }) {
   const [busy, setBusy] = useState(false);
   const [done, setDone] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const short = password.length > 0 && password.length < 8;
+  const problem = passwordProblem(password);
+  const showProblem = password.length >= 8 && problem;
   const mismatch = confirm.length > 0 && confirm !== password;
 
   if (!token) {
@@ -26,7 +28,7 @@ export default function ResetPassword({ token }: { token: string | null }) {
 
   async function submit(e: FormEvent) {
     e.preventDefault();
-    if (short || mismatch || !password) return;
+    if (problem || mismatch || !password) return;
     setBusy(true);
     setError(null);
     try {
@@ -59,13 +61,13 @@ export default function ResetPassword({ token }: { token: string | null }) {
         <PasswordField
           id="password" label="New password" placeholder="New password" autoComplete="new-password" autoFocus
           value={password} onChange={(e) => setPassword(e.target.value)}
-          error={short ? "Use at least 8 characters." : undefined} hint={short ? undefined : "At least 8 characters."}
+          error={showProblem ? problem : undefined} hint={showProblem ? undefined : PASSWORD_HINT}
         />
         <PasswordField
           id="confirm" label="Repeat password" placeholder="Repeat password" autoComplete="new-password"
           value={confirm} onChange={(e) => setConfirm(e.target.value)} error={mismatch ? "The passwords don't match." : undefined}
         />
-        <button className="btn btn-primary auth-submit" type="submit" disabled={busy || password.length < 8 || confirm !== password}>
+        <button className="btn btn-primary auth-submit" type="submit" disabled={busy || !!problem || confirm !== password}>
           {busy ? "Saving..." : "Save password"}
         </button>
       </form>

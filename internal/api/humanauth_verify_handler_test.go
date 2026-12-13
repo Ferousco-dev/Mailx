@@ -26,7 +26,7 @@ func TestEmailVerificationHandlersAndResendRateLimit(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := svc.SignUp(t.Context(), "Ada", "ada@example.com", "hunter22hunter"); err != nil {
+	if _, err := svc.SignUp(t.Context(), "Ada", "ada@example.com", "Hunter22hunter!"); err != nil {
 		t.Fatal(err)
 	}
 	store, err := storage.NewFileStore(t.TempDir())

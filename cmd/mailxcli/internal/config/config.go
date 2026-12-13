@@ -19,9 +19,11 @@ import (
 	"strings"
 )
 
-// DefaultAPIURL is used until a hosted MailX exists; self-hosters and the
-// local stack listen here (MAILX_HTTP_ADDR defaults to :8080).
-const DefaultAPIURL = "http://localhost:8080"
+// DefaultAPIURL is the server mailx talks to when nothing else is set.
+// Release builds set it to the hosted MailX with
+// -ldflags "-X .../config.DefaultAPIURL=https://..." (see release.yml);
+// a local build points at the local stack (MAILX_HTTP_ADDR defaults to :8080).
+var DefaultAPIURL = "http://localhost:8080"
 
 // Config is what `mailx login` saves.
 type Config struct {

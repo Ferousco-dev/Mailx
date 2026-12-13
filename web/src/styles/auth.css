@@ -7,7 +7,8 @@
 .auth-intro { margin: 10px auto 0; max-width: 34ch; font-size: 14.5px; line-height: 1.5; color: var(--ink-mute); }
 .auth-intro b { color: var(--ink); font-weight: 700; }
 
-.wordmark { font-weight: 900; font-size: 21px; letter-spacing: -0.035em; }
+.wordmark { display: inline-flex; align-items: center; gap: 10px; font-weight: 900; font-size: 21px; letter-spacing: -0.035em; color: var(--ink); }
+.logo-mark, .logo-type { display: block; flex: none; }
 
 
 .auth-form { display: flex; flex-direction: column; gap: 12px; margin-top: 30px; text-align: left; }
@@ -112,3 +113,20 @@
 .auth-note { margin: 0; font-size: 14px; color: var(--ok); text-align: center; }
 .auth-linkbtn { background: none; border: 0; padding: 0; color: var(--ink); font-weight: 700; font-size: inherit; }
 .auth-linkbtn:hover { text-decoration: underline; }
+
+/* Terms checkbox on sign-up: our own box (no browser blue), black when ticked,
+   brand focus ring for keyboards only. */
+.auth-check { display: flex; align-items: flex-start; gap: 10px; margin-top: 4px; font-size: 14px; line-height: 1.45; color: var(--ink-soft); }
+.auth-check input {
+  appearance: none; -webkit-appearance: none; flex: none; width: 18px; height: 18px; margin: 1px 0 0; border: 1.5px solid #c4c4c0; border-radius: 5px;
+  background: #fff center / 12px 12px no-repeat; cursor: pointer;
+}
+.auth-check input:checked {
+  border-color: var(--ink); background-color: var(--ink);
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12'%3E%3Cpath d='M2.5 6.2 5 8.6l4.5-5' fill='none' stroke='%23fff' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+}
+.auth-check input:focus-visible { outline: var(--focus-outline); outline-offset: 2px; }
+.auth-check.is-error input { border-color: #e5484d; }
+.auth-check label { cursor: pointer; }
+.auth-check a { color: var(--ink); text-decoration: underline; text-underline-offset: 3px; }
+.auth-check-error { margin: -4px 0 0 28px; font-size: 13px; color: #c62a2f; }

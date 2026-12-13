@@ -25,7 +25,20 @@ var OpenAPISpec string
 // programmatically so EVERY operation documents 429 and every mutating operation
 // documents 503 with Retry-After: a hand-edited spec could forget one. Built once at
 // start; a spec that cannot be augmented is a programming error.
-var openAPIServed = mustAugmentOpenAPI(OpenAPISpec)
+var (
+	openAPIServed, docsServed = buildServed()
+)
+
+// buildServed makes the two public documents once at start: the developer
+// spec as JSON and the /docs page rendered from it (public.go).
+func buildServed() ([]byte, []byte) {
+	pub := publicSpec(mustAugmentOpenAPI(OpenAPISpec))
+	js, err := json.Marshal(pub)
+	if err != nil {
+		panic("api: cannot encode OpenAPI: " + err.Error())
+	}
+	return js, renderReference(pub)
+}
 
 const abuseControlsDescription = " Abuse controls: requests are limited per account (a tenant limit that every API key of the account shares, plus a smaller per-key guard), and sending is limited by deliverable recipients (suppressed recipients are not counted), by undelivered messages per account (429 tenant_queue_full) and by system-wide backlog (503 system_busy). A refusal never stores anything and never consumes an Idempotency-Key: retry the same key after Retry-After. Idempotent replays are not charged. 429 means the account exceeded a limit; 503 means MailX is at capacity or its limiter is unavailable (sending fails closed). Both carry Retry-After in whole seconds."
 
@@ -77,44 +90,12 @@ func ServeOpenAPI(w http.ResponseWriter, r *http.Request) {
 	_, _ = w.Write(openAPIServed)
 }
 
-// serveDocs renders Swagger UI (from a CDN, development-only) against
-// /openapi.json so `docker compose up` gives an interactive contract with
-// no build step. Config flags (deepLinking, persistAuthorization, tag
-// sorting) are the same defaults most public API docs ship with, not
-// MailX-specific choices.
-const docsPage = `<!DOCTYPE html>
-<html>
-<head>
-  <meta charset="utf-8">
-  <title>MailX API Reference</title>
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-  <link rel="icon" href="data:,">
-  <link rel="stylesheet" href="https://unpkg.com/swagger-ui-dist@5/swagger-ui.css">
-  <style>
-    body { margin: 0; }
-    .topbar { display: none; }
-  </style>
-</head>
-<body>
-  <div id="swagger-ui"></div>
-  <script src="https://unpkg.com/swagger-ui-dist@5/swagger-ui-bundle.js"></script>
-  <script>
-    window.onload = () => SwaggerUIBundle({
-      url: '/openapi.json',
-      dom_id: '#swagger-ui',
-      deepLinking: true,
-      persistAuthorization: true,
-      docExpansion: 'list',
-      tagsSorter: 'alpha',
-      operationsSorter: 'alpha',
-      filter: true,
-      displayRequestDuration: true
-    });
-  </script>
-</body>
-</html>`
-
+// ServeDocs serves the API reference: plain HTML built from the public spec,
+// with no scripts and nothing loaded from other sites. The CSP header keeps
+// it that way even if a description ever contained markup.
 func ServeDocs(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "text/html")
-	_, _ = w.Write([]byte(docsPage))
+	w.Header().Set("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'")
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	_, _ = w.Write(docsServed)
 }

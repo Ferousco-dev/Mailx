@@ -4,7 +4,16 @@ import Icon from "../components/Icon";
 import { ApiError } from "../lib/api";
 import { startOAuth } from "../lib/session";
 
-export default function GitHubButton({ next, onError }: { next: string; onError: (m: string) => void }) {
+/**
+ * On the sign-up page pass `terms`: GitHub may then create an account, so the
+ * Terms box must be ticked first (`terms.agreed`); `terms.missing()` points the
+ * person at the box when it isn't.
+ */
+export default function GitHubButton({ next, onError, terms }: {
+  next: string;
+  onError: (m: string) => void;
+  terms?: { agreed: boolean; missing: () => void };
+}) {
   const [busy, setBusy] = useState(false);
   return (
     <>
@@ -13,9 +22,13 @@ export default function GitHubButton({ next, onError }: { next: string; onError:
         className="btn btn-ghost auth-github"
         disabled={busy}
         onClick={async () => {
+          if (terms && !terms.agreed) {
+            terms.missing();
+            return;
+          }
           setBusy(true);
           try {
-            await startOAuth("github", next);
+            await startOAuth("github", next, terms?.agreed ?? false);
           } catch (e) {
             onError(
               e instanceof ApiError && e.code === "oauth_provider_not_configured"

@@ -117,10 +117,13 @@ type meResponse struct {
 	// EmailVerifiedAt is null until verified. When
 	// EmailVerificationRequired, the account cannot act on an
 	// organization until it is set (DEC-265).
-	EmailVerifiedAt           *string       `json:"email_verified_at"`
-	EmailVerificationRequired bool          `json:"email_verification_required"`
-	CreatedAt                 string        `json:"created_at"`
-	Organizations             []orgResource `json:"organizations"`
+	EmailVerifiedAt           *string `json:"email_verified_at"`
+	EmailVerificationRequired bool    `json:"email_verification_required"`
+	CreatedAt                 string  `json:"created_at"`
+	// MFAEnabled says whether two-step sign-in is on, so the settings
+	// page can offer to turn it on or off.
+	MFAEnabled    bool          `json:"mfa_enabled"`
+	Organizations []orgResource `json:"organizations"`
 }
 
 func (h *DashboardHandler) writeMe(w http.ResponseWriter, r *http.Request, humanID string) {
@@ -145,7 +148,7 @@ func (h *DashboardHandler) writeMe(w http.ResponseWriter, r *http.Request, human
 	httpx.WriteJSON(w, http.StatusOK, meResponse{
 		ID: hu.ID, Name: hu.Name, Email: hu.Email, AvatarURL: hu.AvatarURL,
 		LastLoginAt: rfc3339Ptr(hu.LastLoginAt), EmailVerifiedAt: rfc3339Ptr(hu.EmailVerifiedAt), EmailVerificationRequired: h.RequireVerifiedEmail, CreatedAt: hu.CreatedAt.UTC().Format(time.RFC3339),
-		Organizations: orgs,
+		MFAEnabled: hu.MFAEnabled, Organizations: orgs,
 	})
 }
 

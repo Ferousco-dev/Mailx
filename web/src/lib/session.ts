@@ -37,8 +37,9 @@ export function onSessionChange(fn: () => void) {
   };
 }
 
-export async function signUp(name: string, email: string, password: string) {
-  set(await request<SessionResponse>("/v1/auth/signup", { method: "POST", body: { name, email, password } }));
+/** acceptTerms must be true: the server refuses to create an account without it. */
+export async function signUp(name: string, email: string, password: string, acceptTerms: boolean) {
+  set(await request<SessionResponse>("/v1/auth/signup", { method: "POST", body: { name, email, password, accept_terms: acceptTerms } }));
 }
 
 /** Returns an MFA challenge when the account has two-step sign-in on. */
@@ -58,8 +59,11 @@ export async function verifyMFA(mfaToken: string, code: string) {
 // opened in someone else's browser is refused here (RSK-046).
 const OAUTH_KEY = "mailx.oauth";
 
-export async function startOAuth(provider: "github", next: string) {
-  const { authorization_url } = await request<{ authorization_url: string }>(`/v1/auth/oauth/${provider}/start`);
+export async function startOAuth(provider: "github", next: string, acceptTerms = false) {
+  // From the sign-up page with the Terms box ticked, the server may create a new
+  // account; from the login page it can only sign in to an existing one.
+  const query = acceptTerms ? "?accept_terms=true" : "";
+  const { authorization_url } = await request<{ authorization_url: string }>(`/v1/auth/oauth/${provider}/start${query}`);
   const state = new URL(authorization_url).searchParams.get("state");
   if (!state) throw new ApiError(0, "oauth", "Could not start GitHub sign-in. Try again.");
   sessionStorage.setItem(OAUTH_KEY, JSON.stringify({ state, next }));

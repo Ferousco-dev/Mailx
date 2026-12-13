@@ -68,7 +68,7 @@ func TestDashboardSessionReachesTenantAPI(t *testing.T) {
 func TestUnverifiedOwnerIsRefused(t *testing.T) {
 	d := newDashAPI(t)
 	ctx := context.Background()
-	s, err := d.svc.SignUp(ctx, "New", "new@example.com", "hunter22hunter")
+	s, err := d.svc.SignUp(ctx, "New", "new@example.com", "Hunter22hunter!")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -98,7 +98,7 @@ func TestUnverifiedOwnerIsRefused(t *testing.T) {
 func TestNoMailerMeansNoVerificationGate(t *testing.T) {
 	d := newDashAPIWith(t, false)
 	ctx := context.Background()
-	s, err := d.svc.SignUp(ctx, "Solo", "solo@example.com", "hunter22hunter")
+	s, err := d.svc.SignUp(ctx, "Solo", "solo@example.com", "Hunter22hunter!")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -125,7 +125,7 @@ func TestNoMailerMeansNoVerificationGate(t *testing.T) {
 func TestUnverifiedCannotReadMembersOrInvite(t *testing.T) {
 	d := newDashAPI(t)
 	ctx := context.Background()
-	s, err := d.svc.SignUp(ctx, "New", "fresh@example.com", "hunter22hunter")
+	s, err := d.svc.SignUp(ctx, "New", "fresh@example.com", "Hunter22hunter!")
 	if err != nil {
 		t.Fatal(err)
 	}

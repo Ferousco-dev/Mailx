@@ -28,10 +28,18 @@ Done
 - Free plan and pay as you go: 500 free emails a day, then $1 per 1,000 from a prepaid balance.
 - CLI stage 2: `mailx login` opens the browser; nobody copies a key.
 - Web app sign in, sign up, GitHub sign-in and the CLI approval page (`web/`). Logout ends the session at once.
+- Dashboard redesign: folding sidebar, domain and key cards, a real-card plan view, Settings with picture upload, loading skeletons, and the founder's logo.
 - Forgot password, required email confirmation, three-step onboarding (workspace, domain, test key and test email) and the dashboard: overview, emails, domains, API keys, plan and billing.
 
 Now
-- The MailX logo (from the founder, made to animate).
+- Public landing page at `/` for signed-out visitors (Lumo-style header with GitHub, the logo as a still hero, CTA and footer as one block), plus Privacy and Terms pages.
+- Docs at `/guide/<page>` with a side menu (install, quickstart, domains, API, SMTP, logs, webhooks, CLI reference), pre-rendered for AI and search, with `llms.txt`.
+- Own API reference at `/docs` (no Swagger), developer endpoints only.
+- Test month: free plan only; paid plans show "Coming soon". A trust section comes after the test month, from real results.
+- Metrics page in the dashboard; required Terms box at sign-up; email and password rules on server and forms.
+- Next up (2026-12-14): the owner's audit findings, delete account, the argon2id decision, and a study of the problems Resend and similar services face, fixed on our side.
+- One-line CLI install with no runtime needed (`install.sh`, `install.ps1`) and `mailx update`, from tagged GitHub releases. Before the first release: set the `MAILX_API_URL` repository variable and push a `v*` tag.
+- Animating the logo (the founder's design is in; it is drawn so its parts can move).
 
 Next
 1. Serve `web/dist` from the Go server, so production needs one process.

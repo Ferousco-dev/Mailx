@@ -7,6 +7,7 @@ import CodeInput from "./CodeInput";
 import { ApiError } from "../lib/api";
 import { logIn, verifyMFA } from "../lib/session";
 import { navigate, safeNext } from "../lib/router";
+import { EMAIL_HINT, looksLikeEmail } from "../lib/email";
 
 function message(e: unknown) {
   return e instanceof ApiError ? e.message : "Something went wrong. Try again.";
@@ -25,6 +26,7 @@ export default function Login({ next, initialMfaToken }: { next: string | null; 
 
   async function submit(e: FormEvent) {
     e.preventDefault();
+    if (!mfaToken && !looksLikeEmail(email)) return setError(EMAIL_HINT);
     setBusy(true);
     setError(null);
     try {

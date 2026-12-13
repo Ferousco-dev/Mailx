@@ -12,6 +12,11 @@
 .btn-primary:hover { background: var(--brand-hover); }
 .btn-ghost { background: #fff; color: var(--ink); box-shadow: 0 0 0 1px var(--line) inset; }
 .btn-ghost:hover { background: var(--field); }
-.btn:disabled { opacity: .4; cursor: default; transform: none; box-shadow: none; }
+.btn:disabled { opacity: .55; cursor: default; transform: none; }
 .btn-primary:disabled:hover { background: var(--brand); }
 .btn-ghost:disabled:hover { background: #fff; }
+.btn-sm { height: 34px; padding: 0 14px; font-size: 14px; }
+.btn-danger { background: var(--danger); color: #fff; }
+.btn-danger:hover { background: #912018; }
+.btn-danger-text { color: var(--danger); }
+.btn-danger-text:hover { background: var(--danger-soft); }

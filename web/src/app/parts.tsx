@@ -1,20 +1,23 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
-import { CheckmarkCircle02Icon, Copy01Icon, Loading03Icon, SentIcon } from "@hugeicons/core-free-icons";
+import { CheckmarkCircle02Icon, Copy01Icon, Globe02Icon, Loading03Icon, Mail01Icon, SentIcon, Clock01Icon } from "@hugeicons/core-free-icons";
 import Icon from "../components/Icon";
 import { AuthAlert } from "../auth/AuthFields";
 import { ApiError } from "../lib/api";
 import { authed } from "../lib/session";
 import { currentOrg, orgApi } from "../lib/account";
 import type { DNSRecord, DkimStatus, Domain, Spf } from "./types";
+import { EMAIL_HINT, looksLikeEmail } from "../lib/email";
 
 const msg = (e: unknown) => (e instanceof ApiError ? e.message : "Something went wrong. Try again.");
 
-export function CopyButton({ text, label = "Copy" }: { text: string; label?: string }) {
+export function CopyButton({ text, label = "Copy", what }: { text: string; label?: string; what?: string }) {
   const [done, setDone] = useState(false);
   return (
     <button
       type="button"
-      className="copy-btn"
+      className={what ? "copy-btn is-icon" : "copy-btn"}
+      aria-label={what ? (done ? `${what} copied` : `Copy ${what}`) : undefined}
+      title={what ? `Copy ${what}` : undefined}
       onClick={async () => {
         try {
           await navigator.clipboard.writeText(text);
@@ -25,7 +28,8 @@ export function CopyButton({ text, label = "Copy" }: { text: string; label?: str
         }
       }}
     >
-      <Icon icon={done ? CheckmarkCircle02Icon : Copy01Icon} size={15} /> {done ? "Copied" : label}
+      <Icon icon={done ? CheckmarkCircle02Icon : Copy01Icon} size={15} />
+      {!what && (done ? "Copied" : label)}
     </button>
   );
 }
@@ -79,6 +83,8 @@ async function recordsFor(d: Domain): Promise<DnsState> {
  * DKIM key, SPF) and keeps checking DNS on its own, so the person only pastes
  * records at their DNS host.
  */
+const AUTO_CHECK_MS = 10 * 60 * 1000;
+
 export function DomainSetup({ initial, onVerified, onDone, doneLabel }: { initial?: Domain | null; onVerified?: (d: Domain) => void; onDone?: () => void; doneLabel?: string }) {
   const [name, setName] = useState("");
   const [domain, setDomain] = useState<Domain | null>(initial ?? null);
@@ -87,6 +93,9 @@ export function DomainSetup({ initial, onVerified, onDone, doneLabel }: { initia
   const [checking, setChecking] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const told = useRef(false);
+  // Auto-checking stops after AUTO_CHECK_MS; "Check now" starts it again.
+  const [round, setRound] = useState(0);
+  const [paused, setPaused] = useState(false);
 
   const owned = domain?.ownership_state === "verified";
   useEffect(() => {
@@ -121,18 +130,37 @@ export function DomainSetup({ initial, onVerified, onDone, doneLabel }: { initia
     }
   }
 
-  // Keep checking DNS while the page is open, until DKIM signs and SPF
-  // passes. SPF never blocks sending; it only helps the inbox.
+  // Check DNS every 15 seconds while the page is open, until DKIM signs and
+  // SPF passes, for at most 10 minutes; then stop and say so. SPF never
+  // blocks sending; it only helps the inbox.
   const ready = dns.signing && (dns.spf === "ok" || dns.spf === "unknown");
   const pending = Boolean(domain) && (!owned || !ready);
   useEffect(() => {
     if (!pending) return;
-    const id = window.setInterval(check, 15000);
+    setPaused(false);
+    const until = Date.now() + AUTO_CHECK_MS;
+    const id = window.setInterval(() => {
+      if (Date.now() >= until) {
+        window.clearInterval(id);
+        setPaused(true);
+        return;
+      }
+      check();
+    }, 15000);
     return () => window.clearInterval(id);
-  }, [domain?.id, owned, pending]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [domain?.id, owned, pending, round]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  function checkNow() {
+    setRound((n) => n + 1); // restarts the 10 minutes
+    check();
+  }
 
   async function add(e: FormEvent) {
     e.preventDefault();
+    if (!/^[a-z0-9-]+(\.[a-z0-9-]+)+$/i.test(name.trim())) {
+      setError("Enter a domain like yourcompany.com.");
+      return;
+    }
     setBusy(true);
     setError(null);
     try {
@@ -151,16 +179,19 @@ export function DomainSetup({ initial, onVerified, onDone, doneLabel }: { initia
       <form className="inline-form" onSubmit={add} noValidate>
         <AuthAlert message={error} />
         <label className="sr-only" htmlFor="domain">Domain</label>
-        <div className="inline-row">
-          <input id="domain" className="field" placeholder="yourcompany.com" autoComplete="off" autoCapitalize="none" spellCheck={false} value={name} onChange={(e) => setName(e.target.value)} autoFocus />
-          <button className="btn btn-primary" type="submit" disabled={busy || !name.includes(".")}>{busy ? "Adding..." : "Add domain"}</button>
+        <div className="combo">
+          <Icon icon={Globe02Icon} size={18} className="combo-lead" />
+          <input id="domain" className="combo-input" placeholder="yourcompany.com" autoComplete="off" autoCapitalize="none" spellCheck={false} value={name} onChange={(e) => setName(e.target.value)} autoFocus />
+          <button className="btn btn-primary" type="submit" disabled={busy}>{busy ? "Adding..." : "Add domain"}</button>
         </div>
       </form>
     );
   }
 
   const status = !owned
-    ? <span>Waiting for DNS on <b>{domain.name}</b>. We check every few seconds.</span>
+    ? paused
+      ? <span>We stopped checking <b>{domain.name}</b> after 10 minutes. Once the record is in, press Check now.</span>
+      : <span>Waiting for DNS on <b>{domain.name}</b>. We check every 15 seconds for 10 minutes.</span>
     : ready
       ? <span><b>{domain.name}</b> is ready to send.</span>
       : dns.records.length > 0
@@ -170,7 +201,7 @@ export function DomainSetup({ initial, onVerified, onDone, doneLabel }: { initia
     <div className="dns">
       <AuthAlert message={error} />
       <div className={`dns-status${owned ? " is-ok" : ""}`} role="status">
-        <Icon icon={owned ? CheckmarkCircle02Icon : Loading03Icon} size={18} className={owned ? "" : "spin"} />
+        <Icon icon={owned ? CheckmarkCircle02Icon : paused ? Clock01Icon : Loading03Icon} size={18} className={owned || paused ? "" : "spin"} />
         {status}
       </div>
       {!owned && <p className="dns-help">Add this record at your DNS host. Changes can take a few minutes to show up.</p>}
@@ -178,25 +209,43 @@ export function DomainSetup({ initial, onVerified, onDone, doneLabel }: { initia
       {owned && dns.spf === "fix" && <p className="dns-help">Your domain's SPF record needs a manual fix before it can include MailX. Check it at your DNS host.</p>}
       {owned && dns.spf === "owner" && <p className="dns-help">A workspace owner can check this domain's SPF record here.</p>}
       {dns.records.length > 0 && (
-        <div className="dns-table" role="table" aria-label="DNS records">
-          <div className="dns-row dns-headrow" role="row">
-            <span role="columnheader">Type</span><span role="columnheader">Name</span><span role="columnheader">Value</span><span />
-          </div>
+        <ul className="records" aria-label="DNS records">
           {dns.records.map((r) => (
-            <div className="dns-row" role="row" key={r.type + r.name + r.value}>
-              <span role="cell" className="dns-type">{r.type}</span>
-              <code role="cell" className="dns-name">{r.name}</code>
-              <code role="cell" className="dns-value">{r.value}</code>
-              <span role="cell"><CopyButton text={r.value} /></span>
-            </div>
+            <li className="record" key={r.type + r.name + r.value}>
+              <div className="record-head">
+                <span className="record-type">{r.type}</span>
+                <span className="record-purpose">{purpose(r)}</span>
+              </div>
+              <RecordField label="Name" value={r.name} />
+              <RecordField label="Value" value={r.value} />
+            </li>
           ))}
-        </div>
+        </ul>
       )}
       <div className="dns-actions">
-        {pending && <button className="btn btn-ghost" type="button" onClick={check} disabled={checking}>{checking ? "Checking..." : "Check now"}</button>}
+        {pending && <button className="btn btn-ghost" type="button" onClick={checkNow} disabled={checking}>{checking ? "Checking..." : "Check now"}</button>}
         {pending && dns.records.length > 1 && <CopyButton text={dns.records.map((r) => `${r.type}\t${r.name}\t${r.value}`).join("\n")} label="Copy all" />}
         {owned && onDone && <button className="btn btn-primary dns-next" type="button" onClick={onDone}>{doneLabel ?? "Continue"}</button>}
       </div>
+    </div>
+  );
+}
+
+/** What a record is for, in plain words. */
+function purpose(r: DNSRecord) {
+  if (r.name.startsWith("_mailx-verification")) return "Proves you own the domain";
+  if (r.name.includes("._domainkey")) return "Signs your email (DKIM)";
+  if (r.value.startsWith("v=spf1")) return "Lets MailX send for you (SPF)";
+  return "";
+}
+
+/** One part of a record: never wrapped mid-word; long values scroll. */
+function RecordField({ label, value }: { label: string; value: string }) {
+  return (
+    <div className="record-field">
+      <span className="record-label">{label}</span>
+      <code className="record-value" tabIndex={0}>{value}</code>
+      <CopyButton text={value} what={label.toLowerCase()} />
     </div>
   );
 }
@@ -221,6 +270,10 @@ export function TestSend({ domain, to: initialTo }: { domain: string; to: string
 
   async function send(e: FormEvent) {
     e.preventDefault();
+    if (!looksLikeEmail(to)) {
+      setError(EMAIL_HINT);
+      return;
+    }
     setBusy(true);
     setError(null);
     setSent(null);
@@ -246,9 +299,10 @@ export function TestSend({ domain, to: initialTo }: { domain: string; to: string
     <form className="inline-form" onSubmit={send} noValidate>
       <AuthAlert message={error} />
       <label className="sr-only" htmlFor="test-to">Send a test to</label>
-      <div className="inline-row">
-        <input id="test-to" className="field" type="email" placeholder="you@example.com" value={to} onChange={(e) => setTo(e.target.value)} />
-        <button className="btn btn-primary" type="submit" disabled={busy || !to.includes("@")}>
+      <div className="combo">
+        <Icon icon={Mail01Icon} size={18} className="combo-lead" />
+        <input id="test-to" className="combo-input" type="email" placeholder="you@example.com" value={to} onChange={(e) => setTo(e.target.value)} />
+        <button className="btn btn-primary" type="submit" disabled={busy}>
           <Icon icon={SentIcon} size={16} /> {busy ? "Sending..." : "Send test"}
         </button>
       </div>

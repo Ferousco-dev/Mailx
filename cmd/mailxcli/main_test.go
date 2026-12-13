@@ -520,3 +520,20 @@ func TestOpenBrowserRefusesNonWebLinks(t *testing.T) {
 		}
 	}
 }
+
+// The docs promise `--help` on every command, and help never needs a sign-in.
+func TestEveryCommandHasHelpWithoutSignIn(t *testing.T) {
+	for _, args := range [][]string{
+		{"login", "--help"}, {"logout", "--help"}, {"whoami", "--help"}, {"balance", "--help"},
+		{"send", "--help"}, {"logs", "--help"}, {"domains", "--help"}, {"domains", "add", "--help"},
+		{"domains", "verify", "-h"}, {"domains", "list", "--help"}, {"update", "--help"}, {"help"}, {"version"},
+	} {
+		r := newRig(t) // not signed in
+		if code := r.run(context.Background(), args...); code != 0 {
+			t.Errorf("mailx %s: exit %d, stderr %q", strings.Join(args, " "), code, r.errOut)
+		}
+		if strings.Contains(r.errOut.String()+r.out.String(), "not signed in") {
+			t.Errorf("mailx %s asked for a sign-in", strings.Join(args, " "))
+		}
+	}
+}

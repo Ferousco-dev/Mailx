@@ -25,6 +25,13 @@ var (
 // UpdateHumanProfile sets name and/or avatar_url (nil = leave unchanged; an
 // empty avatarURL clears it). Email is deliberately not updatable here.
 func (db *DB) UpdateHumanProfile(ctx context.Context, humanID string, name, avatarURL *string) error {
+	if avatarURL != nil {
+		// A picture set by link replaces any uploaded one; the uploaded
+		// image is deleted so its old address stops working.
+		if _, err := db.pool.Exec(ctx, `DELETE FROM human_avatars WHERE human_id = $1`, humanID); err != nil {
+			return fmt.Errorf("database: drop uploaded avatar: %w", normalizeErr(err))
+		}
+	}
 	tag, err := db.pool.Exec(ctx, `
 		UPDATE humans SET
 			name = COALESCE($2, name),

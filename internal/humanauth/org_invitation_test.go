@@ -31,7 +31,7 @@ func TestMemberCapEnforcedAtInviteAndAccept(t *testing.T) {
 		t.Fatal(err)
 	}
 	ctx := context.Background()
-	owner, err := svc.SignUp(ctx, "Ada", "ada@example.com", "hunter22hunter")
+	owner, err := svc.SignUp(ctx, "Ada", "ada@example.com", "Hunter22hunter!")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -50,7 +50,7 @@ func TestMemberCapEnforcedAtInviteAndAccept(t *testing.T) {
 	}
 	// An invite sent before enforcement cannot be accepted past the cap either.
 	raw := extractInviteToken(t, mailer.calls[0].text)
-	if _, err := svc.AcceptOrgInvitation(ctx, raw, "", "One", "hunter22hunter"); !errors.Is(err, database.ErrPlanLimit) {
+	if _, err := svc.AcceptOrgInvitation(ctx, raw, "", "One", "Hunter22hunter!"); !errors.Is(err, database.ErrPlanLimit) {
 		t.Fatalf("accept over cap: want ErrPlanLimit, got %v", err)
 	}
 }
@@ -63,7 +63,7 @@ func TestInviteOwnerOnly(t *testing.T) {
 		t.Fatal(err)
 	}
 	ctx := context.Background()
-	owner, err := svc.SignUp(ctx, "Ada", "ada@example.com", "hunter22hunter")
+	owner, err := svc.SignUp(ctx, "Ada", "ada@example.com", "Hunter22hunter!")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -72,7 +72,7 @@ func TestInviteOwnerOnly(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	other, err := svc.SignUp(ctx, "Grace", "grace@example.com", "hunter22hunter")
+	other, err := svc.SignUp(ctx, "Grace", "grace@example.com", "Hunter22hunter!")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -100,7 +100,7 @@ func TestAcceptInviteExistingAccountMustMatchEmail(t *testing.T) {
 		t.Fatal(err)
 	}
 	ctx := context.Background()
-	owner, err := svc.SignUp(ctx, "Ada", "ada@example.com", "hunter22hunter")
+	owner, err := svc.SignUp(ctx, "Ada", "ada@example.com", "Hunter22hunter!")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -109,7 +109,7 @@ func TestAcceptInviteExistingAccountMustMatchEmail(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	invitee, err := svc.SignUp(ctx, "Grace", "grace@example.com", "hunter22hunter")
+	invitee, err := svc.SignUp(ctx, "Grace", "grace@example.com", "Hunter22hunter!")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -125,7 +125,7 @@ func TestAcceptInviteExistingAccountMustMatchEmail(t *testing.T) {
 	}
 
 	// Right account: sign up as the actual invitee, then accept.
-	realInvitee, err := svc.SignUp(ctx, "Invitee", "invitee@example.com", "hunter22hunter")
+	realInvitee, err := svc.SignUp(ctx, "Invitee", "invitee@example.com", "Hunter22hunter!")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -161,7 +161,7 @@ func TestAcceptInviteSignsUpUnknownInvitee(t *testing.T) {
 		t.Fatal(err)
 	}
 	ctx := context.Background()
-	owner, err := svc.SignUp(ctx, "Ada", "ada@example.com", "hunter22hunter")
+	owner, err := svc.SignUp(ctx, "Ada", "ada@example.com", "Hunter22hunter!")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -177,7 +177,7 @@ func TestAcceptInviteSignsUpUnknownInvitee(t *testing.T) {
 
 	// No existing session (existingHumanID == ""): must sign up, using the
 	// INVITATION's email, not anything client-supplied.
-	result, err := svc.AcceptOrgInvitation(ctx, raw, "", "Newbie", "hunter22hunter")
+	result, err := svc.AcceptOrgInvitation(ctx, raw, "", "Newbie", "Hunter22hunter!")
 	if err != nil {
 		t.Fatalf("expected combined signup+accept to succeed, got %v", err)
 	}
@@ -216,7 +216,7 @@ func TestAcceptInviteExpiredToken(t *testing.T) {
 		t.Fatal(err)
 	}
 	ctx := context.Background()
-	owner, err := svc.SignUp(ctx, "Ada", "ada@example.com", "hunter22hunter")
+	owner, err := svc.SignUp(ctx, "Ada", "ada@example.com", "Hunter22hunter!")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -231,7 +231,7 @@ func TestAcceptInviteExpiredToken(t *testing.T) {
 	raw := extractInviteToken(t, mailer.calls[0].text)
 
 	current = start.Add(OrgInvitationTTL + time.Second)
-	if _, err := svc.AcceptOrgInvitation(ctx, raw, "", "Invitee", "hunter22hunter"); !errors.Is(err, ErrOrgInvitationInvalid) {
+	if _, err := svc.AcceptOrgInvitation(ctx, raw, "", "Invitee", "Hunter22hunter!"); !errors.Is(err, ErrOrgInvitationInvalid) {
 		t.Fatalf("expected ErrOrgInvitationInvalid for an expired invitation, got %v", err)
 	}
 }
@@ -244,7 +244,7 @@ func TestAcceptInviteEmailAlreadyTaken(t *testing.T) {
 		t.Fatal(err)
 	}
 	ctx := context.Background()
-	owner, err := svc.SignUp(ctx, "Ada", "ada@example.com", "hunter22hunter")
+	owner, err := svc.SignUp(ctx, "Ada", "ada@example.com", "Hunter22hunter!")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -260,11 +260,11 @@ func TestAcceptInviteEmailAlreadyTaken(t *testing.T) {
 
 	// The invitation's own email gets registered by some other means
 	// before the invite is accepted (e.g. a separate signup).
-	if _, err := svc.SignUp(ctx, "Someone Else", "taken@example.com", "hunter22hunter"); err != nil {
+	if _, err := svc.SignUp(ctx, "Someone Else", "taken@example.com", "Hunter22hunter!"); err != nil {
 		t.Fatal(err)
 	}
 
-	if _, err := svc.AcceptOrgInvitation(ctx, raw, "", "Taken", "hunter22hunter"); !errors.Is(err, ErrEmailTaken) {
+	if _, err := svc.AcceptOrgInvitation(ctx, raw, "", "Taken", "Hunter22hunter!"); !errors.Is(err, ErrEmailTaken) {
 		t.Fatalf("expected ErrEmailTaken, got %v", err)
 	}
 
@@ -296,7 +296,7 @@ func TestInviteEmailHTMLIsEscaped(t *testing.T) {
 		t.Fatal(err)
 	}
 	ctx := context.Background()
-	owner, err := svc.SignUp(ctx, `<img src=x onerror=alert(1)>`, "ada@example.com", "hunter22hunter")
+	owner, err := svc.SignUp(ctx, `<img src=x onerror=alert(1)>`, "ada@example.com", "Hunter22hunter!")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -325,7 +325,7 @@ func TestInviteRefusesToSendWithoutDashboardURL(t *testing.T) {
 		t.Fatal(err)
 	}
 	ctx := context.Background()
-	owner, err := svc.SignUp(ctx, "Ada", "ada@example.com", "hunter22hunter")
+	owner, err := svc.SignUp(ctx, "Ada", "ada@example.com", "Hunter22hunter!")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -354,7 +354,7 @@ func TestReInvitingSameAddressInvalidatesThePriorLink(t *testing.T) {
 		t.Fatal(err)
 	}
 	ctx := context.Background()
-	owner, err := svc.SignUp(ctx, "Ada", "ada@example.com", "hunter22hunter")
+	owner, err := svc.SignUp(ctx, "Ada", "ada@example.com", "Hunter22hunter!")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -373,10 +373,10 @@ func TestReInvitingSameAddressInvalidatesThePriorLink(t *testing.T) {
 	}
 	secondRaw := extractInviteToken(t, mailer.calls[1].text)
 
-	if _, err := svc.AcceptOrgInvitation(ctx, firstRaw, "", "Invitee", "hunter22hunter"); !errors.Is(err, ErrOrgInvitationInvalid) {
+	if _, err := svc.AcceptOrgInvitation(ctx, firstRaw, "", "Invitee", "Hunter22hunter!"); !errors.Is(err, ErrOrgInvitationInvalid) {
 		t.Fatalf("expected the first (superseded) invitation link to be invalid, got %v", err)
 	}
-	if _, err := svc.AcceptOrgInvitation(ctx, secondRaw, "", "Invitee", "hunter22hunter"); err != nil {
+	if _, err := svc.AcceptOrgInvitation(ctx, secondRaw, "", "Invitee", "Hunter22hunter!"); err != nil {
 		t.Fatalf("expected the second (current) invitation link to still work: %v", err)
 	}
 }
@@ -394,7 +394,7 @@ func TestFailedResendDoesNotInvalidateTheWorkingLink(t *testing.T) {
 		t.Fatal(err)
 	}
 	ctx := context.Background()
-	owner, err := svc.SignUp(ctx, "Ada", "ada@example.com", "hunter22hunter")
+	owner, err := svc.SignUp(ctx, "Ada", "ada@example.com", "Hunter22hunter!")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -415,7 +415,7 @@ func TestFailedResendDoesNotInvalidateTheWorkingLink(t *testing.T) {
 
 	// The original invitation must still work: the failed resend's delivery
 	// failure must not have invalidated it.
-	if _, err := svc.AcceptOrgInvitation(ctx, firstRaw, "", "Invitee", "hunter22hunter"); err != nil {
+	if _, err := svc.AcceptOrgInvitation(ctx, firstRaw, "", "Invitee", "Hunter22hunter!"); err != nil {
 		t.Fatalf("expected the original invitation to still be valid after a failed resend: %v", err)
 	}
 }
@@ -432,7 +432,7 @@ func TestConcurrentResendsNeverInvalidateBothLinks(t *testing.T) {
 		t.Fatal(err)
 	}
 	ctx := context.Background()
-	owner, err := svc.SignUp(ctx, "Ada", "ada@example.com", "hunter22hunter")
+	owner, err := svc.SignUp(ctx, "Ada", "ada@example.com", "Hunter22hunter!")
 	if err != nil {
 		t.Fatal(err)
 	}

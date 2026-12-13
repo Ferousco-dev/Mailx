@@ -1,5 +1,5 @@
 <div align="center">
-  <img src="./assets/mailx.png" alt="MailX" width="100%">
+  <img src="./web/public/og.png" alt="MailX: We deliver your email. Then we forget it." width="100%">
 
   <p>
     <a href="https://github.com/Ferousco-dev/Mailx/actions/workflows/go-ci.yml"><img src="https://github.com/Ferousco-dev/Mailx/actions/workflows/go-ci.yml/badge.svg" alt="Go CI"></a>
@@ -177,17 +177,23 @@ Each email's To, Cc and Bcc recipients must share one destination domain. Use se
 
 The `mailx` command line tool covers the everyday work: sign in once, add a domain, send, and watch results. It is stages 1 and 2 of the [developer CLI](./docs/vision.md); managing keys and the full-screen app come next.
 
-```bash
-go build -o mailx ./cmd/mailxcli
+Install it with one line. It's a single file, so no Go or other runtime is needed:
 
-./mailx login                        # opens your browser; approve, and you're signed in
-./mailx domains add example.com      # prints the DNS records to publish
-./mailx domains verify example.com
-./mailx send --from hello@example.com --to you@example.net --subject "Hi" --text "It works"
-./mailx logs                         # recent emails and their status
-./mailx logs --follow                # watch delivery results as they happen
-./mailx balance                      # your balance and today's free emails
+```bash
+curl -fsSL https://<your MailX site>/install.sh | sh     # macOS and Linux
+irm https://<your MailX site>/install.ps1 | iex          # Windows PowerShell
 ```
+
+```bash
+mailx login                        # opens your browser; approve, and you're signed in
+mailx domains add example.com      # prints the TXT record that proves you own it
+mailx domains verify example.com
+mailx send --from hello@example.com --to you@example.net --subject "Hi" --text "It works"
+mailx logs --follow                # watch delivery results as they happen
+mailx update                       # update to the latest release
+```
+
+Releases: push a tag like `v0.50.0` and `.github/workflows/release.yml` builds every platform and `checksums.txt`. Set the `MAILX_API_URL` repository variable (the hosted `https://` address) first. To build it yourself instead: `go build -o mailx ./cmd/mailxcli`.
 
 `mailx login` shows a short code, opens the sign-in page and waits. Check the code matches, approve, and the CLI saves its own key (readable only by you). You never copy a key. On a machine with no browser, `--no-browser` prints the link to open elsewhere, and `--with-key` lets you paste a key instead. Only workspace owners can approve.
 

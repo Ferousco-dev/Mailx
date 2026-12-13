@@ -53,7 +53,9 @@ func decodeHumanJSON(w http.ResponseWriter, r *http.Request, dst any) bool {
 }
 
 func (h *HumanAuthHandler) handleOAuthStart(w http.ResponseWriter, r *http.Request) {
-	u, err := h.Svc.StartOAuth(r.Context(), r.PathValue("provider"))
+	// accept_terms=true comes from the sign-up page's Terms box; only then can
+	// this sign-in create a new account (checked again at the callback).
+	u, err := h.Svc.StartOAuth(r.Context(), r.PathValue("provider"), r.URL.Query().Get("accept_terms") == "true")
 	if errors.Is(err, humanauth.ErrOAuthProviderNotConfigured) {
 		httpx.WriteError(w, r, httpx.NewError(httpx.ErrNotFoundType, "oauth_provider_not_configured", "this sign-in provider is not configured on this server"))
 		return
@@ -116,6 +118,8 @@ func (h *HumanAuthHandler) handleOAuthCallback(w http.ResponseWriter, r *http.Re
 		httpx.WriteError(w, r, httpx.NewError(httpx.ErrAuthentication, "invalid_oauth_state", "sign-in state is missing, expired, or already used; start again"))
 	case errors.Is(err, humanauth.ErrOAuthProvider):
 		httpx.WriteError(w, r, httpx.NewError(httpx.ErrAuthentication, "oauth_provider_error", "the sign-in provider did not complete authentication"))
+	case errors.Is(err, humanauth.ErrTermsNotAccepted):
+		httpx.WriteError(w, r, termsNotAccepted())
 	case errors.Is(err, humanauth.ErrOAuthAccountRequiresPasswordLogin):
 		httpx.WriteError(w, r, httpx.NewError(httpx.ErrConflictType, "oauth_account_requires_password_login", "an account with this email already has a password; log in with it first to link this sign-in method"))
 	default:

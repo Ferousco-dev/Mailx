@@ -111,7 +111,7 @@ func TestCLIBrowserLoginDeniedAndUnknown(t *testing.T) {
 // refreshing retires the old access token too.
 func TestLogoutKillsAccessTokenImmediately(t *testing.T) {
 	d := newDashAPI(t)
-	rec := d.do(t, "POST", "/v1/auth/signup", "", map[string]any{"name": "Ada", "email": "ada-out@example.com", "password": "hunter22hunter"})
+	rec := d.do(t, "POST", "/v1/auth/signup", "", map[string]any{"name": "Ada", "email": "ada-out@example.com", "password": "Hunter22hunter!", "accept_terms": true})
 	if rec.Code != http.StatusCreated {
 		t.Fatalf("signup: %d %s", rec.Code, rec.Body)
 	}

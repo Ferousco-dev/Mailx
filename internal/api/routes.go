@@ -248,6 +248,9 @@ func newMux(h *emails.EmailHandler, authSvc authService, readiness func() error,
 		dh := &accounts.DashboardHandler{DB: h.DB, Now: func() time.Time { return time.Now().UTC() }, RequireVerifiedEmail: extras[0].humanAuth.RequiresEmailVerification()}
 		mux.Handle("GET /v1/me", orgsAuthenticated(http.HandlerFunc(dh.HandleGetMe)))
 		mux.Handle("PATCH /v1/me", orgsAuthenticated(http.HandlerFunc(dh.HandlePatchMe)))
+		mux.Handle("PUT /v1/me/avatar", orgsAuthenticated(accounts.AvatarUploadLimitMiddleware(abuse)(http.HandlerFunc(dh.HandlePutAvatar))))
+		mux.Handle("DELETE /v1/me/avatar", orgsAuthenticated(http.HandlerFunc(dh.HandleDeleteAvatar)))
+		mux.Handle("GET /v1/avatars/{id}", http.HandlerFunc(dh.HandleGetAvatar))
 		mux.Handle("GET /v1/orgs/{id}", orgsAuthenticated(http.HandlerFunc(dh.HandleGetOrg)))
 		mux.Handle("PATCH /v1/orgs/{id}", orgsAuthenticated(http.HandlerFunc(dh.HandlePatchOrg)))
 		mux.Handle("GET /v1/orgs/{id}/members", orgsAuthenticated(http.HandlerFunc(dh.HandleListMembers)))
