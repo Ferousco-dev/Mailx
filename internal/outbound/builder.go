@@ -23,9 +23,9 @@ import (
 )
 
 const (
-	MaxCustomHeaders      = 25
-	MaxCustomHeaderName   = 128
-	MaxCustomHeaderValue  = 1000
+	MaxCustomHeaders     = 25
+	MaxCustomHeaderName  = 128
+	MaxCustomHeaderValue = 1000
 )
 
 // blockedCustomHeaders are headers MailX controls itself for envelope,
@@ -125,15 +125,15 @@ type Attachment struct {
 // uses EnvelopeRecipients strictly while To/Cc remain the visible RFC 5322
 // headers (RFC 5321 §2.3.1/§3.6.3).
 type Request struct {
-	From               string
-	To                 []string
-	Cc                 []string
-	Bcc                []string
-	EnvelopeRecipients []string
-	ReplyTo            string
-	Subject            string
-	Text               string
-	HTML               string
+	From                    string
+	To                      []string
+	Cc                      []string
+	Bcc                     []string
+	EnvelopeRecipients      []string
+	ReplyTo                 string
+	Subject                 string
+	Text                    string
+	HTML                    string
 	Attachments             []Attachment
 	Headers                 map[string]string // validated custom headers (e.g. X-Custom, In-Reply-To, References)
 	MessageID               string            // e.g. "<hex@mailx.local>"; caller supplies so it can match the API's own email ID

@@ -260,12 +260,12 @@ func (h *EmailHandler) acceptOne(ctx context.Context, tenantID string, req sendE
 
 	built, err := outbound.Build(outbound.Request{
 		From: req.From, To: req.To, Cc: req.Cc, Bcc: req.Bcc,
-		EnvelopeRecipients:      req.envelopeRecipients,
-		ReplyTo:                 req.ReplyTo,
-		Subject:                 subject, Text: text, HTML: html,
-		Attachments:             attachments,
-		Headers:                 req.Headers,
-		MessageID:               h.messageID(id), Date: now,
+		EnvelopeRecipients: req.envelopeRecipients,
+		ReplyTo:            req.ReplyTo,
+		Subject:            subject, Text: text, HTML: html,
+		Attachments: attachments,
+		Headers:     req.Headers,
+		MessageID:   h.messageID(id), Date: now,
 		ListUnsubscribeURL:      unsubURL,
 		ListUnsubscribeMailto:   unsubMailto,
 		ListUnsubscribeOneClick: unsubURL != "",

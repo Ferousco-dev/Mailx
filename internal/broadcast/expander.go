@@ -115,7 +115,7 @@ type Expander struct {
 	metrics      *observability.Metrics
 	unsubBaseURL string
 	unsubSecret  []byte
-	onError   func(error)
+	onError      func(error)
 
 	// heldBack maps broadcasts stopped for lack of credit to when they may be
 	// tried again, so they do not fill every claim slot (see tick).

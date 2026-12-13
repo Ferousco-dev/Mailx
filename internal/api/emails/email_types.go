@@ -37,12 +37,12 @@ type sendEmailRequest struct {
 	// mutually exclusive with them, never combined (see validate below).
 	TemplateID  string            `json:"template_id"`
 	Variables   map[string]string `json:"variables"`
-	ScheduledAt *string `json:"scheduled_at"` // RFC 3339; nil/absent = send now
-	TrackOpens  bool    `json:"track_opens"`
-	TrackClicks bool    `json:"track_clicks"`
+	ScheduledAt *string           `json:"scheduled_at"` // RFC 3339; nil/absent = send now
+	TrackOpens  bool              `json:"track_opens"`
+	TrackClicks bool              `json:"track_clicks"`
 	// Unsubscribe adds RFC 8058 one-click List-Unsubscribe headers when true.
-	Unsubscribe       bool              `json:"unsubscribe,omitempty"`
-	UnsubscribeMailto string            `json:"unsubscribe_mailto,omitempty"`
+	Unsubscribe       bool                  `json:"unsubscribe,omitempty"`
+	UnsubscribeMailto string                `json:"unsubscribe_mailto,omitempty"`
 	Attachments       []AttachmentInput     `json:"attachments,omitempty"`
 	Headers           map[string]string     `json:"headers,omitempty"`
 	Tags              []database.MessageTag `json:"tags,omitempty"`
@@ -119,21 +119,21 @@ func (req sendEmailRequest) validate(now time.Time, maxRecipients int) (schedule
 // it would otherwise require re-reading and re-parsing raw MIME from
 // FileStore for every row.
 type Email struct {
-	ID          string     `json:"id"`
-	From        string     `json:"from"`
-	To          []string   `json:"to"`
-	Cc          []string   `json:"cc,omitempty"`
-	Bcc         []string   `json:"bcc,omitempty"`
-	ReplyTo     string     `json:"reply_to,omitempty"`
-	Subject     string     `json:"subject"`
-	HTML        *string           `json:"html,omitempty"`
-	Text        *string           `json:"text,omitempty"`
+	ID          string                `json:"id"`
+	From        string                `json:"from"`
+	To          []string              `json:"to"`
+	Cc          []string              `json:"cc,omitempty"`
+	Bcc         []string              `json:"bcc,omitempty"`
+	ReplyTo     string                `json:"reply_to,omitempty"`
+	Subject     string                `json:"subject"`
+	HTML        *string               `json:"html,omitempty"`
+	Text        *string               `json:"text,omitempty"`
 	Attachments []EmailAttachment     `json:"attachments,omitempty"`
 	Tags        []database.MessageTag `json:"tags,omitempty"`
 	Status      string                `json:"status"`
-	CreatedAt   time.Time  `json:"created_at"`
-	QueuedAt    *time.Time `json:"queued_at,omitempty"`
-	DeliveredAt *time.Time `json:"delivered_at,omitempty"`
+	CreatedAt   time.Time             `json:"created_at"`
+	QueuedAt    *time.Time            `json:"queued_at,omitempty"`
+	DeliveredAt *time.Time            `json:"delivered_at,omitempty"`
 	// ContentDeleted is true once the message reached a terminal status and
 	// its content (body, subject, From header) was deleted (v0.48). What is
 	// left is the delivery receipt.

@@ -9,8 +9,8 @@ import (
 )
 
 const (
-	MaxMessageTags    = 10
-	MaxMessageTagLen  = 128
+	MaxMessageTags   = 10
+	MaxMessageTagLen = 128
 )
 
 // MessageTag is one caller-supplied label on an email.
