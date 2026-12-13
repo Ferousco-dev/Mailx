@@ -119,6 +119,44 @@ func (db *DB) AppendEvent(ctx context.Context, tenantID, messageID string, event
 	return e, nil
 }
 
+// RecordTrackingEvent records an opened/clicked engagement event at most once
+// per (tenant, message, event_type, metadata) and sets fanned_out_at = now()
+// immediately so tracking events never enter or starve the global webhook
+// fan-out queue.
+func (db *DB) RecordTrackingEvent(ctx context.Context, tenantID, messageID string, eventType EventType, metadata map[string]any) (bool, error) {
+	if tenantID == "" || messageID == "" {
+		return false, errors.New("database: tenant ID and message ID are required")
+	}
+	if eventType != EventOpened && eventType != EventClicked {
+		return false, fmt.Errorf("database: unsupported tracking event type %q", eventType)
+	}
+	id, err := newID()
+	if err != nil {
+		return false, err
+	}
+	if metadata == nil {
+		metadata = map[string]any{}
+	}
+	metaJSON, err := json.Marshal(metadata)
+	if err != nil {
+		return false, fmt.Errorf("database: marshal tracking metadata: %w", err)
+	}
+	tag, err := db.pool.Exec(ctx, `
+		INSERT INTO events (id, tenant_id, message_id, event_type, metadata, fanned_out_at)
+		SELECT $1, $2, $3, $4, $5::jsonb, now()
+		WHERE NOT EXISTS (
+			SELECT 1 FROM events
+			WHERE tenant_id = $2
+			  AND message_id = $3
+			  AND event_type = $4
+			  AND metadata = $5::jsonb
+		)`, id, tenantID, messageID, eventType, metaJSON)
+	if err != nil {
+		return false, fmt.Errorf("database: record tracking event: %w", normalizeErr(err))
+	}
+	return tag.RowsAffected() > 0, nil
+}
+
 // ListMessageEvents returns every event for one message, chronologically —
 // the future GET /emails/{id} timeline view.
 func (db *DB) ListMessageEvents(ctx context.Context, messageID string) ([]Event, error) {

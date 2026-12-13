@@ -7,13 +7,24 @@ import (
 	"encoding/json"
 	"errors"
 	"strings"
+	"time"
+)
+
+const (
+	KindOpen  = "open"
+	KindClick = "click"
+
+	// DefaultTokenTTL bounds how long a signed tracking token stays valid.
+	DefaultTokenTTL = 30 * 24 * time.Hour
 )
 
 type Payload struct {
+	Kind      string `json:"k,omitempty"`
 	TenantID  string `json:"t"`
 	MessageID string `json:"m"`
 	Recipient string `json:"r"`
 	URL       string `json:"u,omitempty"`
+	ExpiresAt int64  `json:"e,omitempty"`
 }
 
 var ErrInvalidToken = errors.New("tracking: invalid token")
@@ -30,7 +41,14 @@ func Sign(secret []byte, p Payload) (string, error) {
 	return enc + "." + sig, nil
 }
 
+// Verify validates the token signature and expiry at time.Now().
 func Verify(secret []byte, token string) (Payload, error) {
+	return VerifyAt(secret, token, "", time.Now())
+}
+
+// VerifyAt validates the token signature, optional expectedKind (KindOpen or
+// KindClick), and optional ExpiresAt against now.
+func VerifyAt(secret []byte, token, expectedKind string, now time.Time) (Payload, error) {
 	enc, sig, ok := strings.Cut(token, ".")
 	if !ok || enc == "" || sig == "" {
 		return Payload{}, ErrInvalidToken
@@ -50,6 +68,23 @@ func Verify(secret []byte, token string) (Payload, error) {
 		return Payload{}, ErrInvalidToken
 	}
 	if p.TenantID == "" || p.MessageID == "" {
+		return Payload{}, ErrInvalidToken
+	}
+	if p.ExpiresAt > 0 && now.Unix() > p.ExpiresAt {
+		return Payload{}, ErrInvalidToken
+	}
+	switch expectedKind {
+	case "":
+	case KindOpen:
+		// Reject click tokens on the open endpoint (including legacy tokens with URL set).
+		if p.Kind == KindClick || p.URL != "" || (p.Kind != "" && p.Kind != KindOpen) {
+			return Payload{}, ErrInvalidToken
+		}
+	case KindClick:
+		if p.URL == "" || (p.Kind != "" && p.Kind != KindClick) {
+			return Payload{}, ErrInvalidToken
+		}
+	default:
 		return Payload{}, ErrInvalidToken
 	}
 	return p, nil

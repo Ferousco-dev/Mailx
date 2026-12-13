@@ -127,6 +127,42 @@ func RequestLimitMiddleware(a *AbuseControls) func(http.Handler) http.Handler {
 // unconditionally instead (with no allowlist) would let any caller spoof a
 // different IP per request and bypass this entirely, so it is only
 // consulted when the immediate peer is a configured trusted proxy.
+// TrackIPLimitMiddleware rate-limits the public /track/open and /track/click
+// endpoints per client IP so a flood of hits cannot amplify DB writes.
+func TrackIPLimitMiddleware(a *AbuseControls) func(http.Handler) http.Handler {
+	const (
+		trackIPRate  = 2.0 // steady requests/sec per IP
+		trackIPBurst = 30  // burst per IP
+	)
+	return func(next http.Handler) http.Handler {
+		if a == nil || a.Limiter == nil {
+			return next
+		}
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			ip := AuthClientIP(r, a.TrustedProxyCIDRs)
+			dec, err := a.Limiter.Allow(r.Context(),
+				ratelimit.Bucket{Key: "track:ip:" + ip, Rate: trackIPRate, Burst: trackIPBurst, Cost: 1},
+			)
+			switch {
+			case err != nil:
+				a.Metrics.AbuseDecision("track", "unavailable")
+				a.Logger().Error("rate_limiter_unavailable", "route_class", "track")
+				e := httpx.NewError(httpx.ErrTemporarilyUnavailable, "rate_limiter_unavailable", "request limiting is temporarily unavailable; retry later")
+				e.RetryAfter = UnavailableRetryAfter
+				httpx.WriteError(w, r, e)
+			case !dec.Allowed:
+				a.Metrics.AbuseDecision("track", "limited")
+				e := httpx.NewError(httpx.ErrRateLimited, "track_rate_limited", "too many tracking requests; retry later")
+				e.RetryAfter = ratelimit.RetryAfterSeconds(dec.RetryAfter)
+				httpx.WriteError(w, r, e)
+			default:
+				a.Metrics.AbuseDecision("track", "allowed")
+				next.ServeHTTP(w, r)
+			}
+		})
+	}
+}
+
 func AuthIPLimitMiddleware(a *AbuseControls) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		if a == nil || a.Limiter == nil {
