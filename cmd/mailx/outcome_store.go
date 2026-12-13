@@ -150,6 +150,9 @@ func (s databaseOutcomeStore) Persist(ctx context.Context, messageID string, att
 	if errors.Is(err, database.ErrMessageTerminal) {
 		return worker.ErrOutcomeAlreadyTerminal
 	}
+	if errors.Is(err, database.ErrConflict) {
+		return worker.ErrOutcomeConflict
+	}
 	if err == nil && in.SuppressRecipient {
 		s.metrics.SuppressionWrite(string(suppression.ReasonHardBounce), string(suppression.SourceDelivery))
 	}

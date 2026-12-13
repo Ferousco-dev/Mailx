@@ -117,6 +117,13 @@ func (db *DB) PersistDeliveryOutcome(ctx context.Context, in NewDeliveryAttempt,
 	if terminalMessageStatus(current) && !duplicate {
 		return ErrMessageTerminal
 	}
+	if duplicate {
+		// The original PersistDeliveryOutcome transaction already committed
+		// the attempt, message status, event, and optional suppression
+		// atomically. Returning here prevents an older attempt replay from
+		// regressing a newer terminal status (e.g. delivered -> retrying).
+		return nil
+	}
 
 	if !duplicate {
 		attemptID, err := newID()
