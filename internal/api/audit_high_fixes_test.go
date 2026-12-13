@@ -41,7 +41,9 @@ func TestAudienceMembersPaginationTerminatesWhenContactOlderThanMembership(t *te
 	if err != nil {
 		t.Fatal(err)
 	}
-	// Create 3 contacts, pause so m.created_at > c.created_at strictly, then add them.
+	// Create 3 contacts first, then add them to the audience in separate
+	// transactions so PostgreSQL's microsecond clock guarantees m.created_at >
+	// c.created_at for every contact.
 	ids := make([]string, 3)
 	for i, addr := range []string{"c1@example.com", "c2@example.com", "c3@example.com"} {
 		c, err := db.CreateContact(ctx, database.NewContact{TenantID: tenant.ID, Email: addr})
@@ -50,12 +52,10 @@ func TestAudienceMembersPaginationTerminatesWhenContactOlderThanMembership(t *te
 		}
 		ids[i] = c.ID
 	}
-	time.Sleep(30 * time.Millisecond)
 	for _, cid := range ids {
 		if err := db.AddAudienceMember(ctx, tenant.ID, aud.ID, cid); err != nil {
 			t.Fatal(err)
 		}
-		time.Sleep(5 * time.Millisecond)
 	}
 
 	seen := map[string]bool{}
@@ -191,5 +191,107 @@ func TestEmailIdempotencyPollVerifiesFingerprintAndHandlesRelease(t *testing.T) 
 	res2 := postWithKey(req1Body, "k-rel")
 	if res2.Code != http.StatusServiceUnavailable {
 		t.Fatalf("polled released claim = %d %s, want 503", res2.Code, res2.Body.String())
+	}
+}
+
+// TestBroadcastIdempotencyPollVerifiesFingerprintAndHandlesRelease proves H9
+// on POST /v1/broadcasts as well as POST /v1/emails.
+func TestBroadcastIdempotencyPollVerifiesFingerprintAndHandlesRelease(t *testing.T) {
+	db := newTestDB(t)
+	tenant := newTestTenant(t, db)
+	verifyTestDomain(t, db, tenant.ID, "example.com")
+	ctx := context.Background()
+	aud, err := db.CreateAudience(ctx, database.NewAudience{TenantID: tenant.ID, Name: "news"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	tmpl, err := db.CreateTemplate(ctx, database.NewTemplate{TenantID: tenant.ID, Name: "t", Subject: "hi", Text: "body"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	store, err := storage.NewFileStore(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	authSvc := auth.NewService(db, nil)
+	gen, _, err := authSvc.Create(ctx, tenant.ID, "k", []string{string(auth.ScopeBroadcastsWrite)}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mux := authInjector{next: newMux(emails.NewEmailHandler(db, store), authSvc, func() error { return nil }), token: gen.Raw}
+
+	fp1, err := idempotency.Fingerprint(struct {
+		Name       string            `json:"name"`
+		AudienceID string            `json:"audience_id"`
+		TemplateID string            `json:"template_id"`
+		From       string            `json:"from"`
+		ReplyTo    string            `json:"reply_to"`
+		Variables  map[string]string `json:"variables"`
+		SendAt     *string           `json:"send_at"`
+	}{Name: "camp-1", AudienceID: aud.ID, TemplateID: tmpl.ID, From: "news@example.com"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	body1 := `{"name":"camp-1","audience_id":"` + aud.ID + `","template_id":"` + tmpl.ID + `","from":"news@example.com"}`
+	body2 := `{"name":"camp-2","audience_id":"` + aud.ID + `","template_id":"` + tmpl.ID + `","from":"news@example.com"}`
+
+	postWithKey := func(body, key string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest("POST", "/v1/broadcasts", strings.NewReader(body))
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Idempotency-Key", key)
+		w := httptest.NewRecorder()
+		mux.ServeHTTP(w, req)
+		return w
+	}
+
+	now := time.Now().UTC()
+	rec, owned, err := db.ClaimIdempotencyKey(ctx, tenant.ID, idempotency.OperationBroadcastsCreate, "bk-swap", fp1, now.Add(time.Hour), now.Add(-time.Minute))
+	if err != nil || !owned {
+		t.Fatalf("seed claim = (%+v, %v, %v)", rec, owned, err)
+	}
+	go func() {
+		time.Sleep(40 * time.Millisecond)
+		_ = db.ReleaseIdempotencyClaim(ctx, tenant.ID, idempotency.OperationBroadcastsCreate, "bk-swap", fp1, rec.CreatedAt)
+		r2 := postWithKey(body2, "bk-swap")
+		if r2.Code != http.StatusAccepted {
+			t.Errorf("second broadcast send = %d %s", r2.Code, r2.Body.String())
+		}
+	}()
+	res := postWithKey(body1, "bk-swap")
+	if res.Code != http.StatusConflict {
+		t.Fatalf("broadcast polled swapped fingerprint = %d %s, want 409", res.Code, res.Body.String())
+	}
+
+	rec2, owned, err := db.ClaimIdempotencyKey(ctx, tenant.ID, idempotency.OperationBroadcastsCreate, "bk-rel", fp1, now.Add(time.Hour), now.Add(-time.Minute))
+	if err != nil || !owned {
+		t.Fatalf("seed claim2 = (%+v, %v, %v)", rec2, owned, err)
+	}
+	go func() {
+		time.Sleep(40 * time.Millisecond)
+		_ = db.ReleaseIdempotencyClaim(ctx, tenant.ID, idempotency.OperationBroadcastsCreate, "bk-rel", fp1, rec2.CreatedAt)
+	}()
+	res2 := postWithKey(body1, "bk-rel")
+	if res2.Code != http.StatusServiceUnavailable {
+		t.Fatalf("broadcast polled released claim = %d %s, want 503", res2.Code, res2.Body.String())
+	}
+}
+
+// TestWebhookCreateAcceptsEmailComplainedOverHTTP proves H2 end-to-end.
+func TestWebhookCreateAcceptsEmailComplainedOverHTTP(t *testing.T) {
+	db := newTestDB(t)
+	tenant := newTestTenant(t, db)
+	store, err := storage.NewFileStore(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	authSvc := auth.NewService(db, nil)
+	gen, _, err := authSvc.Create(context.Background(), tenant.ID, "k", []string{string(auth.ScopeWebhooksWrite)}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mux := authInjector{next: newMux(emails.NewEmailHandler(db, store), authSvc, func() error { return nil }), token: gen.Raw}
+	rec := doRaw(t, mux, "POST", "/v1/webhooks", "application/json", []byte(`{"url":"https://93.184.216.34/c","events":["email.complained"]}`))
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("POST /v1/webhooks email.complained = %d %s, want 201", rec.Code, rec.Body.String())
 	}
 }

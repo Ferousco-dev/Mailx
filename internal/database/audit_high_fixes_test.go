@@ -81,41 +81,56 @@ func TestBroadcastTryCompleteSerializedAgainstFinalSnapshot(t *testing.T) {
 			t.Fatal(err)
 		}
 
-		var wg sync.WaitGroup
-		stop := make(chan struct{})
-		for range 4 {
-			wg.Add(1)
-			go func() {
-				defer wg.Done()
-				for {
-					select {
-					case <-stop:
-						return
-					default:
-						comp, err := db.TryCompleteBroadcast(ctx, br.ID)
-						if err != nil {
-							t.Errorf("TryCompleteBroadcast err: %v", err)
-							return
-						}
-						if comp {
-							t.Errorf("round %d: broadcast prematurely completed while a pending recipient was committed by final snapshot", round)
-							return
-						}
-					}
-				}
-			}()
+		// Start TryCompleteBroadcast concurrently while snapTx holds the
+		// broadcasts row lock FOR UPDATE. Wait on pg_stat_activity until the
+		// goroutine is actively blocked on the lock (no fixed sleep), then
+		// commit snapTx and verify TryCompleteBroadcast sees the pending row.
+		done := make(chan struct{})
+		var comp bool
+		var compErr error
+		go func() {
+			defer close(done)
+			comp, compErr = db.TryCompleteBroadcast(ctx, br.ID)
+		}()
+
+		waitDeadline := time.Now().Add(5 * time.Second)
+		for time.Now().Before(waitDeadline) {
+			select {
+			case <-done:
+				// Finished without blocking on broadcasts lock (e.g. if FOR UPDATE was removed).
+				goto afterWait
+			default:
+			}
+			var waiting int
+			_ = db.pool.QueryRow(ctx, `
+				SELECT count(*) FROM pg_stat_activity
+				WHERE datname = current_database()
+				  AND pid <> pg_backend_pid()
+				  AND wait_event_type = 'Lock'`).Scan(&waiting)
+			if waiting > 0 {
+				break
+			}
+			time.Sleep(time.Millisecond)
 		}
-		time.Sleep(5 * time.Millisecond)
+	afterWait:
 		if err := snapTx.Commit(ctx); err != nil {
-			close(stop)
-			wg.Wait()
+			<-done
 			t.Fatal(err)
 		}
-		time.Sleep(5 * time.Millisecond)
-		close(stop)
-		wg.Wait()
-		if t.Failed() {
-			return
+		<-done
+		if compErr != nil {
+			t.Fatalf("round %d: TryCompleteBroadcast err: %v", round, compErr)
+		}
+		if comp {
+			t.Fatalf("round %d: broadcast prematurely completed while a pending recipient was committed by final snapshot", round)
+		}
+		// Double-check after commit too.
+		comp2, err := db.TryCompleteBroadcast(ctx, br.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if comp2 {
+			t.Fatalf("round %d: broadcast completed despite pending recipient", round)
 		}
 	}
 	_ = b
@@ -182,11 +197,22 @@ func TestGDPRCaseInsensitiveLocalPartExportAndDelete(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	c2, err := db.CreateContact(ctx, NewContact{TenantID: tenant.ID, Email: "ALICE.MIXED@example.com", Name: "Alice Upper"})
+	if err != nil {
+		t.Fatal(err)
+	}
 	aud, err := db.CreateAudience(ctx, NewAudience{TenantID: tenant.ID, Name: "a"})
 	if err != nil {
 		t.Fatal(err)
 	}
+	aud2, err := db.CreateAudience(ctx, NewAudience{TenantID: tenant.ID, Name: "a2"})
+	if err != nil {
+		t.Fatal(err)
+	}
 	if err := db.AddAudienceMember(ctx, tenant.ID, aud.ID, c.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.AddAudienceMember(ctx, tenant.ID, aud2.ID, c2.ID); err != nil {
 		t.Fatal(err)
 	}
 	b, err := db.CreateBroadcast(ctx, NewBroadcast{
@@ -219,7 +245,7 @@ func TestGDPRCaseInsensitiveLocalPartExportAndDelete(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if exp.Contact == nil || len(exp.Recipients) != 1 || len(exp.BroadcastSnapshots) != 1 {
+	if exp.Contact == nil || len(exp.AudienceID) != 2 || len(exp.Recipients) != 1 || len(exp.BroadcastSnapshots) != 1 {
 		t.Fatalf("case-insensitive GDPR export missed data: %+v", exp)
 	}
 
@@ -229,6 +255,14 @@ func TestGDPRCaseInsensitiveLocalPartExportAndDelete(t *testing.T) {
 	}
 	if !del.ContactDeleted || del.RecipientsDeleted != 1 || del.BroadcastRecipientsDeleted != 1 {
 		t.Fatalf("case-insensitive GDPR delete missed rows: %+v", del)
+	}
+	// Verify BOTH case-variant contacts were deleted.
+	expAfter, err := db.ExportSubjectData(ctx, tenant.ID, "alice.mixed@example.com")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if expAfter.Contact != nil || len(expAfter.AudienceID) != 0 || len(expAfter.Recipients) != 0 || len(expAfter.BroadcastSnapshots) != 0 {
+		t.Fatalf("data remained after GDPR delete: %+v", expAfter)
 	}
 }
 
@@ -276,43 +310,119 @@ func TestWebhookComplainedSubscriptionAndDisableLockOrder(t *testing.T) {
 		t.Fatalf("ClaimWebhookDelivery failed: %v", err)
 	}
 
-	// Race DisableWebhookSubscription against CompleteWebhookAttempt: zero deadlocks.
-	var wg sync.WaitGroup
-	var disErr, compErr error
-	start := make(chan struct{})
-	wg.Add(2)
-	go func() {
-		defer wg.Done()
-		<-start
-		disErr = db.DisableWebhookSubscription(ctx, tenant.ID, sub.ID)
-	}()
-	go func() {
-		defer wg.Done()
-		<-start
-		compErr = db.CompleteWebhookAttempt(ctx, WebhookAttemptResult{
-			DeliveryID:    claimed.ID,
-			LeaseToken:    claimed.LeaseToken,
-			AttemptNumber: claimed.AttemptCount,
-			Status:        "succeeded",
-			CompletedAt:   time.Now().UTC(),
+	// Verify H2 first on sub, then disable sub so the per-tenant active-claim
+	// guard lets each round below claim cleanly.
+	if err := db.DisableWebhookSubscription(ctx, tenant.ID, sub.ID); err != nil {
+		t.Fatalf("initial DisableWebhookSubscription: %v", err)
+	}
+
+	// Race DisableWebhookSubscription against CompleteWebhookAttempt across 10
+	// rounds to verify zero PostgreSQL 40P01 deadlocks under concurrency.
+	for round := range 10 {
+		s, err := db.InsertWebhookSubscription(ctx, NewWebhookSubscription{
+			TenantID:         tenant.ID,
+			URL:              fmt.Sprintf("https://hooks.example.com/complained-%d", round),
+			EventTypes:       []string{"email.complained"},
+			SecretCiphertext: []byte("ct"),
+			SecretNonce:      []byte("nonce"),
 		})
-	}()
-	close(start)
-	wg.Wait()
-	if disErr != nil {
-		t.Fatalf("DisableWebhookSubscription error (possible deadlock): %v", disErr)
+		if err != nil {
+			t.Fatalf("round %d insert sub: %v", round, err)
+		}
+		if _, err := db.AppendEvent(ctx, tenant.ID, msgID, EventComplained, map[string]any{"recipient": "b@example.com", "round": round}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := db.FanOutWebhookEvents(ctx, 100); err != nil {
+			t.Fatal(err)
+		}
+		cl, err := db.ClaimWebhookDelivery(ctx, time.Now().UTC(), time.Minute)
+		if err != nil {
+			t.Fatalf("round %d claim: %v", round, err)
+		}
+		var wg sync.WaitGroup
+		var disErr, compErr error
+		start := make(chan struct{})
+		wg.Add(2)
+		go func() {
+			defer wg.Done()
+			<-start
+			disErr = db.DisableWebhookSubscription(ctx, tenant.ID, s.ID)
+		}()
+		go func() {
+			defer wg.Done()
+			<-start
+			compErr = db.CompleteWebhookAttempt(ctx, WebhookAttemptResult{
+				DeliveryID:    cl.ID,
+				LeaseToken:    cl.LeaseToken,
+				AttemptNumber: cl.AttemptCount,
+				Status:        "succeeded",
+				CompletedAt:   time.Now().UTC(),
+			})
+		}()
+		close(start)
+		wg.Wait()
+		if disErr != nil {
+			t.Fatalf("round %d DisableWebhookSubscription error (possible deadlock): %v", round, disErr)
+		}
+		if compErr != nil && !errors.Is(compErr, ErrNotFound) {
+			t.Fatalf("round %d CompleteWebhookAttempt error (possible deadlock): %v", round, compErr)
+		}
 	}
-	if compErr != nil && !errors.Is(compErr, ErrNotFound) {
-		t.Fatalf("CompleteWebhookAttempt error (possible deadlock): %v", compErr)
-	}
+	_ = claimed
 }
 
-// TestConcurrentMigrateSerializedByAdvisoryLock proves H20.
+// TestConcurrentMigrateSerializedByAdvisoryLock proves H20: Migrate acquires
+// migrationAdvisoryLockKey before running DDL so simultaneous multi-node
+// startups serialize cleanly instead of racing on DDL/schema_migrations_pkey.
 func TestConcurrentMigrateSerializedByAdvisoryLock(t *testing.T) {
 	db := newTestDB(t)
 	ctx := context.Background()
 
-	// Roll back latest migration (000041) and race 6 concurrent Migrate() calls.
+	// 1) Deterministic lock-enforcement proof: hold migrationAdvisoryLockKey on
+	// a separate connection and verify Migrate() blocks on it rather than
+	// proceeding unsynchronized.
+	holder, err := db.pool.Acquire(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer holder.Release()
+	if _, err := holder.Exec(ctx, `SELECT pg_advisory_lock($1)`, migrationAdvisoryLockKey); err != nil {
+		t.Fatal(err)
+	}
+	lockedDone := make(chan error, 1)
+	go func() {
+		lockedDone <- db.Migrate(ctx)
+	}()
+
+	waitDeadline := time.Now().Add(3 * time.Second)
+	sawLockWait := false
+	for time.Now().Before(waitDeadline) {
+		select {
+		case err := <-lockedDone:
+			_, _ = holder.Exec(ctx, `SELECT pg_advisory_unlock($1)`, migrationAdvisoryLockKey)
+			t.Fatalf("Migrate() returned (%v) while migrationAdvisoryLockKey was held; not serialized", err)
+		default:
+		}
+		var waiting int
+		_ = db.pool.QueryRow(ctx, `
+			SELECT count(*) FROM pg_stat_activity
+			WHERE datname = current_database()
+			  AND wait_event_type = 'Lock' AND wait_event = 'advisory'`).Scan(&waiting)
+		if waiting > 0 {
+			sawLockWait = true
+			break
+		}
+		time.Sleep(time.Millisecond)
+	}
+	_, _ = holder.Exec(ctx, `SELECT pg_advisory_unlock($1)`, migrationAdvisoryLockKey)
+	if err := <-lockedDone; err != nil {
+		t.Fatalf("Migrate() after advisory unlock failed: %v", err)
+	}
+	if !sawLockWait {
+		t.Fatal("Migrate() did not wait on PostgreSQL advisory lock")
+	}
+
+	// 2) Roll back latest migration and race 6 concurrent Migrate() calls.
 	if err := db.MigrateDownOne(ctx); err != nil {
 		t.Fatalf("MigrateDownOne: %v", err)
 	}

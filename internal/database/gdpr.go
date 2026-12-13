@@ -25,7 +25,6 @@ package database
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	stdmail "net/mail"
 	"strings"
@@ -88,13 +87,18 @@ func (db *DB) ExportSubjectData(ctx context.Context, tenantID, email string) (GD
 	}
 	out := GDPRSubjectData{Email: key}
 
-	c, err := db.getContactByNormalizedEmail(ctx, tenantID, key)
-	if err != nil && !errors.Is(err, ErrNotFound) {
+	contacts, err := db.listContactsByNormalizedEmailCI(ctx, tenantID, key)
+	if err != nil {
 		return GDPRSubjectData{}, err
 	}
-	if err == nil {
-		out.Contact = &c
-		rows, err := db.pool.Query(ctx, `SELECT audience_id FROM audience_members WHERE tenant_id = $1 AND contact_id = $2`, tenantID, c.ID)
+	if len(contacts) > 0 {
+		first := contacts[0]
+		out.Contact = &first
+		cids := make([]string, len(contacts))
+		for i, c := range contacts {
+			cids[i] = c.ID
+		}
+		rows, err := db.pool.Query(ctx, `SELECT DISTINCT audience_id FROM audience_members WHERE tenant_id = $1 AND contact_id = ANY($2) ORDER BY audience_id`, tenantID, cids)
 		if err != nil {
 			return GDPRSubjectData{}, fmt.Errorf("database: load audience membership: %w", normalizeErr(err))
 		}
@@ -187,12 +191,24 @@ func (db *DB) DeleteSubjectData(ctx context.Context, tenantID, email string) (GD
 	return out, nil
 }
 
-func (db *DB) getContactByNormalizedEmail(ctx context.Context, tenantID, normalizedEmail string) (Contact, error) {
-	row := db.pool.QueryRow(ctx,
-		`SELECT `+contactColumns+` FROM contacts WHERE tenant_id = $1 AND LOWER(normalized_email) = LOWER($2) ORDER BY created_at LIMIT 1`,
+func (db *DB) listContactsByNormalizedEmailCI(ctx context.Context, tenantID, normalizedEmail string) ([]Contact, error) {
+	rows, err := db.pool.Query(ctx,
+		`SELECT `+contactColumns+` FROM contacts WHERE tenant_id = $1 AND LOWER(normalized_email) = LOWER($2) ORDER BY created_at`,
 		tenantID, normalizedEmail,
 	)
-	return scanContact(row)
+	if err != nil {
+		return nil, fmt.Errorf("database: load contacts for gdpr export: %w", normalizeErr(err))
+	}
+	defer rows.Close()
+	var out []Contact
+	for rows.Next() {
+		c, err := scanContact(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, c)
+	}
+	return out, rows.Err()
 }
 
 type gdprQuerier interface {

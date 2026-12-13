@@ -267,6 +267,16 @@ func (e *Expander) materializeBatch(ctx context.Context, b database.Broadcast, f
 	}
 
 	for i, r := range pending {
+		if ctx.Err() != nil {
+			releaseCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			defer cancel()
+			ids := make([]string, 0, len(pending)-i)
+			for _, rem := range pending[i:] {
+				ids = append(ids, rem.ID)
+			}
+			_ = e.db.ReleaseBroadcastRecipients(releaseCtx, ids)
+			return
+		}
 		if suppressed[keyOf[r.ID]] {
 			if err := e.db.MarkBroadcastRecipientSuppressed(ctx, r.ID); err != nil {
 				e.onError(fmt.Errorf("broadcast recipient %s: mark suppressed: %w", r.ID, err))

@@ -103,7 +103,10 @@ func (db *DB) withMigrationLock(ctx context.Context, fn func(conn *pgxpool.Conn)
 	defer func() {
 		unlockCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
-		_, _ = conn.Exec(unlockCtx, `SELECT pg_advisory_unlock($1)`, migrationAdvisoryLockKey)
+		if _, err := conn.Exec(unlockCtx, `SELECT pg_advisory_unlock($1)`, migrationAdvisoryLockKey); err != nil {
+			// Never return a connection with a leaked session advisory lock to the pool.
+			_ = conn.Conn().Close(unlockCtx)
+		}
 	}()
 	return fn(conn)
 }

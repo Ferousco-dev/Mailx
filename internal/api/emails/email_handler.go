@@ -371,13 +371,10 @@ func (h *EmailHandler) resolveIdempotency(ctx context.Context, tenantID, idemKey
 
 	if claim.Status == database.IdempotencyInProgress {
 		var perr *httpx.APIError
-		claim, perr = h.pollIdempotencyCompletion(ctx, tenantID, idemKey)
+		claim, perr = h.pollIdempotencyCompletion(ctx, tenantID, idemKey, fingerprint)
 		if perr != nil {
 			return Email{}, true, time.Time{}, perr
 		}
-		// Re-verify fingerprint after polling: the original holder may have
-		// failed admission and released the key, allowing another payload to
-		// claim and complete it in the meantime (H9).
 		if claim.Fingerprint != fingerprint {
 			return Email{}, true, time.Time{}, httpx.NewError(httpx.ErrConflictType, "idempotency_key_conflict",
 				"this Idempotency-Key was already used with a different request")
@@ -429,7 +426,7 @@ func (h *EmailHandler) loadReplay(ctx context.Context, tenantID string, claim da
 // pollIdempotencyCompletion waits, bounded, for a genuinely concurrent
 // duplicate request to finish — never indefinitely, and it stops early if
 // ctx is canceled (the client gave up, so this request should too).
-func (h *EmailHandler) pollIdempotencyCompletion(ctx context.Context, tenantID, idemKey string) (database.IdempotencyRecord, *httpx.APIError) {
+func (h *EmailHandler) pollIdempotencyCompletion(ctx context.Context, tenantID, idemKey, fingerprint string) (database.IdempotencyRecord, *httpx.APIError) {
 	deadline := h.now().Add(IdempotencyPollTimeout)
 	ticker := time.NewTicker(IdempotencyPollInterval)
 	defer ticker.Stop()
@@ -446,6 +443,10 @@ func (h *EmailHandler) pollIdempotencyCompletion(ctx context.Context, tenantID, 
 						"the prior request with this Idempotency-Key did not complete; retry shortly")
 				}
 				return database.IdempotencyRecord{}, httpx.NewError(httpx.ErrInternal, "internal_error", "failed to check idempotency key status")
+			}
+			if claim.Fingerprint != fingerprint {
+				return database.IdempotencyRecord{}, httpx.NewError(httpx.ErrConflictType, "idempotency_key_conflict",
+					"this Idempotency-Key was already used with a different request")
 			}
 			if claim.Status == database.IdempotencyCompleted {
 				return claim, nil
