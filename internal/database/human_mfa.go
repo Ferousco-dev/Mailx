@@ -1,6 +1,7 @@
 package database
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -104,7 +105,12 @@ func (db *DB) ActivateMFA(ctx context.Context, humanID string, pendingCiphertext
 			return normalizeErr(err)
 		}
 	} else {
-		if _, err := tx.Exec(ctx, `UPDATE refresh_tokens SET revoked_at = $2 WHERE human_id = $1 AND id <> $3 AND revoked_at IS NULL`, humanID, now, keepSessionID); err != nil {
+		// Delete (not revoke) the other live tokens: a revoked token presented
+		// later reads as reuse, and Refresh answers reuse by revoking every
+		// session, which would sign out the session that just turned MFA on.
+		// A deleted token is simply unknown. Old, already-rotated tokens stay
+		// revoked, so replaying one is still caught as reuse.
+		if _, err := tx.Exec(ctx, `DELETE FROM refresh_tokens WHERE human_id = $1 AND id <> $2 AND revoked_at IS NULL`, humanID, keepSessionID); err != nil {
 			return normalizeErr(err)
 		}
 	}
@@ -115,7 +121,11 @@ func (db *DB) ActivateMFA(ctx context.Context, humanID string, pendingCiphertext
 // newer totpStep or an unused backupCodeHash) when MFA is enabled, then clears
 // all MFA state for the human: secrets, backup codes, and outstanding
 // challenges. Returns ErrMFAConsumed if the factor fails its guard.
-func (db *DB) DisableMFA(ctx context.Context, humanID string, totpStep *int64, backupCodeHash string) error {
+//
+// verifiedSecret is the secret ciphertext the TOTP code was checked against.
+// It must still be the active secret under the row lock, so a code for an old
+// secret cannot clear one enrolled since it was read.
+func (db *DB) DisableMFA(ctx context.Context, humanID string, totpStep *int64, verifiedSecret []byte, backupCodeHash string) error {
 	tx, err := db.pool.Begin(ctx)
 	if err != nil {
 		return normalizeErr(err)
@@ -124,12 +134,16 @@ func (db *DB) DisableMFA(ctx context.Context, humanID string, totpStep *int64, b
 
 	var enabled bool
 	var lastStep *int64
-	if err := tx.QueryRow(ctx, `SELECT mfa_enabled, mfa_last_used_step FROM humans WHERE id = $1 FOR UPDATE`, humanID).Scan(&enabled, &lastStep); err != nil {
+	var activeSecret []byte
+	if err := tx.QueryRow(ctx, `SELECT mfa_enabled, mfa_last_used_step, mfa_secret_ciphertext FROM humans WHERE id = $1 FOR UPDATE`, humanID).Scan(&enabled, &lastStep, &activeSecret); err != nil {
 		return normalizeErr(err)
 	}
 	if enabled {
 		switch {
 		case totpStep != nil:
+			if len(verifiedSecret) == 0 || !bytes.Equal(activeSecret, verifiedSecret) {
+				return ErrMFAConsumed
+			}
 			if lastStep != nil && *lastStep >= *totpStep {
 				return ErrMFAConsumed
 			}

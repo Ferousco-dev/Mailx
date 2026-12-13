@@ -50,14 +50,12 @@ func TestRotateRefreshTokenSerializedAgainstRevokeAllAndResetPassword(t *testing
 			defer wg.Done()
 			rotated, rotErr = db.RotateRefreshToken(ctx, oldTok.ID, h.ID, "new-hash-"+string(rune('a'+round)), now.Add(time.Second), now.Add(2*time.Hour))
 		}()
+		waitForLockWaiters(t, db, 1) // rotation is blocked first
 		go func() {
 			defer wg.Done()
-			// Slight stagger so Rotate grabs oldID first when unlocked on humans.
-			time.Sleep(15 * time.Millisecond)
 			revErr = db.RevokeAllRefreshTokensForHuman(ctx, h.ID, now.Add(2*time.Second))
 		}()
-
-		time.Sleep(60 * time.Millisecond)
+		waitForLockWaiters(t, db, 2) // revoke-all is blocked too
 		_ = holdTx.Rollback(ctx)
 		wg.Wait()
 
@@ -104,13 +102,12 @@ func TestRotateRefreshTokenSerializedAgainstRevokeAllAndResetPassword(t *testing
 			defer wg.Done()
 			rotated, rotErr = db.RotateRefreshToken(ctx, oldTok.ID, h.ID, "reset-new-"+string(rune('a'+round)), now.Add(time.Second), now.Add(2*time.Hour))
 		}()
+		waitForLockWaiters(t, db, 1)
 		go func() {
 			defer wg.Done()
-			time.Sleep(15 * time.Millisecond)
 			resetErr = db.ResetPassword(ctx, rst.ID, h.ID, "$2a$10$newhash", now.Add(2*time.Second))
 		}()
-
-		time.Sleep(60 * time.Millisecond)
+		waitForLockWaiters(t, db, 2)
 		_ = holdTx.Rollback(ctx)
 		wg.Wait()
 
@@ -127,5 +124,31 @@ func TestRotateRefreshTokenSerializedAgainstRevokeAllAndResetPassword(t *testing
 		if active != 0 {
 			t.Fatalf("reset round %d: %d active refresh token(s) survived ResetPassword (rotated=%q, rotErr=%v)", round, active, rotated.ID, rotErr)
 		}
+	}
+}
+
+// waitForLockWaiters blocks until at least want backends in this database are
+// waiting on a lock that touches refresh_tokens or humans, so the race rounds
+// release the held row only once every racer is really queued behind it (fixed
+// sleeps let a round pass without exercising the lock at all). A deadline turns
+// a missed wait into a failure instead of a hang.
+func waitForLockWaiters(t *testing.T, db *DB, want int) {
+	t.Helper()
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		var n int
+		if err := db.pool.QueryRow(context.Background(), `
+			SELECT COUNT(*) FROM pg_stat_activity
+			WHERE datname = current_database() AND wait_event_type = 'Lock'
+			  AND (query ILIKE '%refresh_tokens%' OR query ILIKE '%humans%')`).Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		if n >= want {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("only %d of %d racers reached their lock wait", n, want)
+		}
+		time.Sleep(5 * time.Millisecond)
 	}
 }

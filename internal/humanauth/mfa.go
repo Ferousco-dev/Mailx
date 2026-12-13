@@ -180,6 +180,7 @@ func (s *Service) DisableMFA(ctx context.Context, humanID, password, code string
 		return fmt.Errorf("humanauth: get mfa: %w", err)
 	}
 	var totpStep *int64
+	var verifiedSecret []byte
 	var backupHash string
 	if m.Enabled {
 		trimmed := strings.TrimSpace(code)
@@ -202,6 +203,7 @@ func (s *Service) DisableMFA(ctx context.Context, humanID, password, code string
 				return ErrMFACodeInvalid
 			}
 			totpStep = &step
+			verifiedSecret = m.SecretCiphertext
 		} else {
 			norm := normalizeBackupCode(trimmed)
 			if len(norm) != 16 {
@@ -210,7 +212,7 @@ func (s *Service) DisableMFA(ctx context.Context, humanID, password, code string
 			backupHash = hashRawToken(norm)
 		}
 	}
-	if err := s.db.DisableMFA(ctx, humanID, totpStep, backupHash); err != nil {
+	if err := s.db.DisableMFA(ctx, humanID, totpStep, verifiedSecret, backupHash); err != nil {
 		if errors.Is(err, database.ErrMFAConsumed) {
 			return ErrMFACodeInvalid
 		}

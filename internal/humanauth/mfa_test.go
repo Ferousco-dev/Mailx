@@ -132,6 +132,10 @@ func TestMFAFullFlow(t *testing.T) {
 	if _, err := svc.Refresh(ctx, preMFASess.RefreshToken); !errors.Is(err, ErrRefreshTokenInvalid) {
 		t.Fatalf("pre-MFA refresh token survived ConfirmMFA: err=%v", err)
 	}
+	// That other device refreshing must not sign out the confirming session.
+	if _, err := svc.Refresh(ctx, sess.RefreshToken); err != nil {
+		t.Fatalf("confirming session was signed out after another device refreshed: %v", err)
+	}
 	if _, err := svc.EnrollMFA(ctx, id); !errors.Is(err, ErrMFAAlreadyEnabled) {
 		t.Fatalf("re-enroll while enabled: %v", err)
 	}
