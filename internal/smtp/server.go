@@ -28,7 +28,18 @@ type dataReadResult struct {
 	raw       string
 	oversized bool
 	malformed bool
+	aborted   bool
 }
+
+// RejectError may be returned by a server sink to control the exact SMTP reply
+// code (for example 550/554 permanent rejections vs 451 temporary failures).
+type RejectError struct {
+	Code     int
+	Enhanced string
+	Message  string
+}
+
+func (e *RejectError) Error() string { return e.Message }
 
 type Session struct {
 	// ID is a process-local random session identifier for log correlation.
@@ -47,10 +58,12 @@ func (s *Session) resetTransaction() {
 }
 
 type connection struct {
-	conn   net.Conn
-	config Config
-	reader *bufio.Reader
-	id     string
+	conn            net.Conn
+	config          Config
+	reader          *bufio.Reader
+	id              string
+	sessionDeadline time.Time
+	preAuthDeadline time.Time
 }
 
 func HandleConnection(conn net.Conn, sink func(Session, mail.Message) error) {
@@ -66,8 +79,14 @@ func HandleConnectionWithConfig(conn net.Conn, config Config, sink func(Session,
 	if err != nil {
 		return err
 	}
-	c := connection{conn: conn, config: config, reader: bufio.NewReaderSize(conn, config.CommandLineLimit), id: newSessionID()}
 	start := time.Now()
+	c := connection{conn: conn, config: config, reader: bufio.NewReaderSize(conn, config.CommandLineLimit), id: newSessionID()}
+	if config.MaxSessionDuration > 0 {
+		c.sessionDeadline = start.Add(config.MaxSessionDuration)
+	}
+	if config.RequireAuth && config.PreAuthTimeout > 0 {
+		c.preAuthDeadline = start.Add(config.PreAuthTimeout)
+	}
 	if o := config.Observer; o != nil {
 		observe(func() { o.SessionStarted(c.id) })
 	}
@@ -83,6 +102,14 @@ func (c *connection) serve(sink func(Session, mail.Message) error) error {
 	if err := c.reply(standardReply(220, "localhost MailX SMTP Server")); err != nil {
 		return err
 	}
+	var cmdCount, errCount, authFailures int
+	recordError := func() (bool, error) {
+		errCount++
+		if c.config.MaxErrors > 0 && errCount >= c.config.MaxErrors {
+			return true, c.reply(enhancedReply(421, "4.7.0", "Too many errors, closing connection"))
+		}
+		return false, nil
+	}
 	for {
 		line, err := c.readCommand()
 		if errors.Is(err, errCommandTooLong) {
@@ -92,10 +119,17 @@ func (c *connection) serve(sink func(Session, mail.Message) error) error {
 			if err = c.reply(enhancedReply(500, statusSyntaxError, "Syntax error, command unrecognized")); err != nil {
 				return err
 			}
+			if done, derr := recordError(); done {
+				return derr
+			}
 			continue
 		}
 		if err != nil {
 			return nil
+		}
+		cmdCount++
+		if c.config.MaxCommands > 0 && cmdCount > c.config.MaxCommands {
+			return c.reply(enhancedReply(421, "4.7.0", "Too many commands, closing connection"))
 		}
 		cmd, arg, hasArgument, validSyntax := command(line)
 		if !validSyntax {
@@ -107,12 +141,17 @@ func (c *connection) serve(sink func(Session, mail.Message) error) error {
 			if err != nil {
 				return err
 			}
+			if done, derr := recordError(); done {
+				return derr
+			}
 			continue
 		}
+		cmdFailed := false
 		switch cmd {
 		case "EHLO", "HELO":
 			if !hasArgument || !validGreetingArgument(arg) {
 				// RFC 2034 excludes all HELO and EHLO responses from enhanced codes.
+				cmdFailed = true
 				err = c.reply(standardReply(501, "Syntax: "+cmd+" hostname"))
 				break
 			}
@@ -129,56 +168,79 @@ func (c *connection) serve(sink func(Session, mail.Message) error) error {
 			}
 		case "NOOP":
 			if hasArgument && strings.TrimSpace(arg) == "" {
+				cmdFailed = true
 				err = c.reply(enhancedReply(501, statusInvalidArguments, "Syntax: NOOP [string]"))
 				break
 			}
 			err = c.reply(enhancedReply(250, statusOtherSuccess, "OK"))
 		case "RSET":
 			if hasArgument {
+				cmdFailed = true
 				err = c.reply(enhancedReply(501, statusInvalidArguments, "Syntax: RSET"))
 				break
 			}
 			s.resetTransaction()
 			err = c.reply(enhancedReply(250, statusOtherSuccess, "OK"))
 		case "AUTH":
+			// RFC 4954 §4: AUTH is not permitted during an active mail
+			// transaction or after authentication has already succeeded.
+			if s.Authenticated || s.state == mailReceived {
+				cmdFailed = true
+				err = c.reply(enhancedReply(503, statusInvalidCommand, "Bad sequence of commands"))
+				break
+			}
 			if !hasArgument {
+				cmdFailed = true
 				err = c.reply(enhancedReply(501, statusInvalidArguments, "Syntax: AUTH PLAIN <response>"))
 				break
 			}
 			mech, resp, _ := strings.Cut(arg, " ")
 			if !strings.EqualFold(mech, "PLAIN") || resp == "" {
+				cmdFailed = true
 				err = c.reply(enhancedReply(504, statusInvalidCommand, "Unrecognized authentication mechanism"))
 				break
 			}
 			raw, decErr := base64.StdEncoding.DecodeString(resp)
 			parts := bytes.SplitN(raw, []byte{0}, 3)
 			if decErr != nil || len(parts) != 3 {
+				cmdFailed = true
 				err = c.reply(enhancedReply(501, statusInvalidArguments, "Invalid AUTH PLAIN response"))
 				break
 			}
 			if c.config.Authenticator == nil {
+				cmdFailed = true
 				err = c.reply(enhancedReply(535, statusInvalidCommand, "Authentication not available"))
 				break
 			}
 			tenantID, ok := c.config.Authenticator(string(parts[1]), string(parts[2]))
 			if !ok {
-				err = c.reply(enhancedReply(535, statusInvalidCommand, "Authentication credentials invalid"))
+				authFailures++
+				if err = c.reply(enhancedReply(535, statusInvalidCommand, "Authentication credentials invalid")); err != nil {
+					return err
+				}
+				if c.config.MaxAuthFailures > 0 && authFailures >= c.config.MaxAuthFailures {
+					return c.reply(enhancedReply(421, "4.7.0", "Too many authentication failures, closing connection"))
+				}
 				break
 			}
 			s.Authenticated = true
 			s.TenantID = tenantID
+			c.preAuthDeadline = time.Time{}
 			err = c.reply(enhancedReply(235, statusOtherSuccess, "Authentication successful"))
 		case "MAIL":
 			if c.config.RequireAuth && !s.Authenticated {
+				cmdFailed = true
 				err = c.reply(enhancedReply(530, statusInvalidCommand, "Authentication required"))
 				break
 			}
 			path, valid := parsePathArgument(arg, hasArgument, "FROM", true)
 			if !valid {
+				cmdFailed = true
 				err = c.reply(enhancedReply(501, statusInvalidArguments, "Syntax: MAIL FROM:<address>"))
 				break
 			}
 			if s.state != greeted {
+				cmdFailed = true
 				err = c.reply(enhancedReply(503, statusInvalidCommand, "Bad sequence of commands"))
 				break
 			}
@@ -188,10 +250,12 @@ func (c *connection) serve(sink func(Session, mail.Message) error) error {
 		case "RCPT":
 			path, valid := parsePathArgument(arg, hasArgument, "TO", false)
 			if !valid {
+				cmdFailed = true
 				err = c.reply(enhancedReply(501, statusInvalidArguments, "Syntax: RCPT TO:<address>"))
 				break
 			}
 			if s.state != mailReceived {
+				cmdFailed = true
 				err = c.reply(enhancedReply(503, statusInvalidCommand, "Bad sequence of commands"))
 				break
 			}
@@ -203,10 +267,12 @@ func (c *connection) serve(sink func(Session, mail.Message) error) error {
 			err = c.reply(enhancedReply(250, statusRecipientAccepted, "Recipient OK"))
 		case "DATA":
 			if hasArgument {
+				cmdFailed = true
 				err = c.reply(enhancedReply(501, statusInvalidArguments, "Syntax: DATA"))
 				break
 			}
 			if s.state != mailReceived || len(s.Envelope.Recipients) == 0 {
+				cmdFailed = true
 				err = c.reply(enhancedReply(503, statusInvalidCommand, "Bad sequence of commands"))
 				break
 			}
@@ -222,12 +288,18 @@ func (c *connection) serve(sink func(Session, mail.Message) error) error {
 				s.resetTransaction()
 				c.message("rejected", "oversized")
 				err = c.reply(enhancedReply(552, statusMessageTooLarge, "Message size exceeds fixed limit"))
+				if result.aborted {
+					return err
+				}
 				break
 			}
 			if result.malformed {
 				s.resetTransaction()
 				c.message("rejected", "malformed")
 				err = c.reply(enhancedReply(554, statusMessageContentError, "Malformed mail data"))
+				if result.aborted {
+					return err
+				}
 				break
 			}
 			var message mail.Message
@@ -241,6 +313,24 @@ func (c *connection) serve(sink func(Session, mail.Message) error) error {
 			if sink != nil {
 				if sinkErr := sink(s, message); sinkErr != nil {
 					s.resetTransaction()
+					var rej *RejectError
+					if errors.As(sinkErr, &rej) && rej.Code >= 400 && rej.Code <= 599 {
+						if rej.Code >= 500 {
+							c.message("rejected", "sink_rejected")
+						} else {
+							c.message("temporary_failure", "sink_failed")
+						}
+						msg := rej.Message
+						if msg == "" {
+							msg = "Message rejected"
+						}
+						if rej.Enhanced != "" {
+							err = c.reply(enhancedReply(rej.Code, enhancedStatus(rej.Enhanced), msg))
+						} else {
+							err = c.reply(standardReply(rej.Code, msg))
+						}
+						break
+					}
 					c.message("temporary_failure", "sink_failed")
 					err = c.reply(enhancedReply(451, statusTemporarySystem, "Temporary internal failure"))
 					break
@@ -251,15 +341,22 @@ func (c *connection) serve(sink func(Session, mail.Message) error) error {
 			err = c.reply(enhancedReply(250, statusMessageAccepted, "Message accepted by MailX"))
 		case "QUIT":
 			if hasArgument {
+				cmdFailed = true
 				err = c.reply(enhancedReply(501, statusInvalidArguments, "Syntax: QUIT"))
 				break
 			}
 			return c.reply(enhancedReply(221, statusOtherSuccess, "Bye"))
 		default:
+			cmdFailed = true
 			err = c.reply(enhancedReply(500, statusSyntaxError, "Command unrecognized"))
 		}
 		if err != nil {
 			return err
+		}
+		if cmdFailed {
+			if done, derr := recordError(); done {
+				return derr
+			}
 		}
 	}
 }
@@ -285,6 +382,7 @@ func (c *connection) readData() (dataReadResult, error) {
 	var body strings.Builder
 	var line []byte
 	var size int64
+	var discarded int64
 	oversized := false
 	malformed := false
 	atLineStart := true
@@ -305,6 +403,10 @@ func (c *connection) readData() (dataReadResult, error) {
 			return dataReadResult{raw: body.String(), oversized: oversized, malformed: malformed}, nil
 		}
 		if oversized || malformed {
+			discarded += int64(len(fragment))
+			if c.config.MaxDiscardBytes > 0 && discarded > c.config.MaxDiscardBytes {
+				return dataReadResult{oversized: oversized, malformed: malformed, aborted: true}, nil
+			}
 			atLineStart = completeLine
 			continue
 		}
@@ -319,6 +421,12 @@ func (c *connection) readData() (dataReadResult, error) {
 		fragmentSize := int64(len(fragment))
 		if fragmentSize > maxRawLine || int64(len(line)) > maxRawLine-fragmentSize {
 			oversized = true
+			if fragmentSize > remaining {
+				discarded += fragmentSize - remaining
+			}
+			if c.config.MaxDiscardBytes > 0 && discarded > c.config.MaxDiscardBytes {
+				return dataReadResult{oversized: true, aborted: true}, nil
+			}
 			line = nil
 			atLineStart = completeLine
 			continue
@@ -363,10 +471,17 @@ func hasValidCRLF(line []byte) bool {
 }
 
 func (c *connection) refreshReadDeadline() error {
-	if c.config.ReadTimeout == 0 {
-		return c.conn.SetReadDeadline(time.Time{})
+	var deadline time.Time
+	if c.config.ReadTimeout > 0 {
+		deadline = time.Now().Add(c.config.ReadTimeout)
 	}
-	return c.conn.SetReadDeadline(time.Now().Add(c.config.ReadTimeout))
+	if !c.sessionDeadline.IsZero() && (deadline.IsZero() || c.sessionDeadline.Before(deadline)) {
+		deadline = c.sessionDeadline
+	}
+	if !c.preAuthDeadline.IsZero() && (deadline.IsZero() || c.preAuthDeadline.Before(deadline)) {
+		deadline = c.preAuthDeadline
+	}
+	return c.conn.SetReadDeadline(deadline)
 }
 
 func (c *connection) reply(response reply) error {

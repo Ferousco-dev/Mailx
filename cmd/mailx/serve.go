@@ -188,6 +188,7 @@ func runFull() error {
 		o.logged("idempotency-cleanup", func(ctx context.Context) error { return runIdempotencyCleanup(ctx, db, o) }),
 		o.logged("retention-purge", func(ctx context.Context) error { return runRetentionPurge(ctx, db, store, o) }),
 		o.logged("content-forget-sweep", func(ctx context.Context) error { return runForgetSweep(ctx, db, store, o) }),
+		o.logged("account-purge", func(ctx context.Context) error { return runAccountPurge(ctx, db, store, o) }),
 	}
 	if billingCfg != nil {
 		var renewer *subscriptions.Renewer
@@ -339,6 +340,47 @@ func runRetentionPurge(ctx context.Context, db *database.DB, store *storage.File
 			if len(ids) > 0 {
 				o.Log.Info("retention_purge", "purged", len(ids))
 			}
+		}
+	}
+}
+
+const (
+	accountPurgeInterval = time.Hour
+	accountPurgeBatch    = 50
+)
+
+// runAccountPurge permanently removes human accounts (and their solo
+// workspaces) whose 30-day deletion grace period has passed. Runs once on
+// startup and hourly thereafter; safe across multiple nodes and idempotent.
+func runAccountPurge(ctx context.Context, db *database.DB, store *storage.FileStore, o obs) error {
+	sweep := func() {
+		deleteDisk := func(id string) error {
+			if err := store.Delete(id); err != nil {
+				o.Log.Warn("account_purge_disk_cleanup_failed", "message_id", id, "error", err.Error())
+				return err
+			}
+			return nil
+		}
+		res, err := db.PurgeDeletedAccounts(ctx, time.Now().UTC(), accountPurgeBatch, deleteDisk)
+		if err != nil {
+			if ctx.Err() == nil {
+				o.Log.Warn("account_purge_failed", "error", err.Error())
+			}
+			return
+		}
+		if res.AccountsPurged > 0 {
+			o.Log.Info("account_purge", "accounts", res.AccountsPurged, "workspaces", res.WorkspacesPurged, "messages", res.MessagesPurged)
+		}
+	}
+	sweep()
+	ticker := time.NewTicker(accountPurgeInterval)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return nil
+		case <-ticker.C:
+			sweep()
 		}
 	}
 }

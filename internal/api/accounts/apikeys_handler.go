@@ -88,8 +88,13 @@ type createAPIKeyBody struct {
 	Scopes []string `json:"scopes"`
 }
 
+type humanKeyCreator interface {
+	CreateByHuman(ctx context.Context, tenantID, humanID, name string, scopes []string, ttl *time.Duration) (auth.Generated, database.APIKey, error)
+	RotateByHuman(ctx context.Context, keyID, humanID string, grace time.Duration) (auth.Generated, database.APIKey, error)
+}
+
 func (h *OrgAPIKeyHandler) HandleCreate(w http.ResponseWriter, r *http.Request) {
-	_, tenantID, ok := h.Dash.orgAccess(w, r, true)
+	humanID, tenantID, ok := h.Dash.orgAccess(w, r, true)
 	if !ok {
 		return
 	}
@@ -123,7 +128,16 @@ func (h *OrgAPIKeyHandler) HandleCreate(w http.ResponseWriter, r *http.Request) 
 		}
 		seen[s] = true
 	}
-	gen, rec, err := h.Keys.Create(r.Context(), tenantID, name, b.Scopes, nil)
+	var (
+		gen auth.Generated
+		rec database.APIKey
+		err error
+	)
+	if hc, ok := h.Keys.(humanKeyCreator); ok {
+		gen, rec, err = hc.CreateByHuman(r.Context(), tenantID, humanID, name, b.Scopes, nil)
+	} else {
+		gen, rec, err = h.Keys.Create(r.Context(), tenantID, name, b.Scopes, nil)
+	}
 	if err != nil {
 		httpx.WriteError(w, r, httpx.NewError(httpx.ErrInternal, "internal_error", "failed to create api key"))
 		return
@@ -165,7 +179,7 @@ func (h *OrgAPIKeyHandler) orgKey(w http.ResponseWriter, r *http.Request, tenant
 }
 
 func (h *OrgAPIKeyHandler) HandleRotate(w http.ResponseWriter, r *http.Request) {
-	_, tenantID, ok := h.Dash.orgAccess(w, r, true)
+	humanID, tenantID, ok := h.Dash.orgAccess(w, r, true)
 	if !ok {
 		return
 	}
@@ -179,7 +193,16 @@ func (h *OrgAPIKeyHandler) HandleRotate(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	// Grace 0: the old key stops authenticating immediately (DEC-247).
-	gen, rec, err := h.Keys.Rotate(r.Context(), k.KeyID, 0)
+	var (
+		gen auth.Generated
+		rec database.APIKey
+		err error
+	)
+	if hc, ok := h.Keys.(humanKeyCreator); ok {
+		gen, rec, err = hc.RotateByHuman(r.Context(), k.KeyID, humanID, 0)
+	} else {
+		gen, rec, err = h.Keys.Rotate(r.Context(), k.KeyID, 0)
+	}
 	if err != nil {
 		if errors.Is(err, database.ErrConflict) || errors.Is(err, database.ErrNotFound) ||
 			errors.Is(err, auth.ErrRevoked) || errors.Is(err, auth.ErrExpired) {

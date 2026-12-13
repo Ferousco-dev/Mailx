@@ -26,19 +26,33 @@ var (
 	ErrNoRecipient = errors.New("outbound: message has no recipients")
 )
 
+// Attachment is an optional binary or text attachment to include in a built
+// message (used when forwarding SMTP-submitted messages with attachments).
+type Attachment struct {
+	Filename    string
+	ContentType string
+	Content     []byte
+}
+
 // Request is everything needed to build one outbound message. Bcc is part
 // of the SMTP envelope but MUST NOT appear in the built headers.
+//
+// When EnvelopeRecipients is non-empty (SMTP submission), delivery routing
+// uses EnvelopeRecipients strictly while To/Cc remain the visible RFC 5322
+// headers (RFC 5321 §2.3.1/§3.6.3).
 type Request struct {
-	From      string
-	To        []string
-	Cc        []string
-	Bcc       []string
-	ReplyTo   string
-	Subject   string
-	Text      string
-	HTML      string
-	MessageID string // e.g. "<hex@mailx.local>"; caller supplies so it can match the API's own email ID
-	Date      time.Time
+	From               string
+	To                 []string
+	Cc                 []string
+	Bcc                []string
+	EnvelopeRecipients []string
+	ReplyTo            string
+	Subject            string
+	Text               string
+	HTML               string
+	Attachments        []Attachment
+	MessageID          string // e.g. "<hex@mailx.local>"; caller supplies so it can match the API's own email ID
+	Date               time.Time
 }
 
 // Built is the result of Build: Raw is the complete CRLF message ready for
@@ -66,7 +80,7 @@ func Build(req Request) (Built, error) {
 	if err := rejectControlChars("subject", req.Subject); err != nil {
 		return Built{}, err
 	}
-	if strings.TrimSpace(req.Text) == "" && strings.TrimSpace(req.HTML) == "" {
+	if strings.TrimSpace(req.Text) == "" && strings.TrimSpace(req.HTML) == "" && len(req.Attachments) == 0 {
 		return Built{}, ErrEmptyBody
 	}
 
@@ -88,7 +102,40 @@ func Build(req Request) (Built, error) {
 	if err != nil {
 		return Built{}, err
 	}
-	envelope := append(append(append([]string{}, toEnvelope...), ccEnvelope...), bccEnvelope...)
+
+	var envelope []string
+	if len(req.EnvelopeRecipients) > 0 {
+		_, envList, err := parseAddressList("envelope_recipients", req.EnvelopeRecipients)
+		if err != nil {
+			return Built{}, err
+		}
+		envelope = envList
+		// Partition strictly the envelope recipients into To/Cc/Bcc roles for
+		// storage so non-RCPT-TO header addresses are never delivered to.
+		toSet := make(map[string]bool, len(toEnvelope))
+		for _, a := range toEnvelope {
+			toSet[strings.ToLower(a)] = true
+		}
+		ccSet := make(map[string]bool, len(ccEnvelope))
+		for _, a := range ccEnvelope {
+			ccSet[strings.ToLower(a)] = true
+		}
+		var envTo, envCc, envBcc []string
+		for _, a := range envList {
+			k := strings.ToLower(a)
+			switch {
+			case toSet[k]:
+				envTo = append(envTo, a)
+			case ccSet[k]:
+				envCc = append(envCc, a)
+			default:
+				envBcc = append(envBcc, a)
+			}
+		}
+		toEnvelope, ccEnvelope, bccEnvelope = envTo, envCc, envBcc
+	} else {
+		envelope = append(append(append([]string{}, toEnvelope...), ccEnvelope...), bccEnvelope...)
+	}
 	if len(envelope) == 0 {
 		return Built{}, ErrNoRecipient
 	}
@@ -107,7 +154,7 @@ func Build(req Request) (Built, error) {
 	}
 
 	var body bytes.Buffer
-	boundary, err := writeBody(&body, req.Text, req.HTML)
+	topContentType, topEncoding, err := writeMessageBody(&body, req.Text, req.HTML, req.Attachments)
 	if err != nil {
 		return Built{}, err
 	}
@@ -129,14 +176,9 @@ func Build(req Request) (Built, error) {
 		writeHeader(&out, "Message-ID", req.MessageID)
 	}
 	writeHeader(&out, "MIME-Version", "1.0")
-	if boundary != "" {
-		writeHeader(&out, "Content-Type", fmt.Sprintf("multipart/alternative;\r\n\tboundary=%q", boundary))
-	} else if req.HTML != "" {
-		writeHeader(&out, "Content-Type", "text/html; charset=utf-8")
-		writeHeader(&out, "Content-Transfer-Encoding", "base64")
-	} else {
-		writeHeader(&out, "Content-Type", "text/plain; charset=utf-8")
-		writeHeader(&out, "Content-Transfer-Encoding", "base64")
+	writeHeader(&out, "Content-Type", topContentType)
+	if topEncoding != "" {
+		writeHeader(&out, "Content-Transfer-Encoding", topEncoding)
 	}
 	out.WriteString("\r\n")
 	out.WriteString(body.String())
@@ -145,6 +187,95 @@ func Build(req Request) (Built, error) {
 		Raw: out.String(), From: fromEnvelope, Envelope: envelope,
 		To: toEnvelope, Cc: ccEnvelope, Bcc: bccEnvelope,
 	}, nil
+}
+
+func writeMessageBody(w *bytes.Buffer, text, html string, attachments []Attachment) (contentType, encoding string, err error) {
+	if len(attachments) == 0 {
+		boundary, err := writeBody(w, text, html)
+		if err != nil {
+			return "", "", err
+		}
+		if boundary != "" {
+			return fmt.Sprintf("multipart/alternative;\r\n\tboundary=%q", boundary), "", nil
+		}
+		if html != "" {
+			return "text/html; charset=utf-8", "base64", nil
+		}
+		return "text/plain; charset=utf-8", "base64", nil
+	}
+
+	mixed := multipart.NewWriter(w)
+	if text != "" || html != "" {
+		var inner bytes.Buffer
+		altBoundary, err := writeBody(&inner, text, html)
+		if err != nil {
+			return "", "", err
+		}
+		h := make(textproto.MIMEHeader)
+		if altBoundary != "" {
+			h.Set("Content-Type", fmt.Sprintf("multipart/alternative; boundary=%q", altBoundary))
+		} else if html != "" {
+			h.Set("Content-Type", "text/html; charset=utf-8")
+			h.Set("Content-Transfer-Encoding", "base64")
+		} else {
+			h.Set("Content-Type", "text/plain; charset=utf-8")
+			h.Set("Content-Transfer-Encoding", "base64")
+		}
+		part, err := mixed.CreatePart(h)
+		if err != nil {
+			return "", "", err
+		}
+		if _, err := part.Write(inner.Bytes()); err != nil {
+			return "", "", err
+		}
+	}
+	for _, att := range attachments {
+		ct := strings.TrimSpace(att.ContentType)
+		if ct == "" || strings.ContainsAny(ct, "\r\n\x00") {
+			ct = "application/octet-stream"
+		} else if mt, _, perr := mime.ParseMediaType(ct); perr == nil && mt != "" {
+			ct = mt
+		} else {
+			ct = "application/octet-stream"
+		}
+		h := make(textproto.MIMEHeader)
+		h.Set("Content-Type", ct)
+		h.Set("Content-Transfer-Encoding", "base64")
+		params := map[string]string{}
+		if name := strings.TrimSpace(att.Filename); name != "" && !strings.ContainsAny(name, "\r\n\x00") {
+			params["filename"] = name
+		}
+		disp := mime.FormatMediaType("attachment", params)
+		if disp == "" {
+			disp = "attachment"
+		}
+		h.Set("Content-Disposition", disp)
+		part, err := mixed.CreatePart(h)
+		if err != nil {
+			return "", "", err
+		}
+		if _, err := part.Write([]byte(base64WrapBytes(att.Content))); err != nil {
+			return "", "", err
+		}
+	}
+	if err := mixed.Close(); err != nil {
+		return "", "", err
+	}
+	return fmt.Sprintf("multipart/mixed;\r\n\tboundary=%q", mixed.Boundary()), "", nil
+}
+
+func base64WrapBytes(b []byte) string {
+	enc := base64.StdEncoding.EncodeToString(b)
+	var out strings.Builder
+	for i := 0; i < len(enc); i += 76 {
+		end := i + 76
+		if end > len(enc) {
+			end = len(enc)
+		}
+		out.WriteString(enc[i:end])
+		out.WriteString("\r\n")
+	}
+	return out.String()
 }
 
 // writeBody writes either a single base64 body part (returns boundary "")

@@ -1,10 +1,11 @@
 import { useState } from "react";
-import { Add01Icon, ArrowDown01Icon, Cancel01Icon, Globe02Icon } from "@hugeicons/core-free-icons";
+import { Add01Icon, ArrowDown01Icon, Cancel01Icon } from "@hugeicons/core-free-icons";
 import Icon from "../components/Icon";
 import { PageHead } from "./Shell";
 import { SkelList } from "./Skeleton";
 import EmptyState from "./EmptyState";
 import { DomainSetup } from "./parts";
+import { DomainIcon } from "./DomainIcon";
 import { currentOrg, orgApi, useApi } from "../lib/account";
 import { shortDate, type Domain } from "./types";
 
@@ -51,7 +52,7 @@ export default function Domains() {
             return (
               <li key={d.id} className={`list-item${isOpen ? " is-open" : ""}`}>
                 <button type="button" className="list-head" aria-expanded={isOpen} onClick={() => setOpen(isOpen ? null : d.id)}>
-                  <span className="tile"><Icon icon={Globe02Icon} size={18} /></span>
+                  <DomainIcon name={d.name} />
                   <span className="list-text">
                     <b>{d.name}</b>
                     <small>{ok && d.verified_at ? `Verified ${shortDate(d.verified_at)}` : `Added ${shortDate(d.created_at)}`}</small>

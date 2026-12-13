@@ -3,11 +3,13 @@ package main
 import (
 	"context"
 	"crypto/tls"
+	"errors"
+	"net/http"
 	"os"
 	"strings"
 
 	"github.com/Ferousco-dev/mailx/internal/api/emails"
-
+	"github.com/Ferousco-dev/mailx/internal/api/httpx"
 	"github.com/Ferousco-dev/mailx/internal/api/limits"
 
 	stdmail "net/mail"
@@ -41,15 +43,20 @@ func submissionAddr() string {
 // "Name <user@example.com>") — an exact-string comparison never matches,
 // so every visible recipient would incorrectly be re-added as Bcc too
 // (double-counted, and delivered twice).
-func submissionEnvelope(s smtp.Session, m mail.Message) (from string, to, cc, bcc []string) {
+// submissionEnvelope extracts the authoritative SMTP envelope (MAIL FROM and
+// RCPT TO) separately from the visible RFC 5322 To/Cc headers (RFC 5321
+// §2.3.1/§3.6.3). Delivery routes strictly to envelopeRecipients; addresses
+// present only in To/Cc headers are preserved as headers but never delivered to.
+func submissionEnvelope(s smtp.Session, m mail.Message) (from string, envelopeRecipients, to, cc, bcc []string) {
 	from = s.Envelope.MailFrom
 	if from == "" {
 		from = m.From
 	}
 	to, cc = m.To, m.Cc
 	if len(s.Envelope.Recipients) == 0 {
-		return from, to, cc, m.Bcc
+		return from, nil, to, cc, m.Bcc
 	}
+	envelopeRecipients = append([]string(nil), s.Envelope.Recipients...)
 	visible := make(map[string]bool, len(to)+len(cc))
 	for _, addr := range to {
 		visible[normalizeMailboxKey(addr)] = true
@@ -62,7 +69,34 @@ func submissionEnvelope(s smtp.Session, m mail.Message) (from string, to, cc, bc
 			bcc = append(bcc, addr)
 		}
 	}
-	return from, to, cc, bcc
+	return from, envelopeRecipients, to, cc, bcc
+}
+
+// mapSubmissionError translates API errors from SubmissionAcceptor into RFC
+// 5321/2034 SMTP rejection codes so permanent client errors (4xx except 429)
+// fail fast with 5xx instead of causing infinite 451 client retries.
+func mapSubmissionError(err error) error {
+	if err == nil {
+		return nil
+	}
+	var apiErr *httpx.APIError
+	if !errors.As(err, &apiErr) {
+		return err
+	}
+	status := httpx.ErrorStatus[apiErr.Type]
+	switch status {
+	case http.StatusTooManyRequests:
+		return &smtp.RejectError{Code: 451, Enhanced: "4.7.1", Message: "Rate limit exceeded; retry later"}
+	case http.StatusUnauthorized, http.StatusForbidden:
+		return &smtp.RejectError{Code: 550, Enhanced: "5.7.1", Message: "Sender or recipient policy rejected"}
+	case http.StatusBadRequest, http.StatusNotFound, http.StatusConflict, http.StatusRequestEntityTooLarge, http.StatusUnprocessableEntity:
+		return &smtp.RejectError{Code: 554, Enhanced: "5.6.0", Message: "Message rejected"}
+	default:
+		if status >= 400 && status < 500 {
+			return &smtp.RejectError{Code: 554, Enhanced: "5.6.0", Message: "Message rejected"}
+		}
+		return err
+	}
 }
 
 // normalizeMailboxKey extracts just the bare mailbox (lower-cased) from any
@@ -117,9 +151,9 @@ func runSubmissionReceiver(ctx context.Context, db *database.DB, store *storage.
 		return "", false
 	}
 	sink := func(s smtp.Session, m mail.Message) error {
-		from, to, cc, bcc := submissionEnvelope(s, m)
-		_, err := acceptor.Accept(context.Background(), s.TenantID, from, to, cc, bcc, "", m.Subject, m.TextBody, m.HTMLBody)
-		return err
+		from, envRecips, to, cc, bcc := submissionEnvelope(s, m)
+		_, err := acceptor.AcceptSubmission(context.Background(), s.TenantID, from, envRecips, to, cc, bcc, m.ReplyTo, m.Subject, m.TextBody, m.HTMLBody, m.Attachments)
+		return mapSubmissionError(err)
 	}
 	server, err := smtp.NewServer(cfg, sink)
 	if err != nil {
