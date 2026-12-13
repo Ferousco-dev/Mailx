@@ -50,16 +50,28 @@ const (
 
 // bannedElements cannot appear anywhere in a BIMI SVG: each is either a
 // script/animation vector or an embedded-raster/external-CSS mechanism the
-// Portable/Secure profile forbids.
+// Portable/Secure profile forbids (keys are lowercased; matched case-insensitively).
 var bannedElements = map[string]string{
 	"script":           SVGReasonScript,
-	"foreignObject":    SVGReasonForeignObject,
+	"foreignobject":    SVGReasonForeignObject,
 	"image":            SVGReasonRasterImage,
 	"style":            SVGReasonStyleElement,
 	"animate":          SVGReasonScript,
-	"animateTransform": SVGReasonScript,
-	"animateMotion":    SVGReasonScript,
+	"animatetransform": SVGReasonScript,
+	"animatemotion":    SVGReasonScript,
 	"set":              SVGReasonScript,
+	"handler":          SVGReasonScript,
+	"listener":         SVGReasonScript,
+	"animation":        SVGReasonScript,
+	"a":                SVGReasonExternalRef,
+}
+
+func addReason(res *SVGResult, seen map[string]bool, reason string) {
+	if seen[reason] {
+		return
+	}
+	seen[reason] = true
+	res.Reasons = append(res.Reasons, reason)
 }
 
 // ValidateSVG performs a bounded, safe structural check of a candidate BIMI
@@ -69,8 +81,9 @@ var bannedElements = map[string]string{
 // memory.
 func ValidateSVG(data []byte) SVGResult {
 	var res SVGResult
+	seen := make(map[string]bool)
 	if len(data) > MaxLogoBytes {
-		res.Reasons = append(res.Reasons, SVGReasonTooLarge)
+		addReason(&res, seen, SVGReasonTooLarge)
 		return res
 	}
 	dec := xml.NewDecoder(strings.NewReader(string(data)))
@@ -88,39 +101,50 @@ func ValidateSVG(data []byte) SVGResult {
 			break
 		}
 		if err != nil {
-			res.Reasons = append(res.Reasons, SVGReasonNotXML)
+			addReason(&res, seen, SVGReasonNotXML)
 			return res
 		}
 		switch t := tok.(type) {
+		case xml.ProcInst:
+			if strings.EqualFold(t.Target, "xml-stylesheet") {
+				addReason(&res, seen, SVGReasonStyleElement)
+			}
+		case xml.Directive:
+			if strings.HasPrefix(strings.ToUpper(strings.TrimSpace(string(t))), "DOCTYPE") {
+				addReason(&res, seen, SVGReasonNotXML)
+			}
 		case xml.StartElement:
 			nodes++
 			depth++
 			if nodes > maxSVGNodes {
-				res.Reasons = append(res.Reasons, SVGReasonTooManyNodes)
+				addReason(&res, seen, SVGReasonTooManyNodes)
 				return res
 			}
 			if depth > maxSVGDepth {
-				res.Reasons = append(res.Reasons, SVGReasonTooDeep)
+				addReason(&res, seen, SVGReasonTooDeep)
 				return res
 			}
 			local := t.Name.Local
 			if !sawRoot {
 				sawRoot = true
 				if local != "svg" {
-					res.Reasons = append(res.Reasons, SVGReasonNotSVGRoot)
+					addReason(&res, seen, SVGReasonNotSVGRoot)
 					rootOK = false
 				} else {
-					checkRootAttrs(t, &res)
+					checkRootAttrs(t, &res, seen)
 				}
 			}
-			if reason, banned := bannedElements[local]; banned {
-				res.Reasons = append(res.Reasons, reason)
+			if reason, banned := bannedElements[strings.ToLower(local)]; banned {
+				addReason(&res, seen, reason)
 			}
 			if local == "title" {
 				res.HasTitle = true
 			}
+			if hasEventAttr(t) {
+				addReason(&res, seen, SVGReasonScript)
+			}
 			if hasExternalRef(t) {
-				res.Reasons = append(res.Reasons, SVGReasonExternalRef)
+				addReason(&res, seen, SVGReasonExternalRef)
 			}
 		case xml.EndElement:
 			depth--
@@ -128,18 +152,18 @@ func ValidateSVG(data []byte) SVGResult {
 	}
 	if !sawRoot || !rootOK {
 		if !sawRoot {
-			res.Reasons = append(res.Reasons, SVGReasonNotXML)
+			addReason(&res, seen, SVGReasonNotXML)
 		}
 		return res
 	}
 	if !res.HasTitle {
-		res.Reasons = append(res.Reasons, SVGReasonMissingTitle)
+		addReason(&res, seen, SVGReasonMissingTitle)
 	}
 	res.Valid = len(res.Reasons) == 0
 	return res
 }
 
-func checkRootAttrs(t xml.StartElement, res *SVGResult) {
+func checkRootAttrs(t xml.StartElement, res *SVGResult, seen map[string]bool) {
 	var version, profile, viewBox string
 	for _, a := range t.Attr {
 		switch a.Name.Local {
@@ -152,18 +176,18 @@ func checkRootAttrs(t xml.StartElement, res *SVGResult) {
 		}
 	}
 	if version != "1.2" {
-		res.Reasons = append(res.Reasons, SVGReasonBadVersion)
+		addReason(res, seen, SVGReasonBadVersion)
 	}
 	if profile != "tiny-ps" {
-		res.Reasons = append(res.Reasons, SVGReasonBadProfile)
+		addReason(res, seen, SVGReasonBadProfile)
 	}
 	if viewBox == "" {
-		res.Reasons = append(res.Reasons, SVGReasonMissingViewBox)
+		addReason(res, seen, SVGReasonMissingViewBox)
 		return
 	}
 	w, h, ok := parseViewBoxWH(viewBox)
 	if !ok || w != h {
-		res.Reasons = append(res.Reasons, SVGReasonNotSquare)
+		addReason(res, seen, SVGReasonNotSquare)
 		return
 	}
 	res.SquareView = true
@@ -182,18 +206,58 @@ func parseViewBoxWH(v string) (w, h float64, ok bool) {
 	return w, h, true
 }
 
-// hasExternalRef reports whether t carries an href/xlink:href attribute
-// pointing somewhere other than a same-document fragment ("#..."), the only
-// reference form the Portable/Secure profile allows.
-func hasExternalRef(t xml.StartElement) bool {
+// hasEventAttr reports whether t carries any inline event-handler attribute
+// (onload, onclick, onerror, etc.) forbidden by SVG Tiny P/S (Audit M10).
+func hasEventAttr(t xml.StartElement) bool {
 	for _, a := range t.Attr {
-		if a.Name.Local != "href" {
-			continue
-		}
-		v := strings.TrimSpace(a.Value)
-		if v != "" && !strings.HasPrefix(v, "#") {
+		name := strings.ToLower(a.Name.Local)
+		if len(name) > 2 && strings.HasPrefix(name, "on") {
 			return true
 		}
 	}
 	return false
+}
+
+// hasExternalRef reports whether t carries an href/xlink:href attribute or a
+// CSS url(...) reference pointing somewhere other than a same-document fragment
+// ("#..."), the only reference form the Portable/Secure profile allows.
+func hasExternalRef(t xml.StartElement) bool {
+	for _, a := range t.Attr {
+		if strings.EqualFold(a.Name.Local, "href") {
+			v := strings.TrimSpace(a.Value)
+			if v != "" && !strings.HasPrefix(v, "#") {
+				return true
+			}
+		}
+		if hasExternalCSSURL(a.Value) {
+			return true
+		}
+	}
+	return false
+}
+
+func hasExternalCSSURL(val string) bool {
+	lower := strings.ToLower(val)
+	for {
+		idx := strings.Index(lower, "url(")
+		if idx < 0 {
+			return false
+		}
+		rest := lower[idx+4:]
+		end := strings.IndexByte(rest, ')')
+		target := rest
+		if end >= 0 {
+			target = rest[:end]
+		}
+		target = strings.TrimSpace(target)
+		target = strings.Trim(target, `"'`)
+		target = strings.TrimSpace(target)
+		if !strings.HasPrefix(target, "#") {
+			return true
+		}
+		if end < 0 {
+			return false
+		}
+		lower = rest[end+1:]
+	}
 }
