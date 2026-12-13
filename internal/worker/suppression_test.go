@@ -116,7 +116,7 @@ func newSuppRig(t *testing.T, mxOpts smtptest.Options, relay bool, store *suppSt
 		rel = &delivery.Relay{Host: "relay.test", Port: 587, Auth: &smtp.Credentials{Username: "svc", Password: "s3cret-pass"}}
 	}
 	mx := smtptest.Start(t, mxOpts)
-	client, err := smtp.NewClient(smtp.ClientConfig{TLS: smtp.TLSConfig{RootCAs: pki.Pool, HandshakeTimeout: 2 * time.Second}})
+	client, err := smtp.NewClient(smtp.ClientConfig{AllowPrivate: true, TLS: smtp.TLSConfig{RootCAs: pki.Pool, HandshakeTimeout: 2 * time.Second}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -332,7 +332,7 @@ func TestSuppressedTerminalStateSurvivesQueueAckFailure(t *testing.T) {
 	_ = base2.Enqueue(context.Background(), queue.Job{ID: "job-m1", MessageID: "m1"})
 	q2 := &orderedQueue{Queue: base2, notify: make(chan struct{}, 8)}
 	pki := smtptest.NewPKI(t)
-	client, _ := smtp.NewClient(smtp.ClientConfig{TLS: smtp.TLSConfig{RootCAs: pki.Pool}})
+	client, _ := smtp.NewClient(smtp.ClientConfig{AllowPrivate: true, TLS: smtp.TLSConfig{RootCAs: pki.Pool}})
 	svc, _ := transfer.NewService(client)
 	engine, _ := delivery.NewEngine(domainResolver{}, routedTransfer{svc, map[string]string{"mx.dest.example": rig.mx.Addr("127.0.0.1")}}, delivery.Config{SMTPPort: 25, Shuffle: func([]dns.MX) {}})
 	coord, _ := retry.NewCoordinator(engine, retry.DefaultBackoffPolicy(), retry.DefaultAttemptLimit())

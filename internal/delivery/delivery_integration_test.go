@@ -63,7 +63,7 @@ func makeTransferService(t *testing.T) *transfer.Service {
 	t.Helper()
 	c, err := smtp.NewClient(smtp.ClientConfig{
 		Identity: "mailx-a.local", DialTimeout: 2 * time.Second,
-		ReadTimeout: 2 * time.Second, WriteTimeout: 2 * time.Second,
+		ReadTimeout: 2 * time.Second, WriteTimeout: 2 * time.Second, AllowPrivate: true,
 	})
 	if err != nil {
 		t.Fatal(err)

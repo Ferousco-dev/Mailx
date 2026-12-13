@@ -57,7 +57,7 @@ func verifyReceived(t *testing.T, received, domain, selector string, key *rsa.Pr
 // run delivers one stored message through the given engine config and returns.
 func deliverStored(t *testing.T, raw string, mx *smtptest.Server, host string, relay *delivery.Relay, pki *smtptest.PKI) *fakeOutcomeStore {
 	t.Helper()
-	client, err := smtp.NewClient(smtp.ClientConfig{TLS: smtp.TLSConfig{RootCAs: pki.Pool, HandshakeTimeout: 2 * time.Second}})
+	client, err := smtp.NewClient(smtp.ClientConfig{AllowPrivate: true, TLS: smtp.TLSConfig{RootCAs: pki.Pool, HandshakeTimeout: 2 * time.Second}})
 	if err != nil {
 		t.Fatal(err)
 	}

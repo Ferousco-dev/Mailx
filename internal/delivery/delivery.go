@@ -180,6 +180,7 @@ func (e *Engine) Deliver(ctx context.Context, req Request) (Result, error) {
 	var lastErr *transfer.TransferError
 	var lastRemoteMessage string
 	var lastDecision fallbackDecision = stopTemporary
+	allBlocked := true
 	for _, mx := range res.MXCandidates {
 		if err := ctx.Err(); err != nil {
 			res.FinishedAt = e.now()
@@ -214,6 +215,9 @@ func (e *Engine) Deliver(ctx context.Context, req Request) (Result, error) {
 		// Transfer, which sets Result.RemoteMessage from the underlying
 		// smtp.DeliveryError.Remote but does not carry it on TransferError.
 		lastRemoteMessage = tRes.RemoteMessage
+		if !errors.Is(tErr, smtp.ErrDestinationBlocked) {
+			allBlocked = false
+		}
 		lastDecision = decideFallback(tErr)
 		if lastDecision != tryNext {
 			break
@@ -239,6 +243,11 @@ func (e *Engine) Deliver(ctx context.Context, req Request) (Result, error) {
 	// upstream network failures on earlier candidates — the 5xx is
 	// authoritative for the domain.
 	kind := classifyFinal(lastDecision, lastErr)
+	if allBlocked && lastDecision == tryNext {
+		// Every MX candidate resolved to a non-public/blocked IP; fail
+		// permanently instead of retrying SSRF targets for hours.
+		kind = KindTransferPermanent
+	}
 	res.Kind = kind
 	if lastErr != nil {
 		res.FailureStage = string(lastErr.Stage)
