@@ -108,8 +108,9 @@ export function restore(): Promise<boolean> {
   refreshing = request<SessionResponse>("/v1/auth/refresh", { method: "POST", body: { refresh_token: token } })
     .then((s) => {
       if (started !== epoch) {
-        revoke(s.refresh_token);
-        return false;
+        // Logged out while this was in flight: end the token it just got.
+        // logOut waits for this, so logout only finishes once it is revoked.
+        return revoke(s.refresh_token).then(() => false);
       }
       set(s);
       return true;
@@ -124,20 +125,37 @@ export function restore(): Promise<boolean> {
   return refreshing;
 }
 
-function revoke(token: string) {
-  return request("/v1/auth/logout", { method: "POST", body: { refresh_token: token } }).catch(() => undefined);
+/** Ends a refresh token on the server; tries twice. True when it worked. */
+async function revoke(token: string): Promise<boolean> {
+  for (let i = 0; i < 2; i++) {
+    try {
+      await request("/v1/auth/logout", { method: "POST", body: { refresh_token: token } });
+      return true;
+    } catch (e) {
+      if (isDefinitive(e)) return true; // already unusable on the server
+    }
+  }
+  return false;
 }
 
-export async function logOut() {
+/**
+ * Signs out. Local state is cleared at once; the promise settles only after
+ * the server has ended the token, including one a refresh still in flight
+ * rotated to. Resolves false when the server could not be reached: the tab
+ * is signed out, but that token may live until it expires.
+ */
+export async function logOut(): Promise<boolean> {
   let token: string | null = null;
   try {
     token = sessionStorage.getItem(REFRESH_KEY);
   } catch {
     token = null;
   }
+  const pending = refreshing;
   epoch++;
   set(null);
-  if (token) await revoke(token);
+  if (pending) await pending; // its handler revokes the rotated token
+  return token ? revoke(token) : true;
 }
 
 /** An authenticated call; on an expired access token it refreshes once. */
