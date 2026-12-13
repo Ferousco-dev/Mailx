@@ -299,8 +299,9 @@ func TestIntegrationSuccess(t *testing.T) {
 	if len(messages) != 1 {
 		t.Fatalf("expected exactly one persisted delivery, got %d", len(messages))
 	}
-	if p.states.len() != 0 {
-		t.Fatalf("state must be forgotten after success, got %d", p.states.len())
+	durable, err := p.outcomes.Load(context.Background(), id)
+	if err != nil || !durable.Terminal {
+		t.Fatalf("expected durable terminal success, got terminal=%v err=%v", durable.Terminal, err)
 	}
 }
 
@@ -336,14 +337,14 @@ func TestIntegrationTemporaryThenSuccess(t *testing.T) {
 	cancel()
 	<-done
 
-	if p.states.len() != 1 {
-		t.Fatalf("retry state must persist after temporary failure, got %d", p.states.len())
+	durable, err := p.outcomes.Load(context.Background(), id)
+	if err != nil {
+		t.Fatal(err)
 	}
-	state := p.states.get(id)
-	if state.Count() != 1 {
-		t.Fatalf("expected 1 recorded operation, got %d", state.Count())
+	if durable.Terminal || durable.RetryState.Count() != 1 {
+		t.Fatalf("expected 1 non-terminal recorded operation, got count=%d terminal=%v", durable.RetryState.Count(), durable.Terminal)
 	}
-	latest, _ := state.Latest()
+	latest, _ := durable.RetryState.Latest()
 	if latest.Result.FinalCode != 0 && latest.Decision != retry.Retry {
 		t.Fatalf("expected a retryable decision, got %+v", latest)
 	}
@@ -376,11 +377,15 @@ func TestIntegrationTemporaryThenSuccess(t *testing.T) {
 	if len(messages) != 1 {
 		t.Fatalf("expected exactly one persisted delivery after retry, got %d", len(messages))
 	}
-	if p.states.len() != 0 {
-		t.Fatalf("state must be forgotten after eventual success, got %d", p.states.len())
+	durable, err = p.outcomes.Load(context.Background(), id)
+	if err != nil {
+		t.Fatal(err)
 	}
-	if state.Count() != 2 {
-		t.Fatalf("expected 2 total recorded operations, got %d", state.Count())
+	if !durable.Terminal {
+		t.Fatalf("expected durable terminal state after eventual success")
+	}
+	if durable.RetryState.Count() != 2 {
+		t.Fatalf("expected 2 total recorded operations, got %d", durable.RetryState.Count())
 	}
 }
 
@@ -411,7 +416,6 @@ func TestIntegrationExhaustion(t *testing.T) {
 	cancel()
 	<-done
 
-	state := p.states.get(id)
 	future := frozen.Add(24 * time.Hour)
 	q2 := mustQ(t, 4, queue.WithClock(func() time.Time { return future }))
 	if err := q2.Enqueue(context.Background(), queue.Job{ID: id, MessageID: id, AvailableAt: frozen}); err != nil {
@@ -426,6 +430,11 @@ func TestIntegrationExhaustion(t *testing.T) {
 	cancel2()
 	<-done2
 
+	durable, err := p.outcomes.Load(context.Background(), id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	state := durable.RetryState
 	if state.Count() != 2 {
 		t.Fatalf("expected exactly 2 retry-level operations (exhaustion, no 3rd), got %d", state.Count())
 	}
@@ -433,8 +442,8 @@ func TestIntegrationExhaustion(t *testing.T) {
 	if latest.Decision != retry.Retry {
 		t.Fatalf("exhausted latest decision must still be Retry (limit reached), got %v", latest.Decision)
 	}
-	if p.states.len() != 0 {
-		t.Fatalf("state must be forgotten after exhaustion, got %d", p.states.len())
+	if !durable.Terminal {
+		t.Fatalf("expected durable terminal state after exhaustion")
 	}
 	messages, err := receiverStore.List()
 	if err != nil {
@@ -480,8 +489,9 @@ func TestIntegrationPermanentFailure(t *testing.T) {
 	cancel()
 	<-done
 
-	if p.states.len() != 0 {
-		t.Fatalf("state must be forgotten after permanent failure, got %d", p.states.len())
+	durable, err := p.outcomes.Load(context.Background(), id)
+	if err != nil || !durable.Terminal {
+		t.Fatalf("expected durable terminal state after permanent failure, got terminal=%v err=%v", durable.Terminal, err)
 	}
 }
 
@@ -510,10 +520,11 @@ func TestIntegrationAcceptedPlusQuitFailure(t *testing.T) {
 	cancel()
 	<-done
 
-	// Job was acked (Len==0 already proven); state must be gone (terminal
-	// success), not retried, not cycling.
-	if p.states.len() != 0 {
-		t.Fatalf("accepted+QUIT-failure must reach a terminal, forgotten state, got %d", p.states.len())
+	// Job was acked (Len==0 already proven); durable state must be terminal
+	// success, not retried, not cycling.
+	durable, err := p.outcomes.Load(context.Background(), id)
+	if err != nil || !durable.Terminal {
+		t.Fatalf("accepted+QUIT-failure must reach durable terminal state, got terminal=%v err=%v", durable.Terminal, err)
 	}
 }
 
@@ -684,11 +695,12 @@ func TestIntegrationManyTemporaryFailuresNoStorm(t *testing.T) {
 	if coord.totalAttempts() != jobs {
 		t.Fatalf("expected exactly %d real delivery operations (no storm), got %d", jobs, coord.totalAttempts())
 	}
-	if p.states.len() != jobs {
-		t.Fatalf("expected %d in-flight retry states, got %d", jobs, p.states.len())
-	}
 	for _, id := range ids {
-		if got := p.states.get(id).Count(); got != 1 {
+		durable, err := p.outcomes.Load(context.Background(), id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := durable.RetryState.Count(); got != 1 {
 			t.Fatalf("job %q: expected exactly 1 recorded operation (no storm), got %d", id, got)
 		}
 	}

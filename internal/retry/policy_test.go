@@ -79,6 +79,16 @@ func TestDecide(t *testing.T) {
 			want:   TerminalFailure,
 		},
 		{
+			name:   "internal dial or TLS timeout wrapping context.DeadlineExceeded retries",
+			result: delivery.Result{Kind: delivery.KindTransferTemporary},
+			err: &delivery.Error{
+				Kind:      delivery.KindTransferTemporary,
+				Temporary: true,
+				Err:       fmt.Errorf("dial/tls timeout: %w", context.DeadlineExceeded),
+			},
+			want: Retry,
+		},
+		{
 			name:   "unclassified DNS failure",
 			result: delivery.Result{Kind: delivery.KindDNSFailure},
 			want:   TerminalFailure,

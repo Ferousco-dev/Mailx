@@ -168,6 +168,9 @@ func (e *Engine) Deliver(ctx context.Context, req Request) (Result, error) {
 		candidates, err := e.resolver.LookupMX(ctx, req.Domain)
 		if err != nil {
 			res.FinishedAt = e.now()
+			if ctxErr := ctx.Err(); ctxErr != nil {
+				return finishContext(res, req.Domain, ctxErr)
+			}
 			return finishDNS(res, req.Domain, err)
 		}
 		res.MXCandidates = orderCandidates(candidates, e.config.Shuffle)

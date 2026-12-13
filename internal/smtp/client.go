@@ -254,7 +254,7 @@ func (s *clientSession) run(ctx context.Context, req DeliveryRequest) (DeliveryR
 
 	// 6) Serialize + dot-stuff + terminate (see client_data.go).
 	if err := s.write(serializeForDATA(req.Raw)); err != nil {
-		return DeliveryResult{}, &DeliveryError{Stage: StageMessage, Err: err}
+		return DeliveryResult{}, &DeliveryError{Stage: StageMessage, Temporary: true, Err: err}
 	}
 
 	// 7) Final DATA response — the only signal of acceptance.
