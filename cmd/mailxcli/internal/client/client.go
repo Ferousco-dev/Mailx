@@ -132,16 +132,26 @@ type Email struct {
 	ContentDeleted bool       `json:"content_deleted"`
 }
 
+// Attachment is a base64-encoded file uploaded on POST /v1/emails.
+type Attachment struct {
+	Filename    string `json:"filename"`
+	Content     string `json:"content"`
+	ContentType string `json:"content_type,omitempty"`
+	ContentID   string `json:"content_id,omitempty"`
+}
+
 // SendRequest is the body of POST /v1/emails.
 type SendRequest struct {
-	From    string   `json:"from"`
-	To      []string `json:"to"`
-	Cc      []string `json:"cc,omitempty"`
-	Bcc     []string `json:"bcc,omitempty"`
-	ReplyTo string   `json:"reply_to,omitempty"`
-	Subject string   `json:"subject,omitempty"`
-	HTML    string   `json:"html,omitempty"`
-	Text    string   `json:"text,omitempty"`
+	From        string            `json:"from"`
+	To          []string          `json:"to"`
+	Cc          []string          `json:"cc,omitempty"`
+	Bcc         []string          `json:"bcc,omitempty"`
+	ReplyTo     string            `json:"reply_to,omitempty"`
+	Subject     string            `json:"subject,omitempty"`
+	HTML        string            `json:"html,omitempty"`
+	Text        string            `json:"text,omitempty"`
+	Attachments []Attachment      `json:"attachments,omitempty"`
+	Headers     map[string]string `json:"headers,omitempty"`
 }
 
 // NewIdempotencyKey returns a random key so a retried send is not sent twice.

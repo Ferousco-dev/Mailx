@@ -16,22 +16,106 @@ import (
 	"mime/multipart"
 	"net/mail"
 	"net/textproto"
+	"sort"
 	"strings"
 	"time"
 	"unicode"
 )
+
+const (
+	MaxCustomHeaders      = 25
+	MaxCustomHeaderName   = 128
+	MaxCustomHeaderValue  = 1000
+)
+
+// blockedCustomHeaders are headers MailX controls itself for envelope,
+// routing, MIME framing, DKIM, or RFC 8058 compliance. Callers cannot override
+// them via custom headers (Audit / Item 12).
+var blockedCustomHeaders = map[string]bool{
+	"from":                       true,
+	"to":                         true,
+	"cc":                         true,
+	"bcc":                        true,
+	"sender":                     true,
+	"subject":                    true,
+	"date":                       true,
+	"message-id":                 true,
+	"mime-version":               true,
+	"content-type":               true,
+	"content-transfer-encoding":  true,
+	"content-disposition":        true,
+	"content-id":                 true,
+	"dkim-signature":             true,
+	"domainkey-signature":        true,
+	"arc-seal":                   true,
+	"arc-message-signature":      true,
+	"arc-authentication-results": true,
+	"authentication-results":     true,
+	"received":                   true,
+	"received-spf":               true,
+	"return-path":                true,
+	"delivered-to":               true,
+	"reply-to":                   true,
+	"list-unsubscribe":           true,
+	"list-unsubscribe-post":      true,
+	"resent-from":                true,
+	"resent-to":                  true,
+	"resent-cc":                  true,
+	"resent-bcc":                 true,
+	"resent-sender":              true,
+	"resent-date":                true,
+	"resent-message-id":          true,
+}
+
+// ValidateCustomHeaders validates caller-supplied headers against RFC 5322
+// field-name syntax, control-character injection, size caps, and MailX's
+// reserved-header blocklist. In-Reply-To and References are allowed for reply
+// threading.
+func ValidateCustomHeaders(headers map[string]string) error {
+	if len(headers) > MaxCustomHeaders {
+		return fmt.Errorf("outbound: at most %d custom headers are allowed", MaxCustomHeaders)
+	}
+	seenLower := make(map[string]bool, len(headers))
+	for name, val := range headers {
+		if len(name) == 0 || len(name) > MaxCustomHeaderName {
+			return fmt.Errorf("outbound: invalid header name %q", name)
+		}
+		for i := 0; i < len(name); i++ {
+			c := name[i]
+			if c < 33 || c > 126 || c == ':' {
+				return fmt.Errorf("outbound: invalid character in header name %q", name)
+			}
+		}
+		lower := strings.ToLower(name)
+		if blockedCustomHeaders[lower] {
+			return fmt.Errorf("outbound: header %q cannot be set as a custom header", name)
+		}
+		if seenLower[lower] {
+			return fmt.Errorf("outbound: duplicate custom header %q", name)
+		}
+		seenLower[lower] = true
+		if len(val) > MaxCustomHeaderValue {
+			return fmt.Errorf("outbound: header %q value exceeds %d bytes", name, MaxCustomHeaderValue)
+		}
+		if err := rejectControlChars("header "+name, val); err != nil {
+			return err
+		}
+	}
+	return nil
+}
 
 var (
 	ErrEmptyBody   = errors.New("outbound: message has neither text nor html body")
 	ErrNoRecipient = errors.New("outbound: message has no recipients")
 )
 
-// Attachment is an optional binary or text attachment to include in a built
-// message (used when forwarding SMTP-submitted messages with attachments).
+// Attachment is an optional binary or text attachment (or inline cid: part
+// when ContentID is non-empty) to include in a built message.
 type Attachment struct {
 	Filename    string
 	ContentType string
 	Content     []byte
+	ContentID   string // non-empty => inline part inside multipart/related
 }
 
 // Request is everything needed to build one outbound message. Bcc is part
@@ -50,8 +134,9 @@ type Request struct {
 	Subject            string
 	Text               string
 	HTML               string
-	Attachments        []Attachment
-	MessageID               string // e.g. "<hex@mailx.local>"; caller supplies so it can match the API's own email ID
+	Attachments             []Attachment
+	Headers                 map[string]string // validated custom headers (e.g. X-Custom, In-Reply-To, References)
+	MessageID               string            // e.g. "<hex@mailx.local>"; caller supplies so it can match the API's own email ID
 	Date                    time.Time
 	ListUnsubscribeURL      string // https/http one-click unsubscribe URL (RFC 2369/8058)
 	ListUnsubscribeMailto   string // mailto: URI (RFC 2369)
@@ -87,6 +172,9 @@ func Build(req Request) (Built, error) {
 		return Built{}, err
 	}
 	if err := rejectControlChars("list_unsubscribe_mailto", req.ListUnsubscribeMailto); err != nil {
+		return Built{}, err
+	}
+	if err := ValidateCustomHeaders(req.Headers); err != nil {
 		return Built{}, err
 	}
 	if strings.TrimSpace(req.Text) == "" && strings.TrimSpace(req.HTML) == "" && len(req.Attachments) == 0 {
@@ -190,6 +278,16 @@ func Build(req Request) (Built, error) {
 			writeHeader(&out, "List-Unsubscribe-Post", "List-Unsubscribe=One-Click")
 		}
 	}
+	if len(req.Headers) > 0 {
+		names := make([]string, 0, len(req.Headers))
+		for k := range req.Headers {
+			names = append(names, k)
+		}
+		sort.Strings(names)
+		for _, k := range names {
+			writeHeader(&out, k, encodeHeaderValue(req.Headers[k]))
+		}
+	}
 	writeHeader(&out, "MIME-Version", "1.0")
 	writeHeader(&out, "Content-Type", topContentType)
 	if topEncoding != "" {
@@ -205,7 +303,52 @@ func Build(req Request) (Built, error) {
 }
 
 func writeMessageBody(w *bytes.Buffer, text, html string, attachments []Attachment) (contentType, encoding string, err error) {
-	if len(attachments) == 0 {
+	var inline, regular []Attachment
+	for _, att := range attachments {
+		if strings.TrimSpace(att.ContentID) != "" {
+			inline = append(inline, att)
+		} else {
+			regular = append(regular, att)
+		}
+	}
+
+	if len(regular) == 0 {
+		return writeBodyWithInline(w, text, html, inline)
+	}
+
+	mixed := multipart.NewWriter(w)
+	if text != "" || html != "" || len(inline) > 0 {
+		var inner bytes.Buffer
+		innerCT, innerEnc, err := writeBodyWithInline(&inner, text, html, inline)
+		if err != nil {
+			return "", "", err
+		}
+		h := make(textproto.MIMEHeader)
+		h.Set("Content-Type", strings.ReplaceAll(innerCT, "\r\n\t", " "))
+		if innerEnc != "" {
+			h.Set("Content-Transfer-Encoding", innerEnc)
+		}
+		part, err := mixed.CreatePart(h)
+		if err != nil {
+			return "", "", err
+		}
+		if _, err := part.Write(inner.Bytes()); err != nil {
+			return "", "", err
+		}
+	}
+	for _, att := range regular {
+		if err := writeAttachmentPart(mixed, att, false); err != nil {
+			return "", "", err
+		}
+	}
+	if err := mixed.Close(); err != nil {
+		return "", "", err
+	}
+	return fmt.Sprintf("multipart/mixed;\r\n\tboundary=%q", mixed.Boundary()), "", nil
+}
+
+func writeBodyWithInline(w *bytes.Buffer, text, html string, inline []Attachment) (contentType, encoding string, err error) {
+	if len(inline) == 0 {
 		boundary, err := writeBody(w, text, html)
 		if err != nil {
 			return "", "", err
@@ -218,65 +361,92 @@ func writeMessageBody(w *bytes.Buffer, text, html string, attachments []Attachme
 		}
 		return "text/plain; charset=utf-8", "base64", nil
 	}
-
-	mixed := multipart.NewWriter(w)
-	if text != "" || html != "" {
-		var inner bytes.Buffer
-		altBoundary, err := writeBody(&inner, text, html)
+	// When both plain text and HTML/inline parts exist, emit
+	// multipart/alternative { text/plain, multipart/related { text/html, inline... } }.
+	if text != "" {
+		alt := multipart.NewWriter(w)
+		if err := writeAlternativePart(alt, "text/plain", text); err != nil {
+			return "", "", err
+		}
+		var relBuf bytes.Buffer
+		relBoundary, err := writeRelated(&relBuf, html, inline)
 		if err != nil {
 			return "", "", err
 		}
 		h := make(textproto.MIMEHeader)
-		if altBoundary != "" {
-			h.Set("Content-Type", fmt.Sprintf("multipart/alternative; boundary=%q", altBoundary))
-		} else if html != "" {
-			h.Set("Content-Type", "text/html; charset=utf-8")
-			h.Set("Content-Transfer-Encoding", "base64")
-		} else {
-			h.Set("Content-Type", "text/plain; charset=utf-8")
-			h.Set("Content-Transfer-Encoding", "base64")
-		}
-		part, err := mixed.CreatePart(h)
+		h.Set("Content-Type", fmt.Sprintf("multipart/related; boundary=%q", relBoundary))
+		part, err := alt.CreatePart(h)
 		if err != nil {
 			return "", "", err
 		}
-		if _, err := part.Write(inner.Bytes()); err != nil {
+		if _, err := part.Write(relBuf.Bytes()); err != nil {
 			return "", "", err
 		}
+		if err := alt.Close(); err != nil {
+			return "", "", err
+		}
+		return fmt.Sprintf("multipart/alternative;\r\n\tboundary=%q", alt.Boundary()), "", nil
 	}
-	for _, att := range attachments {
-		ct := strings.TrimSpace(att.ContentType)
-		if ct == "" || strings.ContainsAny(ct, "\r\n\x00") {
-			ct = "application/octet-stream"
-		} else if mt, _, perr := mime.ParseMediaType(ct); perr == nil && mt != "" {
-			ct = mt
-		} else {
-			ct = "application/octet-stream"
-		}
-		h := make(textproto.MIMEHeader)
-		h.Set("Content-Type", ct)
-		h.Set("Content-Transfer-Encoding", "base64")
-		params := map[string]string{}
-		if name := strings.TrimSpace(att.Filename); name != "" && !strings.ContainsAny(name, "\r\n\x00") {
-			params["filename"] = name
-		}
-		disp := mime.FormatMediaType("attachment", params)
-		if disp == "" {
-			disp = "attachment"
-		}
-		h.Set("Content-Disposition", disp)
-		part, err := mixed.CreatePart(h)
-		if err != nil {
-			return "", "", err
-		}
-		if _, err := part.Write([]byte(base64WrapBytes(att.Content))); err != nil {
-			return "", "", err
-		}
-	}
-	if err := mixed.Close(); err != nil {
+	relBoundary, err := writeRelated(w, html, inline)
+	if err != nil {
 		return "", "", err
 	}
-	return fmt.Sprintf("multipart/mixed;\r\n\tboundary=%q", mixed.Boundary()), "", nil
+	return fmt.Sprintf("multipart/related;\r\n\tboundary=%q", relBoundary), "", nil
+}
+
+func writeRelated(w *bytes.Buffer, html string, inline []Attachment) (string, error) {
+	rel := multipart.NewWriter(w)
+	if html != "" {
+		if err := writeAlternativePart(rel, "text/html", html); err != nil {
+			return "", err
+		}
+	}
+	for _, att := range inline {
+		if err := writeAttachmentPart(rel, att, true); err != nil {
+			return "", err
+		}
+	}
+	if err := rel.Close(); err != nil {
+		return "", err
+	}
+	return rel.Boundary(), nil
+}
+
+func writeAttachmentPart(mw *multipart.Writer, att Attachment, isInline bool) error {
+	ct := strings.TrimSpace(att.ContentType)
+	if ct == "" || strings.ContainsAny(ct, "\r\n\x00") {
+		ct = "application/octet-stream"
+	} else if mt, _, perr := mime.ParseMediaType(ct); perr == nil && mt != "" {
+		ct = mt
+	} else {
+		ct = "application/octet-stream"
+	}
+	h := make(textproto.MIMEHeader)
+	h.Set("Content-Type", ct)
+	h.Set("Content-Transfer-Encoding", "base64")
+	params := map[string]string{}
+	if name := strings.TrimSpace(att.Filename); name != "" && !strings.ContainsAny(name, "\r\n\x00") {
+		params["filename"] = name
+	}
+	dispKind := "attachment"
+	if isInline {
+		dispKind = "inline"
+		cid := strings.Trim(strings.TrimSpace(att.ContentID), "<>")
+		if cid != "" && !strings.ContainsAny(cid, "\r\n\x00<> ") {
+			h.Set("Content-ID", "<"+cid+">")
+		}
+	}
+	disp := mime.FormatMediaType(dispKind, params)
+	if disp == "" {
+		disp = dispKind
+	}
+	h.Set("Content-Disposition", disp)
+	part, err := mw.CreatePart(h)
+	if err != nil {
+		return err
+	}
+	_, err = part.Write([]byte(base64WrapBytes(att.Content)))
+	return err
 }
 
 func base64WrapBytes(b []byte) string {

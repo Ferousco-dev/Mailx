@@ -3,14 +3,17 @@ package main
 import (
 	"bufio"
 	"context"
+	"encoding/base64"
 	"errors"
 	"flag"
 	"fmt"
 	"io"
+	"mime"
 	"net/http"
 	"net/url"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"sort"
 	"strconv"
 	"strings"
@@ -312,10 +315,19 @@ func (l *listFlag) Set(v string) error {
 	return nil
 }
 
+type multiFlag []string
+
+func (m *multiFlag) String() string { return strings.Join(*m, ",") }
+func (m *multiFlag) Set(v string) error {
+	*m = append(*m, v)
+	return nil
+}
+
 func (a app) send(ctx context.Context, args []string) error {
 	fs := a.flags("send")
 	var req client.SendRequest
 	var to, cc, bcc listFlag
+	var attachFiles, rawHeaders multiFlag
 	fs.StringVar(&req.From, "from", "", "sender, on a verified domain (required)")
 	fs.Var(&to, "to", "recipient; repeat or separate with commas (required)")
 	fs.Var(&cc, "cc", "copy recipient")
@@ -325,6 +337,8 @@ func (a app) send(ctx context.Context, args []string) error {
 	fs.StringVar(&req.Text, "text", "", "plain text body")
 	fs.StringVar(&req.HTML, "html", "", "HTML body")
 	htmlFile := fs.String("html-file", "", "read the HTML body from this file")
+	fs.Var(&attachFiles, "attach", "attach a file (repeatable)")
+	fs.Var(&rawHeaders, "header", "custom header as Name: Value (repeatable)")
 	if help, err := parse(fs, args); help || err != nil {
 		return err
 	}
@@ -341,14 +355,44 @@ func (a app) send(ctx context.Context, args []string) error {
 		}
 		req.HTML = string(b)
 	}
+	for _, p := range attachFiles {
+		b, err := os.ReadFile(p)
+		if err != nil {
+			return fmt.Errorf("read --attach %s: %w", p, err)
+		}
+		name := filepath.Base(p)
+		ct := mime.TypeByExtension(strings.ToLower(filepath.Ext(name)))
+		if mt, _, perr := mime.ParseMediaType(ct); perr == nil && mt != "" {
+			ct = mt
+		} else {
+			ct = ""
+		}
+		req.Attachments = append(req.Attachments, client.Attachment{
+			Filename:    name,
+			Content:     base64.StdEncoding.EncodeToString(b),
+			ContentType: ct,
+		})
+	}
+	if len(rawHeaders) > 0 {
+		req.Headers = make(map[string]string, len(rawHeaders))
+		for _, h := range rawHeaders {
+			k, v, ok := strings.Cut(h, ":")
+			k = strings.TrimSpace(k)
+			v = strings.TrimSpace(v)
+			if !ok || k == "" {
+				return usageError("each --header must be \"Name: Value\"")
+			}
+			req.Headers[k] = v
+		}
+	}
 	req.To, req.Cc, req.Bcc = to, cc, bcc
 	switch {
 	case req.From == "":
 		return usageError("--from is required")
 	case len(req.To) == 0:
 		return usageError("--to is required")
-	case req.Text == "" && req.HTML == "":
-		return usageError("add a body with --text, --html or --html-file")
+	case req.Text == "" && req.HTML == "" && len(req.Attachments) == 0:
+		return usageError("add a body with --text, --html, --html-file or --attach")
 	}
 	c, _, err := a.client()
 	if err != nil {

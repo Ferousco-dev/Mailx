@@ -28,7 +28,7 @@ var (
 // never signed. Bcc never exists in built messages, so it cannot be signed.
 var signedHeaders = []string{"from", "to", "cc", "subject", "date", "message-id",
 	"mime-version", "content-type", "content-transfer-encoding", "reply-to",
-	"list-unsubscribe", "list-unsubscribe-post"}
+	"list-unsubscribe", "list-unsubscribe-post", "in-reply-to", "references"}
 
 // Options controls one signature. Domain is the d= value and MUST equal the
 // message's From domain (it is the authorized domain, already lowercased).

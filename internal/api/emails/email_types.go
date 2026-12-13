@@ -41,8 +41,10 @@ type sendEmailRequest struct {
 	TrackOpens  bool    `json:"track_opens"`
 	TrackClicks bool    `json:"track_clicks"`
 	// Unsubscribe adds RFC 8058 one-click List-Unsubscribe headers when true.
-	Unsubscribe       bool   `json:"unsubscribe,omitempty"`
-	UnsubscribeMailto string `json:"unsubscribe_mailto,omitempty"`
+	Unsubscribe       bool              `json:"unsubscribe,omitempty"`
+	UnsubscribeMailto string            `json:"unsubscribe_mailto,omitempty"`
+	Attachments       []AttachmentInput `json:"attachments,omitempty"`
+	Headers           map[string]string `json:"headers,omitempty"`
 
 	// Internal-only fields populated by SMTP submission (never decoded from JSON).
 	envelopeRecipients []string
@@ -83,8 +85,13 @@ func (req sendEmailRequest) validate(now time.Time, maxRecipients int) (schedule
 		if len(req.HTML) > MaxBodyLen || len(req.Text) > MaxBodyLen {
 			return time.Time{}, httpx.NewError(httpx.ErrValidation, "body_too_large", fmt.Sprintf("html/text body must each be at most %d bytes", MaxBodyLen))
 		}
-		if strings.TrimSpace(req.HTML) == "" && strings.TrimSpace(req.Text) == "" && len(req.attachments) == 0 {
+		if strings.TrimSpace(req.HTML) == "" && strings.TrimSpace(req.Text) == "" && len(req.attachments) == 0 && len(req.Attachments) == 0 {
 			return time.Time{}, httpx.NewError(httpx.ErrValidation, "missing_body", "at least one of html or text is required")
+		}
+	}
+	if len(req.Headers) > 0 {
+		if err := outbound.ValidateCustomHeaders(req.Headers); err != nil {
+			return time.Time{}, httpx.NewError(httpx.ErrValidation, "invalid_headers", err.Error())
 		}
 	}
 	t, perr := httpx.ParseSendAt(req.ScheduledAt, now)
@@ -112,9 +119,10 @@ type Email struct {
 	Bcc         []string   `json:"bcc,omitempty"`
 	ReplyTo     string     `json:"reply_to,omitempty"`
 	Subject     string     `json:"subject"`
-	HTML        *string    `json:"html,omitempty"`
-	Text        *string    `json:"text,omitempty"`
-	Status      string     `json:"status"`
+	HTML        *string           `json:"html,omitempty"`
+	Text        *string           `json:"text,omitempty"`
+	Attachments []EmailAttachment `json:"attachments,omitempty"`
+	Status      string            `json:"status"`
 	CreatedAt   time.Time  `json:"created_at"`
 	QueuedAt    *time.Time `json:"queued_at,omitempty"`
 	DeliveredAt *time.Time `json:"delivered_at,omitempty"`

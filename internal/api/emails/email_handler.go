@@ -240,12 +240,22 @@ func (h *EmailHandler) acceptOne(ctx context.Context, tenantID string, req sendE
 		}
 	}
 
+	attachments := req.attachments
+	if len(req.Attachments) > 0 {
+		decoded, aerr := decodeAndValidateAttachments(req.Attachments)
+		if aerr != nil {
+			return Email{}, false, aerr
+		}
+		attachments = decoded
+	}
+
 	built, err := outbound.Build(outbound.Request{
 		From: req.From, To: req.To, Cc: req.Cc, Bcc: req.Bcc,
 		EnvelopeRecipients:      req.envelopeRecipients,
 		ReplyTo:                 req.ReplyTo,
 		Subject:                 subject, Text: text, HTML: html,
-		Attachments:             req.attachments,
+		Attachments:             attachments,
+		Headers:                 req.Headers,
 		MessageID:               h.messageID(id), Date: now,
 		ListUnsubscribeURL:      unsubURL,
 		ListUnsubscribeMailto:   unsubMailto,
@@ -385,7 +395,16 @@ func (h *EmailHandler) acceptOne(ctx context.Context, tenantID string, req sendE
 		return Email{}, false, httpx.NewError(httpx.ErrInternal, "internal_error", "failed to durably record message")
 	}
 
-	return emailFromRow(msg, recipientsFromInputs(id, recipients)), false, nil
+	res := emailFromRow(msg, recipientsFromInputs(id, recipients))
+	for _, a := range attachments {
+		res.Attachments = append(res.Attachments, EmailAttachment{
+			Filename:    a.Filename,
+			ContentType: a.ContentType,
+			SizeBytes:   len(a.Content),
+			ContentID:   a.ContentID,
+		})
+	}
+	return res, false, nil
 }
 
 // resolveIdempotency claims (tenantID, operation, idemKey) or discovers
@@ -581,6 +600,14 @@ func (h *EmailHandler) HandleGet(w http.ResponseWriter, r *http.Request) {
 			}
 			if parsed.HTMLBody != "" {
 				resource.HTML = &parsed.HTMLBody
+			}
+			for _, a := range parsed.Attachments {
+				resource.Attachments = append(resource.Attachments, EmailAttachment{
+					Filename:    a.Filename,
+					ContentType: a.ContentType,
+					SizeBytes:   len(a.Content),
+					ContentID:   a.ContentID,
+				})
 			}
 		}
 	}
