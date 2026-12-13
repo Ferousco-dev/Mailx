@@ -218,9 +218,12 @@ func (h *EmailHandler) acceptOne(ctx context.Context, tenantID string, req sendE
 	// correctly replays the ORIGINAL accepted (already-rendered) message rather
 	// than re-rendering or conflicting.
 	built, err := outbound.Build(outbound.Request{
-		From: req.From, To: req.To, Cc: req.Cc, Bcc: req.Bcc, ReplyTo: req.ReplyTo,
-		Subject: subject, Text: text, HTML: html,
-		MessageID: h.messageID(id), Date: now,
+		From: req.From, To: req.To, Cc: req.Cc, Bcc: req.Bcc,
+		EnvelopeRecipients: req.envelopeRecipients,
+		ReplyTo:            req.ReplyTo,
+		Subject:            subject, Text: text, HTML: html,
+		Attachments: req.attachments,
+		MessageID:   h.messageID(id), Date: now,
 	})
 	if err != nil {
 		return Email{}, false, httpx.NewError(httpx.ErrValidation, "invalid_message", err.Error())

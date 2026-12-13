@@ -279,7 +279,7 @@ func TestMessageSizeConfigIsIndependentAcrossConnections(t *testing.T) {
 
 func startSMTPForSizeTest(t *testing.T, maxMessageSize int64, sink func(Session, mail.Message) error) (net.Conn, net.Conn, *bufio.Reader, <-chan error) {
 	t.Helper()
-	config := Config{CommandLineLimit: 512, MaxMessageSize: maxMessageSize, ReadTimeout: time.Second, WriteTimeout: time.Second}
+	config := Config{CommandLineLimit: 512, MaxMessageSize: maxMessageSize, MaxErrors: 200, MaxCommands: 300, ReadTimeout: time.Second, WriteTimeout: time.Second}
 	return startSMTPWithConfigForSizeTest(t, config, sink)
 }
 
