@@ -24,33 +24,27 @@ Kept current with every change. Detail lives in `.ilana/milestones.md`.
 
 Done
 - Deliver and forget: content deleted once delivery ends.
-- Developer CLI stage 1: `mailx send`, `logs --follow`, `domains`, `balance`.
+- Developer CLI stage 1 & 2: `mailx login` (browser device flow), `mailx logout` (server key revocation), `mailx send` (`--attach`, `--header`, `--tag`), `logs --follow`, `domains`, `balance`, one-line installer, and `mailx update`.
 - Free plan and pay as you go: 500 free emails a day, then $1 per 1,000 from a prepaid balance.
-- CLI stage 2: `mailx login` opens the browser; nobody copies a key.
-- Web app sign in, sign up, GitHub sign-in and the CLI approval page (`web/`). Logout ends the session at once.
-- Domains list shows each domain's own icon, or a globe when it has none.
-- Dashboard redesign: folding sidebar, domain and key cards, a real-card plan view, Settings with picture upload, loading skeletons, and the founder's logo.
-- Forgot password, required email confirmation, three-step onboarding (workspace, domain, test key and test email) and the dashboard: overview, emails, domains, API keys, plan and billing.
+- Web app sign in, sign up, GitHub sign-in, CLI approval, onboarding, Settings (including 30-day self-service account deletion), Metrics, and dashboard Emails view with tag filter and attachment metadata.
+- Public landing page at `/`, Privacy/Terms, pre-rendered docs at `/guide/<page>` (`llms.txt`), and developer API reference at `/docs`.
+- Deep bug audit fixes across delivery, worker lease heartbeats, queue resilience, broadcasts, webhooks, GDPR, auth/MFA, migrations, and error redaction.
+- Core email sending features: RFC 8058 one-click unsubscribe headers, working unsubscribe page + `email.unsubscribed` webhook, base64 attachments (up to 10 files / 10 MB, dangerous types blocked, deleted after delivery), inline `cid:` images, custom headers (`In-Reply-To`/`References` allowed), tags (API, filtering, webhooks, dashboard), `@test.mailx.dev` local test mode, and subscription topics (`/v1/topics`).
 
 Now
-- Public landing page at `/` for signed-out visitors (Lumo-style header with GitHub, the logo as a still hero, CTA and footer as one block), plus Privacy and Terms pages.
-- Docs at `/guide/<page>` with a side menu (install, quickstart, domains, API, SMTP, logs, webhooks, CLI reference), pre-rendered for AI and search, with `llms.txt`.
-- Own API reference at `/docs` (no Swagger), developer endpoints only.
+- Owner review of the consolidated audit + email-features PR.
 - Test month: free plan only; paid plans show "Coming soon". A trust section comes after the test month, from real results.
-- Metrics page in the dashboard; required Terms box at sign-up; email and password rules on server and forms.
-- Self-service account deletion in Settings: immediate sign-out and credential revocation, 30-day undo link by email, solo workspaces purged after 30 days, and deleted emails permanently retired.
-- Next up (2026-12-14): the owner's remaining audit findings, the argon2id decision, and a study of the problems Resend and similar services face, fixed on our side.
-- One-line CLI install with no runtime needed (`install.sh`, `install.ps1`) and `mailx update`, from tagged GitHub releases. Before the first release: set the `MAILX_API_URL` repository variable and push a `v*` tag.
 - Animating the logo (the founder's design is in; it is drawn so its parts can move).
 
 Next
 1. Serve `web/dist` from the Go server, so production needs one process.
 2. One-click DNS setup at common providers (Cloudflare first).
 3. Auto top-up, replacing the old monthly renewal code.
-4. Dashboard webhooks and team pages; `mailx keys` commands.
+4. Dashboard webhooks, team, and subscription topics pages; `mailx keys` commands.
 5. New-account warm-up, so new senders can't burn shared IPs.
-6. Stress test (v0.49), then deploy.
-7. Full-screen terminal app and an MCP server for agents.
+6. Deferred developer platform items (`docs/roadmap-next-and-competitor-notes.md`): inbound email webhooks, official SDKs, DMARC aggregate report (`RUA`) reading, and pre-send spam checks.
+7. Stress test (v0.49), then deploy.
+8. Full-screen terminal app and an MCP server for agents.
 
 ## Plans
 
