@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { ApiError } from "./api";
 import { authed, currentHuman, onSessionChange } from "./session";
+import { identityChanged } from "./identity";
 
 // The signed-in person's account and the organization the app is acting for.
 
@@ -11,14 +12,20 @@ const ORG_KEY = "mailx.org"; // which org was open last; an id, not a secret
 let me: Me | null = null;
 let loading: Promise<Me> | null = null;
 let gen = 0; // bumped when the signed-in person changes
+// Who the session belongs to, tracked apart from `me`: a renewal during the
+// first account load (me still null) is the same person and must not
+// discard that load.
+let who: string | null = currentHuman()?.id ?? null;
 const listeners = new Set<() => void>();
 const emit = () => listeners.forEach((fn) => fn());
 
 onSessionChange(() => {
   // A token renewal for the same person keeps the account. Sign-out or a
   // different sign-in drops it, and any load still in flight is ignored.
-  const h = currentHuman();
-  if (me && h && me.id === h.id) return;
+  const id = currentHuman()?.id ?? null;
+  const changed = identityChanged(id, who, me !== null);
+  who = id;
+  if (!changed) return;
   gen++;
   me = null;
   loading = null;

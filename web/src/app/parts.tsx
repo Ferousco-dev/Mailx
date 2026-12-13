@@ -30,11 +30,12 @@ export function CopyButton({ text, label = "Copy" }: { text: string; label?: str
   );
 }
 
-// spf: "ok" (published and covers MailX), "add" (the record to publish is in
-// records), "fix" (a record exists that MailX can't merge into automatically),
+// spf: "ok" (published and covers MailX), "add" (no SPF yet; the record to
+// add is in records), "replace" (an SPF record exists; records holds its
+// merged version, which must replace it, never sit next to it), "fix" (a record exists that MailX can't merge into automatically),
 // "owner" (only an owner can run the check), "unknown" (DNS failed, or the
 // server can't say yet; nothing for the person to do).
-type SpfState = "ok" | "add" | "fix" | "owner" | "unknown";
+type SpfState = "ok" | "add" | "replace" | "fix" | "owner" | "unknown";
 type DnsState = { records: DNSRecord[]; signing: boolean; spf: SpfState };
 
 /**
@@ -68,7 +69,7 @@ async function recordsFor(d: Domain): Promise<DnsState> {
   if (spf?.status === "verified" || e?.action === "none") spfState = "ok";
   else if (e && (e.action === "create" || e.action === "update_existing") && e.type && e.name && e.value) {
     out.push({ type: e.type, name: e.name, value: e.value });
-    spfState = "add";
+    spfState = e.action === "update_existing" ? "replace" : "add";
   } else if (spf && ["mismatch", "conflict", "invalid"].includes(spf.status)) spfState = "fix"; // their record needs a hand edit
   return { records: out, signing, spf: spfState };
 }
@@ -163,7 +164,7 @@ export function DomainSetup({ initial, onVerified, onDone, doneLabel }: { initia
     : ready
       ? <span><b>{domain.name}</b> is ready to send.</span>
       : dns.records.length > 0
-        ? <span><b>{domain.name}</b> is verified. Add {dns.records.length === 1 ? "this record" : "these records"} so your email lands in the inbox.</span>
+        ? <span><b>{domain.name}</b> is verified. {dns.spf === "replace" ? "Set" : "Add"} {dns.records.length === 1 ? "this record" : "these records"} so your email lands in the inbox.</span>
         : <span><b>{domain.name}</b> is {dns.signing ? "signing email" : "verified"}.</span>;
   return (
     <div className="dns">
@@ -173,6 +174,7 @@ export function DomainSetup({ initial, onVerified, onDone, doneLabel }: { initia
         {status}
       </div>
       {!owned && <p className="dns-help">Add this record at your DNS host. Changes can take a few minutes to show up.</p>}
+      {owned && dns.spf === "replace" && <p className="dns-help">Your domain already has an SPF record (it starts with <code>v=spf1</code>). Replace it with the SPF value below. Don't add a second one: two SPF records break it.</p>}
       {owned && dns.spf === "fix" && <p className="dns-help">Your domain's SPF record needs a manual fix before it can include MailX. Check it at your DNS host.</p>}
       {owned && dns.spf === "owner" && <p className="dns-help">A workspace owner can check this domain's SPF record here.</p>}
       {dns.records.length > 0 && (
