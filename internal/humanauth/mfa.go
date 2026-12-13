@@ -130,8 +130,9 @@ func (s *Service) EnrollMFA(ctx context.Context, humanID string) (MFAEnrollment,
 	return MFAEnrollment{Secret: totpB32.EncodeToString(key), OTPAuthURI: otpauthURI(totpIssuer, h.Email, key), BackupCodes: codes}, nil
 }
 
-// ConfirmMFA activates the pending secret if code is valid for it.
-func (s *Service) ConfirmMFA(ctx context.Context, humanID, code string) error {
+// ConfirmMFA activates the pending secret if code is valid for it and revokes
+// every other active session for the human (keeping keepSessionID when set).
+func (s *Service) ConfirmMFA(ctx context.Context, humanID, keepSessionID, code string) error {
 	if s.mfaBox == nil {
 		return ErrMFANotConfigured
 	}
@@ -153,7 +154,7 @@ func (s *Service) ConfirmMFA(ctx context.Context, humanID, code string) error {
 	if !ok {
 		return ErrMFACodeInvalid
 	}
-	if err := s.db.ActivateMFA(ctx, humanID, m.PendingCiphertext, step); err != nil {
+	if err := s.db.ActivateMFA(ctx, humanID, m.PendingCiphertext, step, keepSessionID, s.now()); err != nil {
 		if errors.Is(err, database.ErrMFAConsumed) {
 			return ErrMFANotPending
 		}
@@ -162,10 +163,11 @@ func (s *Service) ConfirmMFA(ctx context.Context, humanID, code string) error {
 	return nil
 }
 
-// DisableMFA removes MFA after re-confirming the account password. A wrong
-// password returns ErrInvalidCredentials. Accounts created via OAuth have no
-// usable password and must set one (password reset) first.
-func (s *Service) DisableMFA(ctx context.Context, humanID, password string) error {
+// DisableMFA removes MFA after re-confirming the account password AND a valid
+// TOTP or backup code when MFA is enabled. A wrong password returns
+// ErrInvalidCredentials; a missing or invalid second factor returns
+// ErrMFACodeInvalid.
+func (s *Service) DisableMFA(ctx context.Context, humanID, password, code string) error {
 	h, err := s.db.GetHuman(ctx, humanID)
 	if err != nil {
 		return fmt.Errorf("humanauth: get human: %w", err)
@@ -173,7 +175,45 @@ func (s *Service) DisableMFA(ctx context.Context, humanID, password string) erro
 	if err := bcrypt.CompareHashAndPassword([]byte(h.PasswordHash), []byte(password)); err != nil {
 		return ErrInvalidCredentials
 	}
-	if err := s.db.DisableMFA(ctx, humanID); err != nil {
+	m, err := s.db.GetMFASecrets(ctx, humanID)
+	if err != nil {
+		return fmt.Errorf("humanauth: get mfa: %w", err)
+	}
+	var totpStep *int64
+	var backupHash string
+	if m.Enabled {
+		trimmed := strings.TrimSpace(code)
+		if trimmed == "" {
+			return ErrMFACodeInvalid
+		}
+		if len(trimmed) == totpDigits {
+			if s.mfaBox == nil {
+				return ErrMFANotConfigured
+			}
+			if m.SecretCiphertext == nil {
+				return ErrMFACodeInvalid
+			}
+			key, err := s.mfaBox.Decrypt(m.SecretCiphertext, m.SecretNonce, mfaAD(humanID))
+			if err != nil {
+				return fmt.Errorf("humanauth: open mfa secret: %w", err)
+			}
+			step, ok := verifyTOTP(key, trimmed, s.now())
+			if !ok {
+				return ErrMFACodeInvalid
+			}
+			totpStep = &step
+		} else {
+			norm := normalizeBackupCode(trimmed)
+			if len(norm) != 16 {
+				return ErrMFACodeInvalid
+			}
+			backupHash = hashRawToken(norm)
+		}
+	}
+	if err := s.db.DisableMFA(ctx, humanID, totpStep, backupHash); err != nil {
+		if errors.Is(err, database.ErrMFAConsumed) {
+			return ErrMFACodeInvalid
+		}
 		return fmt.Errorf("humanauth: disable mfa: %w", err)
 	}
 	return nil

@@ -511,7 +511,7 @@ func HumanAuthMiddleware(svc *humanauth.Service) func(http.Handler) http.Handler
 				writeTokenError(w, r, err)
 				return
 			}
-			next.ServeHTTP(w, httpx.WithHumanID(r, claims.HumanID))
+			next.ServeHTTP(w, httpx.WithHumanSession(r, claims.HumanID, claims.SessionID))
 		})
 	}
 }

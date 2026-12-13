@@ -22,7 +22,7 @@ func RegisterMFAAndOAuthRoutes(mux *http.ServeMux, ha *HumanAuthHandler, authent
 	mux.Handle("POST /v1/auth/mfa/verify", httpx.Chain(http.HandlerFunc(ha.handleMFAVerify), limits.MFAVerifyIPLimitMiddleware(abuse)))
 	mux.Handle("POST /v1/auth/mfa/enroll", authenticated(http.HandlerFunc(ha.handleMFAEnroll)))
 	mux.Handle("POST /v1/auth/mfa/confirm", authenticated(httpx.Chain(http.HandlerFunc(ha.handleMFAConfirm), limits.MFAVerifyIPLimitMiddleware(abuse))))
-	mux.Handle("POST /v1/auth/mfa/disable", authenticated(httpx.Chain(http.HandlerFunc(ha.handleMFADisable), limits.AuthIPLimitMiddleware(abuse))))
+	mux.Handle("POST /v1/auth/mfa/disable", authenticated(httpx.Chain(http.HandlerFunc(ha.handleMFADisable), limits.MFAVerifyIPLimitMiddleware(abuse))))
 }
 
 // writeMFARequired writes the intermediate MFA state if err is
@@ -184,7 +184,7 @@ func (h *HumanAuthHandler) handleMFAConfirm(w http.ResponseWriter, r *http.Reque
 	if !decodeHumanJSON(w, r, &req) {
 		return
 	}
-	err := h.Svc.ConfirmMFA(r.Context(), humanID, req.Code)
+	err := h.Svc.ConfirmMFA(r.Context(), humanID, httpx.HumanSessionIDFromContext(r.Context()), req.Code)
 	switch {
 	case err == nil:
 		httpx.WriteJSON(w, http.StatusOK, map[string]bool{"mfa_enabled": true})
@@ -209,12 +209,16 @@ func (h *HumanAuthHandler) handleMFADisable(w http.ResponseWriter, r *http.Reque
 	if !decodeHumanJSON(w, r, &req) {
 		return
 	}
-	err := h.Svc.DisableMFA(r.Context(), humanID, req.Password)
+	err := h.Svc.DisableMFA(r.Context(), humanID, req.Password, req.Code)
 	switch {
 	case err == nil:
 		httpx.WriteJSON(w, http.StatusOK, map[string]bool{"mfa_enabled": false})
 	case errors.Is(err, humanauth.ErrInvalidCredentials):
 		httpx.WriteError(w, r, httpx.NewError(httpx.ErrAuthentication, "invalid_credentials", "password is incorrect"))
+	case errors.Is(err, humanauth.ErrMFACodeInvalid):
+		httpx.WriteError(w, r, httpx.NewError(httpx.ErrValidation, "invalid_mfa_code", "the code is incorrect"))
+	case errors.Is(err, humanauth.ErrMFANotConfigured):
+		httpx.WriteError(w, r, httpx.NewError(httpx.ErrNotFoundType, "mfa_not_configured", "MFA is not configured on this server"))
 	default:
 		httpx.WriteError(w, r, httpx.NewError(httpx.ErrInternal, "mfa_disable_failed", "could not disable MFA"))
 	}

@@ -638,3 +638,38 @@ func TestAuthClientIPTrustedPeerNoXFFFallsBackToPeer(t *testing.T) {
 		t.Fatalf("expected fallback to the peer address when X-Forwarded-For is absent, got %q", got)
 	}
 }
+
+func TestAuthClientIPMultipleXFFHeadersAndMultiHopTrustedProxies(t *testing.T) {
+	_, trusted, err := net.ParseCIDR("10.0.0.0/8")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Multiple X-Forwarded-For header lines: a client forged the first line,
+	// and our trusted proxy appended the real client IP in a second line.
+	r := httptest.NewRequest("POST", "/v1/auth/login", nil)
+	r.RemoteAddr = "10.1.2.3:54321"
+	r.Header.Add("X-Forwarded-For", "1.2.3.4")
+	r.Header.Add("X-Forwarded-For", "198.51.100.9")
+	if got := limits.AuthClientIP(r, []*net.IPNet{trusted}); got != "198.51.100.9" {
+		t.Fatalf("multiple XFF headers: got %q want 198.51.100.9", got)
+	}
+
+	// Two trusted proxies in sequence: must skip trusted hops right-to-left
+	// and return the first untrusted client IP instead of collapsing onto the
+	// internal proxy IP.
+	r2 := httptest.NewRequest("POST", "/v1/auth/login", nil)
+	r2.RemoteAddr = "10.1.2.3:54321"
+	r2.Header.Set("X-Forwarded-For", "203.0.113.42, 10.0.0.9")
+	if got := limits.AuthClientIP(r2, []*net.IPNet{trusted}); got != "203.0.113.42" {
+		t.Fatalf("multi-hop trusted proxy: got %q want 203.0.113.42", got)
+	}
+
+	// Unparseable or zoned XFF value must fall back to peer, never minting an
+	// arbitrary rate-limit bucket key.
+	r3 := httptest.NewRequest("POST", "/v1/auth/login", nil)
+	r3.RemoteAddr = "10.1.2.3:54321"
+	r3.Header.Set("X-Forwarded-For", "spoofed-bucket-key")
+	if got := limits.AuthClientIP(r3, []*net.IPNet{trusted}); got != "10.1.2.3" {
+		t.Fatalf("invalid XFF: got %q want fallback 10.1.2.3", got)
+	}
+}
