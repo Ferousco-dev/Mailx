@@ -7,12 +7,13 @@ export class ApiError extends Error {
   }
 }
 
-type Options = { method?: string; body?: unknown; token?: string | null; noReferrer?: boolean };
+type Options = { method?: string; body?: unknown; token?: string | null; noReferrer?: boolean; org?: string };
 
-export async function request<T>(path: string, { method = "GET", body, token, noReferrer }: Options = {}): Promise<T> {
+export async function request<T>(path: string, { method = "GET", body, token, noReferrer, org }: Options = {}): Promise<T> {
   const headers: Record<string, string> = { Accept: "application/json" };
   if (body !== undefined) headers["Content-Type"] = "application/json";
   if (token) headers.Authorization = `Bearer ${token}`;
+  if (org) headers["X-MailX-Org"] = org; // the web app acting for this organization
   let res: Response;
   try {
     res = await fetch(path, { method, headers, body: body === undefined ? undefined : JSON.stringify(body), credentials: "same-origin", referrerPolicy: noReferrer ? "no-referrer" : undefined });

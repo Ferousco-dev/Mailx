@@ -272,6 +272,12 @@ func (db *DB) ResolveOAuthHuman(ctx context.Context, provider, providerUserID, e
 	default:
 		return Human{}, false, normalizeErr(err)
 	}
+	// The provider verified this email, so an account with the same email
+	// counts as confirmed (DEC-265). A different account email stays as is.
+	if _, err := tx.Exec(ctx, `UPDATE humans SET email_verified_at = now() WHERE id = $1 AND normalized_email = $2 AND email_verified_at IS NULL`,
+		humanID, normalizeEmail(email)); err != nil {
+		return Human{}, false, normalizeErr(err)
+	}
 	if err := tx.Commit(ctx); err != nil {
 		return Human{}, false, fmt.Errorf("database: commit oauth resolve: %w", normalizeErr(err))
 	}

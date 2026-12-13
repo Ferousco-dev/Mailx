@@ -97,3 +97,17 @@
   .code, .code-group { gap: 5px; }
   .code-box { height: 50px; font-size: 19px; }
 }
+
+/* Status badge above a title (email sent, confirmed, link failed) */
+.auth-badge {
+  display: grid; place-items: center; width: 52px; height: 52px; margin: 0 auto 18px;
+  border-radius: 16px; background: var(--field); color: var(--ink);
+}
+.auth-badge.is-ok { background: var(--ok-soft); color: var(--ok); }
+.auth-badge.is-bad { background: var(--danger-soft); color: var(--danger); }
+.auth-forgot { margin: -4px 0 0; text-align: right; font-size: 14px; }
+.auth-forgot a { color: var(--ink-mute); font-weight: 600; }
+.auth-forgot a:hover { color: var(--ink); }
+.auth-note { margin: 0; font-size: 14px; color: var(--ok); text-align: center; }
+.auth-linkbtn { background: none; border: 0; padding: 0; color: var(--ink); font-weight: 700; font-size: inherit; }
+.auth-linkbtn:hover { text-decoration: underline; }

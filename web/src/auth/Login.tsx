@@ -77,6 +77,7 @@ export default function Login({ next, initialMfaToken }: { next: string | null; 
           id="password" label="Password" placeholder="Password" autoComplete="current-password"
           value={password} onChange={(e) => setPassword(e.target.value)} required
         />
+        <p className="auth-forgot"><Link to="/forgot-password">Forgot password?</Link></p>
         <button className="btn btn-primary auth-submit" type="submit" disabled={busy || !email || !password}>
           {busy ? "Signing in..." : "Sign in"}
         </button>

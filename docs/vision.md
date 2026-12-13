@@ -28,17 +28,19 @@ Done
 - Free plan and pay as you go: 500 free emails a day, then $1 per 1,000 from a prepaid balance.
 - CLI stage 2: `mailx login` opens the browser; nobody copies a key.
 - Web app sign in, sign up, GitHub sign-in and the CLI approval page (`web/`). Logout ends the session at once.
+- Forgot password, required email confirmation, three-step onboarding (workspace, domain, test key and test email) and the dashboard: overview, emails, domains, API keys, plan and billing.
 
 Now
 - The MailX logo (from the founder, made to animate).
 
 Next
-1. Auto top-up, replacing the old monthly renewal code.
-2. Dashboard pages in `web/`: domains, logs, balance, keys.
-3. `mailx keys` commands.
-4. New-account warm-up, so new senders can't burn shared IPs.
-5. Stress test (v0.49), then deploy.
-6. Full-screen terminal app and an MCP server for agents.
+1. Serve `web/dist` from the Go server, so production needs one process.
+2. One-click DNS setup at common providers (Cloudflare first).
+3. Auto top-up, replacing the old monthly renewal code.
+4. Dashboard webhooks and team pages; `mailx keys` commands.
+5. New-account warm-up, so new senders can't burn shared IPs.
+6. Stress test (v0.49), then deploy.
+7. Full-screen terminal app and an MCP server for agents.
 
 ## Plans
 

@@ -449,3 +449,16 @@ func (db *DB) ResetPassword(ctx context.Context, tokenID, humanID, newPasswordHa
 	}
 	return nil
 }
+
+// DashboardAccess returns the human's role in the tenant and whether their
+// email is verified, in one read. ErrNotFound when they are not a member.
+func (db *DB) DashboardAccess(ctx context.Context, tenantID, humanID string) (role string, verified bool, err error) {
+	err = db.pool.QueryRow(ctx, `
+		SELECT m.role, h.email_verified_at IS NOT NULL
+		FROM tenant_members m JOIN humans h ON h.id = m.human_id
+		WHERE m.tenant_id = $1 AND m.human_id = $2`, tenantID, humanID).Scan(&role, &verified)
+	if err != nil {
+		return "", false, normalizeErr(err)
+	}
+	return role, verified, nil
+}

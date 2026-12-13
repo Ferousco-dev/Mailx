@@ -79,6 +79,11 @@ func TestOAuthNewAccountLinkAndState(t *testing.T) {
 	if err != nil || s1.AccessToken == "" || s1.Human.Email != "Grace@Example.com" {
 		t.Fatalf("new account: %v %+v", err, s1.Human)
 	}
+	// The provider verified the email, so the account starts confirmed and
+	// can use the dashboard without a confirmation email (DEC-265).
+	if h, err := db.GetHuman(ctx, s1.Human.ID); err != nil || h.EmailVerifiedAt == nil {
+		t.Fatalf("oauth account should start verified: %v %+v", err, h.EmailVerifiedAt)
+	}
 	// OAuth-created account has no usable password.
 	if _, err := svc.Login(ctx, "grace@example.com", "!oauth-no-password"); !errors.Is(err, ErrInvalidCredentials) {
 		t.Fatalf("oauth account password login: %v", err)

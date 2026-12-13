@@ -35,6 +35,12 @@ func buildSystemMailer(acceptor *emails.SubmissionAcceptor) *systemMailer {
 	return &systemMailer{acceptor: acceptor, tenantID: tenantID, fromAddr: fromAddr}
 }
 
+// dashboardBaseURL is the web app origin used in emailed links (reset,
+// verify, invites). MAILX_DASHBOARD_BASE_URL wins; otherwise the same
+// MAILX_DASHBOARD_URL the CLI login uses. Unset means no links are sent.
 func dashboardBaseURL() string {
-	return os.Getenv("MAILX_DASHBOARD_BASE_URL")
+	if u := os.Getenv("MAILX_DASHBOARD_BASE_URL"); u != "" {
+		return u
+	}
+	return os.Getenv("MAILX_DASHBOARD_URL")
 }

@@ -195,7 +195,9 @@ go build -o mailx ./cmd/mailxcli
 
 ## Run the web app
 
-The web app lives in `web/` (Vite, React, TypeScript). For now it has sign in, sign up and the CLI approval page.
+The web app lives in `web/` (Vite, React, TypeScript): sign in and sign up, forgot password, email confirmation, the CLI approval page, a three-step setup (workspace, domain, test email) and the dashboard.
+
+New accounts must confirm their email before they can use a workspace, but only when the server can send that email (`MAILX_SYSTEM_TENANT_ID` and `MAILX_SYSTEM_FROM_ADDRESS` set). Links in those emails point at `MAILX_DASHBOARD_BASE_URL`, or `MAILX_DASHBOARD_URL` when that is unset.
 
 ```bash
 cd web

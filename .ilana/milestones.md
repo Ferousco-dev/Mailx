@@ -172,3 +172,6 @@ explicitly deferred to a later phase — v0.47 as a whole is NOT complete.
 - Verified live: local server + Vite + real `mailx` binary; signed up in the browser, approved, CLI printed "Signed in to Acme", then `whoami` and `balance` worked; config `-rw-------`.
 - Not built: `mailx keys` commands, dashboard pages, password reset and email verification pages, refresh token in an httpOnly cookie (RSK-057).
 - Follow-ups on the same branch: logout ends access tokens at once (DEC-262; API test fails when the session check is removed; checked live: 200, logout 204, then 401); `client/` renamed `web/`; GitHub sign-in with tab-bound state (DEC-263); 8-box code entry; copy humanized; logo left as a placeholder for the user's design.
+
+## Web auth flows, onboarding and dashboard — COMPLETE (DEC-265, DEC-266; unnumbered)
+- Forgot/reset password, email confirmation (required when the server can send it), dashboard session auth (`X-MailX-Org`), three-step onboarding, dashboard shell with usage card, emails, domains, API keys and billing pages. Tests: `dashboard_session_test.go` (owner/member/outsider/logout/no-header, unverified refused, no-mailer not gated), OAuth marks verified; each guard broken once to prove its test. Checked live in the browser against a local server.

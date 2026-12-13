@@ -24,14 +24,22 @@ type dashAPI struct {
 	svc *humanauth.Service
 }
 
-func newDashAPI(t *testing.T) dashAPI {
+// newDashAPI is a server that can send system email, so new accounts must
+// confirm their email (DEC-265). newDashAPIWith(t, false) has no mailer.
+func newDashAPI(t *testing.T) dashAPI { return newDashAPIWith(t, true) }
+
+func newDashAPIWith(t *testing.T, mailer bool) dashAPI {
 	t.Helper()
 	db := newTestDB(t)
 	store, err := storage.NewFileStore(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}
-	svc, err := humanauth.NewService(db, []byte("test-secret-at-least-32-bytes-long!!"))
+	var opts []humanauth.Option
+	if mailer {
+		opts = append(opts, humanauth.WithMailer(&captureMailer{}), humanauth.WithDashboardBaseURL("https://app.mailx.test"))
+	}
+	svc, err := humanauth.NewService(db, []byte("test-secret-at-least-32-bytes-long!!"), opts...)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -87,7 +95,23 @@ func newDashFixture(t *testing.T, d dashAPI) dashFixture {
 	if err != nil {
 		t.Fatal(err)
 	}
+	for _, h := range []humanauth.Session{owner, member, outsider} {
+		markVerified(t, d.db, h.Human.ID)
+	}
 	return dashFixture{owner: owner, member: member, outsider: outsider, orgID: org.ID}
+}
+
+// markVerified confirms a test human's email through the real token path.
+func markVerified(t *testing.T, db *database.DB, humanID string) {
+	t.Helper()
+	ctx := context.Background()
+	tok, err := db.CreateEmailVerificationToken(ctx, humanID, "verify-"+humanID, time.Now().Add(time.Hour))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := db.VerifyEmail(ctx, tok.ID, humanID, time.Now()); err != nil {
+		t.Fatal(err)
+	}
 }
 
 func decodeJSON(t *testing.T, rec *httptest.ResponseRecorder) map[string]any {

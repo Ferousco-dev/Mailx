@@ -21,6 +21,9 @@ import (
 type DashboardHandler struct {
 	DB  *database.DB
 	Now func() time.Time
+	// RequireVerifiedEmail gates owner actions on a confirmed email. Set
+	// only when the server can send the confirmation link (DEC-265).
+	RequireVerifiedEmail bool
 }
 
 const (
@@ -48,13 +51,17 @@ func (h *DashboardHandler) orgAccess(w http.ResponseWriter, r *http.Request, own
 		return "", "", false
 	}
 	if ownerOnly {
-		owner, err := h.DB.IsTenantOwner(r.Context(), tenantID, humanID)
+		role, verified, err := h.DB.DashboardAccess(r.Context(), tenantID, humanID)
 		if err != nil {
 			httpx.WriteError(w, r, httpx.NewError(httpx.ErrInternal, "internal_error", "failed to check organization ownership"))
 			return "", "", false
 		}
-		if !owner {
+		if role != "owner" {
 			httpx.WriteError(w, r, httpx.NewError(httpx.ErrForbidden, "not_org_owner", "only an organization owner can do this"))
+			return "", "", false
+		}
+		if !verified && h.RequireVerifiedEmail { // owner actions (keys, invites, settings) need a confirmed email (DEC-265)
+			httpx.WriteError(w, r, httpx.NewError(httpx.ErrForbidden, "email_not_verified", "confirm your email to continue"))
 			return "", "", false
 		}
 	}
@@ -114,10 +121,13 @@ type meResponse struct {
 	Email       string  `json:"email"`
 	AvatarURL   *string `json:"avatar_url"`
 	LastLoginAt *string `json:"last_login_at"`
-	// EmailVerifiedAt is null until verified; informational only (DEC-243).
-	EmailVerifiedAt *string       `json:"email_verified_at"`
-	CreatedAt       string        `json:"created_at"`
-	Organizations   []orgResource `json:"organizations"`
+	// EmailVerifiedAt is null until verified. When
+	// EmailVerificationRequired, the account cannot act on an
+	// organization until it is set (DEC-265).
+	EmailVerifiedAt           *string       `json:"email_verified_at"`
+	EmailVerificationRequired bool          `json:"email_verification_required"`
+	CreatedAt                 string        `json:"created_at"`
+	Organizations             []orgResource `json:"organizations"`
 }
 
 func (h *DashboardHandler) writeMe(w http.ResponseWriter, r *http.Request, humanID string) {
@@ -141,7 +151,7 @@ func (h *DashboardHandler) writeMe(w http.ResponseWriter, r *http.Request, human
 	}
 	httpx.WriteJSON(w, http.StatusOK, meResponse{
 		ID: hu.ID, Name: hu.Name, Email: hu.Email, AvatarURL: hu.AvatarURL,
-		LastLoginAt: rfc3339Ptr(hu.LastLoginAt), EmailVerifiedAt: rfc3339Ptr(hu.EmailVerifiedAt), CreatedAt: hu.CreatedAt.UTC().Format(time.RFC3339),
+		LastLoginAt: rfc3339Ptr(hu.LastLoginAt), EmailVerifiedAt: rfc3339Ptr(hu.EmailVerifiedAt), EmailVerificationRequired: h.RequireVerifiedEmail, CreatedAt: hu.CreatedAt.UTC().Format(time.RFC3339),
 		Organizations: orgs,
 	})
 }

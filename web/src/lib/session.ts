@@ -122,7 +122,7 @@ export async function logOut() {
 }
 
 /** An authenticated call; on an expired access token it refreshes once. */
-export async function authed<T>(path: string, opts: { method?: string; body?: unknown } = {}): Promise<T> {
+export async function authed<T>(path: string, opts: { method?: string; body?: unknown; org?: string } = {}): Promise<T> {
   if (!access && !(await restore())) throw new ApiError(401, "signed_out", "Please sign in again.");
   try {
     return await request<T>(path, { ...opts, token: access });
@@ -132,4 +132,21 @@ export async function authed<T>(path: string, opts: { method?: string; body?: un
     if (!(await restore())) throw e;
     return request<T>(path, { ...opts, token: access });
   }
+}
+
+// Password reset and email confirmation. None of these need a session.
+export function forgotPassword(email: string) {
+  return request("/v1/auth/forgot-password", { method: "POST", body: { email } });
+}
+
+export function resetPassword(token: string, password: string) {
+  return request("/v1/auth/reset-password", { method: "POST", body: { token, new_password: password, confirm_password: password } });
+}
+
+export function verifyEmail(token: string) {
+  return request("/v1/auth/verify-email", { method: "POST", body: { token } });
+}
+
+export function resendVerification(email: string) {
+  return request("/v1/auth/resend-verification", { method: "POST", body: { email } });
 }

@@ -25,6 +25,8 @@ type CLILoginHandler struct {
 	// DashboardURL is the web app's address; the approval page is /cli there.
 	DashboardURL string
 	Now          func() time.Time
+	// RequireVerifiedEmail: see DashboardHandler (DEC-265).
+	RequireVerifiedEmail bool
 }
 
 // CLIKeyScopes are what a key made by `mailx login` can do: everything a
@@ -193,13 +195,17 @@ func (h *CLILoginHandler) HandleApprove(w http.ResponseWriter, r *http.Request) 
 		httpx.WriteError(w, r, httpx.NewError(httpx.ErrNotFoundType, "organization_not_found", "organization not found"))
 		return
 	}
-	owner, err := h.DB.IsTenantOwner(r.Context(), req.TenantID, humanID)
+	role, verified, err := h.DB.DashboardAccess(r.Context(), req.TenantID, humanID)
 	if err != nil {
 		httpx.WriteError(w, r, httpx.NewError(httpx.ErrInternal, "internal_error", "failed to check organization ownership"))
 		return
 	}
-	if !owner {
+	if role != "owner" {
 		httpx.WriteError(w, r, httpx.NewError(httpx.ErrForbidden, "not_org_owner", "only an organization owner can sign in the CLI"))
+		return
+	}
+	if !verified && h.RequireVerifiedEmail { // the CLI gets an API key, so the email must be confirmed (DEC-265)
+		httpx.WriteError(w, r, httpx.NewError(httpx.ErrForbidden, "email_not_verified", "confirm your email to continue"))
 		return
 	}
 	err = h.DB.ApproveCLILogin(r.Context(), r.PathValue("code"), req.TenantID, humanID, h.now())

@@ -687,3 +687,39 @@ func (s *Service) AcceptOrgInvitation(ctx context.Context, rawToken, existingHum
 func normalizeEmailForCompare(email string) string {
 	return strings.ToLower(strings.TrimSpace(email))
 }
+
+// ErrEmailNotVerified refuses organization access until the human confirms
+// their email (DEC-265).
+var ErrEmailNotVerified = errors.New("humanauth: email not verified")
+
+// ErrNotMember means the human has no membership in the organization.
+var ErrNotMember = errors.New("humanauth: not a member of this organization")
+
+// RequiresEmailVerification reports whether accounts must confirm their
+// email before acting on an organization (DEC-265). It is true only when the
+// server can actually send the confirmation link: a self-hosted server with
+// no system mailer would otherwise lock every new account out.
+func (s *Service) RequiresEmailVerification() bool {
+	return s.mailer != nil && s.dashboardBaseURL != ""
+}
+
+// AuthenticateDashboard checks a browser session for use against the
+// organization's API (DEC-265): a live session, membership in tenantID and a
+// verified email when RequiresEmailVerification. It returns the member's role ("owner" or "member").
+func (s *Service) AuthenticateDashboard(ctx context.Context, token, tenantID string) (humanID, role string, err error) {
+	claims, err := s.VerifyAccessToken(ctx, token)
+	if err != nil {
+		return "", "", err
+	}
+	role, verified, err := s.db.DashboardAccess(ctx, tenantID, claims.HumanID)
+	if errors.Is(err, database.ErrNotFound) {
+		return "", "", ErrNotMember
+	}
+	if err != nil {
+		return "", "", fmt.Errorf("humanauth: dashboard access: %w", err)
+	}
+	if !verified && s.RequiresEmailVerification() {
+		return "", "", ErrEmailNotVerified
+	}
+	return claims.HumanID, role, nil
+}
