@@ -18,6 +18,28 @@ Solo developers and small SaaS teams sending email from their own app: sign-in c
 2. **A developer CLI.** `mailx login`, `mailx domains add`, `mailx keys create`, `mailx send`, `mailx logs --follow`. The browser is used once, to sign in.
 3. **A full-screen terminal app and agent access.** An MCP server so AI agents can send mail, check delivery and set up domains.
 
+## Roadmap
+
+Kept current with every change. Detail lives in `.ilana/milestones.md`.
+
+Done
+- Deliver and forget: content deleted once delivery ends.
+- Developer CLI stage 1: `mailx send`, `logs --follow`, `domains`, `balance`.
+- Free plan and pay as you go: 500 free emails a day, then $1 per 1,000 from a prepaid balance.
+- CLI stage 2: `mailx login` opens the browser; nobody copies a key.
+- Web app sign in, sign up, GitHub sign-in and the CLI approval page (`web/`). Logout ends the session at once.
+
+Now
+- The MailX logo (from the founder, made to animate).
+
+Next
+1. Auto top-up, replacing the old monthly renewal code.
+2. Dashboard pages in `web/`: domains, logs, balance, keys.
+3. `mailx keys` commands.
+4. New-account warm-up, so new senders can't burn shared IPs.
+5. Stress test (v0.49), then deploy.
+6. Full-screen terminal app and an MCP server for agents.
+
 ## Plans
 
 You pay for what you send, nothing more. Every account gets the same promise.

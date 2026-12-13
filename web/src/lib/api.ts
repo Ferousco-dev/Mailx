@@ -1,0 +1,40 @@
+// Thin JSON client for the MailX API. Errors become ApiError with the
+// server's code and message (the server already writes them for people).
+
+export class ApiError extends Error {
+  constructor(public status: number, public code: string, message: string) {
+    super(message);
+  }
+}
+
+type Options = { method?: string; body?: unknown; token?: string | null; noReferrer?: boolean };
+
+export async function request<T>(path: string, { method = "GET", body, token, noReferrer }: Options = {}): Promise<T> {
+  const headers: Record<string, string> = { Accept: "application/json" };
+  if (body !== undefined) headers["Content-Type"] = "application/json";
+  if (token) headers.Authorization = `Bearer ${token}`;
+  let res: Response;
+  try {
+    res = await fetch(path, { method, headers, body: body === undefined ? undefined : JSON.stringify(body), credentials: "same-origin", referrerPolicy: noReferrer ? "no-referrer" : undefined });
+  } catch {
+    throw new ApiError(0, "network", "Could not reach MailX. Check your connection and try again.");
+  }
+  const text = await res.text();
+  let data: unknown = null;
+  try {
+    data = text ? JSON.parse(text) : null;
+  } catch {
+    data = null;
+  }
+  if (!res.ok) {
+    const err = (data as { error?: { code?: string; message?: string } } | null)?.error;
+    throw new ApiError(res.status, err?.code ?? "error", friendly(res.status, err?.message));
+  }
+  return data as T;
+}
+
+function friendly(status: number, message?: string): string {
+  if (status === 429) return "Too many tries. Wait a minute, then try again.";
+  if (status >= 500 || !message) return "Something went wrong on our side. Try again in a moment.";
+  return message.charAt(0).toUpperCase() + message.slice(1) + (message.endsWith(".") ? "" : ".");
+}

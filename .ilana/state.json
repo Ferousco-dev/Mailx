@@ -17,8 +17,8 @@
     "TC": 0,
     "DEF": 33,
     "CR": 25,
-    "RSK": 56,
-    "DEC": 259,
+    "RSK": 58,
+    "DEC": 263,
     "MET": 72,
     "ETH": 1
   },
@@ -34,11 +34,11 @@
     "G8": 1
   },
   "mailx": {
-    "last_completed_milestone": "Pay as you go (DEC-259)",
-    "ilana_current_through": "Developer CLI stage 1",
-    "current_milestone": "Developer CLI stage 2 (browser login, keys)",
-    "current_milestone_status": "Stage 1 complete (DEC-257): cmd/mailxcli built as mailx with login, send, logs --follow, domains. Stage 2 not started.",
-    "next_milestone": "Auto top-up (replaces monthly renewal code, RSK-056); then CLI stage 2 (browser login, keys); new-account warm-up; v0.49 stress test; deploy.",
+    "last_completed_milestone": "Developer CLI stage 2: browser login and web sign-in (DEC-260, DEC-261)",
+    "ilana_current_through": "Developer CLI stage 2",
+    "current_milestone": "Web app dashboard",
+    "current_milestone_status": "Sign in, sign up and CLI approval pages built in web/; dashboard not started.",
+    "next_milestone": "Auto top-up (RSK-056); user logo in web/; dashboard pages in web/; mailx keys commands; new-account warm-up; v0.49 stress test; deploy.",
     "broadcast_controls": {
       "status": "implemented in PR #30; pending review",
       "decision": "DEC-250",

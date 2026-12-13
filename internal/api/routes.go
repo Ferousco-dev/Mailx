@@ -60,7 +60,9 @@ type routeServices struct {
 	track     *tracker.TrackHandler        // nil disables /track routes
 	humanAuth *humanauth.Service           // nil disables /v1/auth/* and /v1/orgs
 	billing   *subscriptions.BillingConfig // nil disables /v1/billing/*
-	log       *slog.Logger
+	// dashboardURL is the web app's address, for the CLI login link.
+	dashboardURL string
+	log          *slog.Logger
 }
 
 // newMux registers every /v1 route plus health checks. Handlers stay
@@ -258,6 +260,16 @@ func newMux(h *emails.EmailHandler, authSvc authService, readiness func() error,
 			mux.Handle("GET /v1/orgs/{id}/api-keys", orgsAuthenticated(http.HandlerFunc(kh.HandleList)))
 			mux.Handle("POST /v1/orgs/{id}/api-keys/{keyId}/rotate", orgsAuthenticated(httpx.Chain(http.HandlerFunc(kh.HandleRotate), accounts.APIKeyMintLimitMiddleware(abuse))))
 			mux.Handle("DELETE /v1/orgs/{id}/api-keys/{keyId}", orgsAuthenticated(http.HandlerFunc(kh.HandleRevoke)))
+
+			// Browser login for the CLI (DEC-260). Start and poll are
+			// public (the CLI has no credential yet) and IP rate limited;
+			// viewing and answering a code needs a signed-in person.
+			ch := &accounts.CLILoginHandler{DB: h.DB, Keys: km, DashboardURL: extras[0].dashboardURL}
+			mux.Handle("POST /v1/cli/login", httpx.Chain(http.HandlerFunc(ch.HandleStart), limits.AuthIPLimitMiddleware(abuse)))
+			mux.Handle("POST /v1/cli/login/token", httpx.Chain(http.HandlerFunc(ch.HandleToken), limits.AuthIPLimitMiddleware(abuse)))
+			mux.Handle("GET /v1/cli/login/{code}", orgsAuthenticated(http.HandlerFunc(ch.HandleGet)))
+			mux.Handle("POST /v1/cli/login/{code}/approve", orgsAuthenticated(http.HandlerFunc(ch.HandleApprove)))
+			mux.Handle("POST /v1/cli/login/{code}/deny", orgsAuthenticated(http.HandlerFunc(ch.HandleDeny)))
 		}
 	}
 	if len(extras) > 0 && extras[0].billing != nil {

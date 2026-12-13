@@ -204,6 +204,20 @@ func (db *DB) GetRefreshTokenByHash(ctx context.Context, tokenHash string) (Refr
 	return t, nil
 }
 
+// RefreshSessionActive reports whether refresh-token row id belongs to
+// humanID and is neither revoked nor expired: the per-request check that
+// lets logout end access tokens at once (DEC-262). One primary-key read.
+func (db *DB) RefreshSessionActive(ctx context.Context, id, humanID string, now time.Time) (bool, error) {
+	var ok bool
+	err := db.pool.QueryRow(ctx, `
+		SELECT EXISTS (SELECT 1 FROM refresh_tokens
+		WHERE id = $1 AND human_id = $2 AND revoked_at IS NULL AND expires_at > $3)`, id, humanID, now).Scan(&ok)
+	if err != nil {
+		return false, normalizeErr(err)
+	}
+	return ok, nil
+}
+
 // RevokeRefreshToken marks one refresh token row revoked, but ONLY if it
 // was not already revoked - the boolean return is load-bearing, not
 // informational: two concurrent Refresh calls for the same token both

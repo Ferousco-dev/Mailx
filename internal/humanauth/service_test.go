@@ -298,12 +298,17 @@ func TestAccessTokenRoundTripsAndRejectsTamperedOrExpired(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	got, err := svc.VerifyAccessToken(tok)
+	got, err := verifyJWT(secret, tok)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if got.HumanID != "human-1" {
 		t.Fatalf("unexpected claims: %+v", got)
+	}
+	// A valid signature without a session ID (pre DEC-262) is refused
+	// before any database lookup.
+	if _, err := svc.VerifyAccessToken(context.Background(), tok); err == nil {
+		t.Fatal("expected a token without a session to be rejected")
 	}
 
 	tamperedBytes := []byte(tok)
@@ -315,7 +320,7 @@ func TestAccessTokenRoundTripsAndRejectsTamperedOrExpired(t *testing.T) {
 		tamperedBytes[tamperIndex] = 'A'
 	}
 	tampered := string(tamperedBytes)
-	if _, err := svc.VerifyAccessToken(tampered); err == nil {
+	if _, err := svc.VerifyAccessToken(context.Background(), tampered); err == nil {
 		t.Fatal("expected tampered token to be rejected")
 	}
 
@@ -324,7 +329,7 @@ func TestAccessTokenRoundTripsAndRejectsTamperedOrExpired(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := svc.VerifyAccessToken(expiredTok); err == nil {
+	if _, err := svc.VerifyAccessToken(context.Background(), expiredTok); err == nil {
 		t.Fatal("expected expired token to be rejected")
 	}
 }

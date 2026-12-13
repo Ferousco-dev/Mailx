@@ -392,3 +392,7 @@ User set a new product direction (trust-first, developer-first, CLI-first; `docs
 
 ## 2026-12-13 pay as you go (DEC-259)
 - User chose Twilio-style prepaid pricing over the $20 plan. Built balance, per-recipient charging past 500 free a day, top-ups, usage endpoint and `mailx balance` on the same branch. Auto top-up deferred to the next PR. Recorded RSK-055, RSK-056.
+
+## 2026-12-13 CLI browser login and web sign-in (DEC-260, DEC-261)
+- User asked for auth pages in Lumo's style with black buttons, and for `mailx login` to open the browser instead of asking for a key. Built the device flow, `web/` and the approval page on `feat/cli-browser-login` (stacked on the pay-as-you-go branch). Recorded RSK-057, RSK-058. Packages installed from the local npm cache only (no download).
+- Same day, user follow-ups: logout must kill tokens at once (DEC-262), rename to `web/`, GitHub as the OAuth provider (DEC-263), 8 code boxes in two groups of 4, no form animation (the animation wish is for the logo), logo to come from the user. Added a readable roadmap to `docs/vision.md`.

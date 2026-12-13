@@ -1,8 +1,8 @@
 // Command mailxcli is the MailX developer CLI, installed as `mailx`.
 //
 // Stage 1 (DEC-257): API-key login, send, the email and event log, and
-// domain setup. Browser login, key management and the full-screen app come
-// in later stages.
+// domain setup. Stage 2 (DEC-260): browser login. Key management and the
+// full-screen app come later.
 package main
 
 import (
@@ -13,6 +13,7 @@ import (
 	"os"
 	"os/signal"
 	"syscall"
+	"time"
 
 	"github.com/Ferousco-dev/mailx/internal/buildinfo"
 )
@@ -25,12 +26,16 @@ type app struct {
 	stderr io.Writer
 	// readSecret reads a line without echoing it when stdin is a terminal.
 	readSecret func(ctx context.Context, prompt string) (string, error)
+	// openBrowser shows a web page; wait sleeps unless ctx ends first.
+	openBrowser func(url string) error
+	wait        func(ctx context.Context, d time.Duration) error
 }
 
 const usage = `MailX: deliver your email, then forget it.
 
 Usage:
-  mailx login [--api-url URL]     Save an API key on this computer
+  mailx login                     Sign in with your browser
+  mailx login --with-key          Paste an API key instead (no browser)
   mailx logout                    Remove the saved key
   mailx whoami                    Show where you are signed in
   mailx balance                   Your balance and today's free emails
@@ -50,6 +55,8 @@ func main() {
 	a.readSecret = func(ctx context.Context, prompt string) (string, error) {
 		return readSecretTerminal(ctx, prompt, os.Stdin, os.Stderr)
 	}
+	a.openBrowser = openBrowser
+	a.wait = sleepCtx
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	code := a.run(ctx, os.Args[1:])
 	stop()

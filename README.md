@@ -175,12 +175,12 @@ Each email's To, Cc and Bcc recipients must share one destination domain. Use se
 
 ## Use the CLI
 
-The `mailx` command line tool covers the everyday work: sign in once, add a domain, send, and watch results. It is stage 1 of the [developer CLI](./docs/vision.md); signing in through the browser and managing keys come next.
+The `mailx` command line tool covers the everyday work: sign in once, add a domain, send, and watch results. It is stages 1 and 2 of the [developer CLI](./docs/vision.md); managing keys and the full-screen app come next.
 
 ```bash
 go build -o mailx ./cmd/mailxcli
 
-./mailx login                        # paste an API key; saved readable only by you
+./mailx login                        # opens your browser; approve, and you're signed in
 ./mailx domains add example.com      # prints the DNS records to publish
 ./mailx domains verify example.com
 ./mailx send --from hello@example.com --to you@example.net --subject "Hi" --text "It works"
@@ -189,7 +189,20 @@ go build -o mailx ./cmd/mailxcli
 ./mailx balance                      # your balance and today's free emails
 ```
 
-`mailx login --api-url URL` points the tool at your server (default `http://localhost:8080`). `MAILX_API_KEY` and `MAILX_API_URL` override the saved values, which suits CI. There is no separate delivery receipt: the email and event log is the record that a message went out.
+`mailx login` shows a short code, opens the sign-in page and waits. Check the code matches, approve, and the CLI saves its own key (readable only by you). You never copy a key. On a machine with no browser, `--no-browser` prints the link to open elsewhere, and `--with-key` lets you paste a key instead. Only workspace owners can approve.
+
+`mailx login --api-url URL` points the tool at your server (default `http://localhost:8080`). The server sends people to the web app at `MAILX_DASHBOARD_URL` (default `http://localhost:5173`). `MAILX_API_KEY` and `MAILX_API_URL` override the saved values, which suits CI. There is no separate delivery receipt: the email and event log is the record that a message went out.
+
+## Run the web app
+
+The web app lives in `web/` (Vite, React, TypeScript). For now it has sign in, sign up and the CLI approval page.
+
+```bash
+cd web
+npm install
+npm run dev        # http://localhost:5173, calls the API on :8080 through the dev proxy
+npm run build      # type-checks and writes static files to web/dist
+```
 
 ## Architecture
 

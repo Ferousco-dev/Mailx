@@ -391,7 +391,7 @@ func (h *HumanAuthHandler) HandleAcceptInvite(w http.ResponseWriter, r *http.Req
 	}
 	var existingHumanID string
 	if token, ok := extractBearerHumanToken(r); ok {
-		claims, err := h.Svc.VerifyAccessToken(token)
+		claims, err := h.Svc.VerifyAccessToken(r.Context(), token)
 		if err != nil {
 			httpx.WriteError(w, r, httpx.NewError(httpx.ErrAuthentication, "invalid_access_token", "access token is invalid or expired"))
 			return
@@ -446,7 +446,7 @@ func HumanAuthMiddleware(svc *humanauth.Service) func(http.Handler) http.Handler
 				httpx.WriteError(w, r, httpx.NewError(httpx.ErrAuthentication, "invalid_access_token", "missing or malformed Authorization header"))
 				return
 			}
-			claims, err := svc.VerifyAccessToken(token)
+			claims, err := svc.VerifyAccessToken(r.Context(), token)
 			if err != nil {
 				httpx.WriteError(w, r, httpx.NewError(httpx.ErrAuthentication, "invalid_access_token", "access token is invalid or expired"))
 				return

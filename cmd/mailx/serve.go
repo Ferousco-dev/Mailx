@@ -154,11 +154,12 @@ func runFull() error {
 		Addr: httpAddr(), DB: db, Store: store, Auth: authSvc,
 		Webhooks: webhookRuntime.service, DKIM: dkimSvc, SPF: spfSvc, DMARC: dmarcSvc, BIMI: bimiSvc, MessageIDDomain: ident.Name(), Abuse: abuse.APIControls(o.Obs),
 		TrackingSecret: trackingSecret(), TrackingBaseURL: os.Getenv("MAILX_TRACKING_BASE_URL"),
-		Feedback:  fbCfg,
-		HumanAuth: humanAuthSvc,
-		Billing:   billingCfg,
-		Ready:     ready.Check,
-		Logger:    o.Log, Metrics: o.Metrics,
+		Feedback:     fbCfg,
+		HumanAuth:    humanAuthSvc,
+		DashboardURL: dashboardURL(),
+		Billing:      billingCfg,
+		Ready:        ready.Check,
+		Logger:       o.Log, Metrics: o.Metrics,
 	})
 	if err != nil {
 		return err
@@ -594,6 +595,15 @@ func httpAddr() string {
 		return a
 	}
 	return ":8080"
+}
+
+// dashboardURL is the web app's address, where `mailx login` sends people
+// to approve (MAILX_DASHBOARD_URL). The default is the Vite dev server.
+func dashboardURL() string {
+	if u := os.Getenv("MAILX_DASHBOARD_URL"); u != "" {
+		return u
+	}
+	return "http://localhost:5173"
 }
 
 func envInt(key string, def int) int {

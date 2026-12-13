@@ -30,6 +30,254 @@
     }
   ],
   "paths": {
+    "/cli/login": {
+      "post": {
+        "summary": "Start a browser login for the CLI",
+        "description": "Public, IP rate limited. The OAuth device flow (RFC 8628). Returns a secret device_code for the CLI to poll with and a short user_code the person checks in the browser at verification_url. Codes last expires_in seconds (600).",
+        "security": [],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "client_name": {
+                    "type": "string",
+                    "maxLength": 64,
+                    "description": "The computer's name, shown on the approval page."
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Started",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "device_code": {
+                      "type": "string"
+                    },
+                    "user_code": {
+                      "type": "string",
+                      "example": "BCDF-GHJK"
+                    },
+                    "verification_url": {
+                      "type": "string"
+                    },
+                    "expires_in": {
+                      "type": "integer"
+                    },
+                    "interval": {
+                      "type": "integer"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Error"
+          }
+        }
+      }
+    },
+    "/cli/login/token": {
+      "post": {
+        "summary": "Collect the CLI's API key once approved",
+        "description": "Public, IP rate limited. Poll no faster than interval. While waiting answers 400 authorization_pending (or slow_down when polled too fast). Ends with 400 access_denied or expired_token, or 200 with a newly made API key for the approved organization, returned exactly once. Never cached.",
+        "security": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "device_code"
+                ],
+                "properties": {
+                  "device_code": {
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Approved",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "api_key": {
+                      "type": "string"
+                    },
+                    "tenant_id": {
+                      "type": "string"
+                    },
+                    "tenant_name": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Error"
+          },
+          "429": {
+            "description": "Error"
+          }
+        }
+      }
+    },
+    "/cli/login/{code}": {
+      "get": {
+        "summary": "Show a pending CLI login",
+        "description": "Signed-in person (JWT). Unknown, used and expired codes all answer 404 login_not_found.",
+        "security": [
+          {
+            "HumanAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "code",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "The user code, as XXXX-XXXX (case, dashes and spaces ignored)."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Pending",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "user_code": {
+                      "type": "string"
+                    },
+                    "client_name": {
+                      "type": "string"
+                    },
+                    "expires_at": {
+                      "type": "string",
+                      "format": "date-time"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Error"
+          },
+          "404": {
+            "description": "Error"
+          }
+        }
+      }
+    },
+    "/cli/login/{code}/approve": {
+      "post": {
+        "summary": "Approve a CLI login for an organization",
+        "description": "Signed-in person (JWT) who owns the organization: approving mints an API key, which only owners may do. Non-members get 404, members who are not owners 403 not_org_owner.",
+        "security": [
+          {
+            "HumanAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "code",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "The user code, as XXXX-XXXX (case, dashes and spaces ignored)."
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "tenant_id"
+                ],
+                "properties": {
+                  "tenant_id": {
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Approved"
+          },
+          "401": {
+            "description": "Error"
+          },
+          "403": {
+            "description": "Error"
+          },
+          "404": {
+            "description": "Error"
+          }
+        }
+      }
+    },
+    "/cli/login/{code}/deny": {
+      "post": {
+        "summary": "Deny a CLI login",
+        "security": [
+          {
+            "HumanAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "code",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "The user code, as XXXX-XXXX (case, dashes and spaces ignored)."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Denied"
+          },
+          "401": {
+            "description": "Error"
+          },
+          "404": {
+            "description": "Error"
+          }
+        }
+      }
+    },
     "/auth/signup": {
       "post": {
         "summary": "Create a human account",

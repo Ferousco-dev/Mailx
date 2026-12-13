@@ -159,35 +159,36 @@ func hashRawToken(raw string) string {
 	return hex.EncodeToString(sum[:])
 }
 
-func (s *Service) issueAccessToken(h database.Human) (string, error) {
+func (s *Service) issueAccessToken(h database.Human, sessionID string) (string, error) {
 	now := s.now()
 	claims := Claims{
-		HumanID: h.ID,
-		Role:    h.Role,
-		IatUnix: now.Unix(),
-		ExpUnix: now.Add(AccessTokenTTL).Unix(),
+		HumanID:   h.ID,
+		SessionID: sessionID,
+		Role:      h.Role,
+		IatUnix:   now.Unix(),
+		ExpUnix:   now.Add(AccessTokenTTL).Unix(),
 	}
 	return signJWT(s.jwtSecret, claims)
 }
 
-func (s *Service) issueRefreshToken(ctx context.Context, humanID string) (string, error) {
-	raw, err := generateRawToken()
+func (s *Service) issueRefreshToken(ctx context.Context, humanID string) (raw, id string, err error) {
+	raw, err = generateRawToken()
 	if err != nil {
-		return "", err
+		return "", "", err
 	}
-	_, err = s.db.CreateRefreshToken(ctx, humanID, hashRawToken(raw), s.now().Add(RefreshTokenTTL))
+	rec, err := s.db.CreateRefreshToken(ctx, humanID, hashRawToken(raw), s.now().Add(RefreshTokenTTL))
 	if err != nil {
-		return "", fmt.Errorf("humanauth: create refresh token: %w", err)
+		return "", "", fmt.Errorf("humanauth: create refresh token: %w", err)
 	}
-	return raw, nil
+	return raw, rec.ID, nil
 }
 
 func (s *Service) mintSession(ctx context.Context, h database.Human) (Session, error) {
-	access, err := s.issueAccessToken(h)
+	refresh, sid, err := s.issueRefreshToken(ctx, h.ID)
 	if err != nil {
 		return Session{}, err
 	}
-	refresh, err := s.issueRefreshToken(ctx, h.ID)
+	access, err := s.issueAccessToken(h, sid)
 	if err != nil {
 		return Session{}, err
 	}
@@ -277,18 +278,18 @@ func (s *Service) completeLogin(ctx context.Context, h database.Human) (Session,
 	// TouchLoginAndCreateRefreshToken's doc) - a plain mintSession call
 	// would let a refresh-token-insert failure leave the login recorded
 	// as successful for an attempt that returned no session.
-	access, err := s.issueAccessToken(h)
-	if err != nil {
-		return Session{}, err
-	}
 	raw, err := generateRawToken()
 	if err != nil {
 		return Session{}, err
 	}
 	loginAt := s.now()
-	_, actualLastLoginAt, err := s.db.TouchLoginAndCreateRefreshToken(ctx, h.ID, loginAt, hashRawToken(raw), loginAt.Add(RefreshTokenTTL))
+	rec, actualLastLoginAt, err := s.db.TouchLoginAndCreateRefreshToken(ctx, h.ID, loginAt, hashRawToken(raw), loginAt.Add(RefreshTokenTTL))
 	if err != nil {
 		return Session{}, fmt.Errorf("humanauth: record login: %w", err)
+	}
+	access, err := s.issueAccessToken(h, rec.ID)
+	if err != nil {
+		return Session{}, err
 	}
 	// Use what the database actually stored, not loginAt: a concurrent
 	// login that reached the database first can win the monotonic guard,
@@ -328,10 +329,6 @@ func (s *Service) Refresh(ctx context.Context, rawRefreshToken string) (Session,
 		return Session{}, fmt.Errorf("humanauth: get human: %w", err)
 	}
 
-	access, err := s.issueAccessToken(h)
-	if err != nil {
-		return Session{}, err
-	}
 	raw, err := generateRawToken()
 	if err != nil {
 		return Session{}, err
@@ -340,7 +337,8 @@ func (s *Service) Refresh(ctx context.Context, rawRefreshToken string) (Session,
 	// so a concurrent ResetPassword's "revoke every active token" can never land in the
 	// gap between them and miss the replacement - see that method's doc for why the two
 	// statements being independent was itself the bug (Greptile P1, PR #22).
-	if _, err := s.db.RotateRefreshToken(ctx, rec.ID, h.ID, hashRawToken(raw), now, now.Add(RefreshTokenTTL)); err != nil {
+	next, err := s.db.RotateRefreshToken(ctx, rec.ID, h.ID, hashRawToken(raw), now, now.Add(RefreshTokenTTL))
+	if err != nil {
 		if errors.Is(err, database.ErrRefreshTokenRotationLost) {
 			// Lost a concurrent rotation race (another Refresh, a Logout, or
 			// a password reset already revoked this exact token). Do NOT
@@ -350,6 +348,12 @@ func (s *Service) Refresh(ctx context.Context, rawRefreshToken string) (Session,
 			return Session{}, ErrRefreshTokenInvalid
 		}
 		return Session{}, fmt.Errorf("humanauth: rotate refresh token: %w", err)
+	}
+	// The access token belongs to the NEW row, so the access token issued
+	// with the old one stops working now that the old row is revoked.
+	access, err := s.issueAccessToken(h, next.ID)
+	if err != nil {
+		return Session{}, err
 	}
 	return Session{Human: h, AccessToken: access, RefreshToken: raw}, nil
 }
@@ -452,10 +456,21 @@ func (s *Service) ResetPassword(ctx context.Context, rawToken, newPassword strin
 }
 
 // VerifyAccessToken validates a JWT access token and returns its claims,
-// for use as HTTP middleware.
-func (s *Service) VerifyAccessToken(token string) (Claims, error) {
+// for use as HTTP middleware. Beyond the signature and expiry it checks
+// that the token's session (its refresh-token row) is still active, so
+// logout, a password reset or a detected refresh-token reuse ends every
+// access token of that session at once (DEC-262). Tokens without a
+// session ID (issued before DEC-262) are refused.
+func (s *Service) VerifyAccessToken(ctx context.Context, token string) (Claims, error) {
 	claims, err := verifyJWT(s.jwtSecret, token)
+	if err != nil || claims.SessionID == "" {
+		return Claims{}, ErrInvalidToken
+	}
+	active, err := s.db.RefreshSessionActive(ctx, claims.SessionID, claims.HumanID, s.now())
 	if err != nil {
+		return Claims{}, fmt.Errorf("humanauth: check session: %w", err)
+	}
+	if !active {
 		return Claims{}, ErrInvalidToken
 	}
 	return claims, nil

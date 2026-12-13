@@ -1,0 +1,17 @@
+.btn {
+  display: inline-flex; align-items: center; justify-content: center; gap: 8px;
+  height: 40px; padding: 0 18px; border-radius: var(--pill);
+  font-size: 15px; font-weight: 700; border: 0; white-space: nowrap;
+  transition: background .2s, transform .2s var(--ease), box-shadow .2s;
+}
+.btn:active { transform: scale(.98); }
+.btn-primary {
+  background: var(--brand); color: #fff;
+  box-shadow: 0 1px 0 rgba(255, 255, 255, .14) inset, 0 8px 20px -10px rgba(0, 0, 0, .55);
+}
+.btn-primary:hover { background: var(--brand-hover); }
+.btn-ghost { background: #fff; color: var(--ink); box-shadow: 0 0 0 1px var(--line) inset; }
+.btn-ghost:hover { background: var(--field); }
+.btn:disabled { opacity: .4; cursor: default; transform: none; box-shadow: none; }
+.btn-primary:disabled:hover { background: var(--brand); }
+.btn-ghost:disabled:hover { background: #fff; }

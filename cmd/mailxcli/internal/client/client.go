@@ -80,7 +80,9 @@ func (c *Client) do(ctx context.Context, method, path string, q url.Values, body
 	if err != nil {
 		return err
 	}
-	req.Header.Set("Authorization", "Bearer "+c.Key)
+	if c.Key != "" {
+		req.Header.Set("Authorization", "Bearer "+c.Key)
+	}
 	req.Header.Set("Accept", "application/json")
 	if c.UserAgent != "" {
 		req.Header.Set("User-Agent", c.UserAgent)
@@ -271,4 +273,44 @@ func (c *Client) VerifyDomain(ctx context.Context, id string) (Domain, error) {
 	var d Domain
 	err := c.do(ctx, http.MethodPost, "/v1/domains/"+url.PathEscape(id)+"/verify", nil, nil, nil, &d)
 	return d, err
+}
+
+// LoginStart is a browser login the server has opened for this computer.
+type LoginStart struct {
+	DeviceCode      string `json:"device_code"`
+	UserCode        string `json:"user_code"`
+	VerificationURL string `json:"verification_url"`
+	ExpiresIn       int    `json:"expires_in"`
+	Interval        int    `json:"interval"`
+}
+
+// LoginResult is what the CLI collects once the person approves.
+type LoginResult struct {
+	APIKey     string `json:"api_key"`
+	TenantID   string `json:"tenant_id"`
+	TenantName string `json:"tenant_name"`
+}
+
+// StartLogin opens a browser login. It needs no key.
+func (c *Client) StartLogin(ctx context.Context, clientName string) (LoginStart, error) {
+	var out LoginStart
+	err := c.do(ctx, http.MethodPost, "/v1/cli/login", nil, map[string]string{"client_name": clientName}, nil, &out)
+	return out, err
+}
+
+// PollLogin asks whether the login was approved. While it waits the error
+// is an *APIError with Code authorization_pending or slow_down.
+func (c *Client) PollLogin(ctx context.Context, deviceCode string) (LoginResult, error) {
+	var out LoginResult
+	err := c.do(ctx, http.MethodPost, "/v1/cli/login/token", nil, map[string]string{"device_code": deviceCode}, nil, &out)
+	return out, err
+}
+
+// ErrorCode is the API error code in err, or "".
+func ErrorCode(err error) string {
+	var ae *APIError
+	if errors.As(err, &ae) {
+		return ae.Code
+	}
+	return ""
 }

@@ -1,0 +1,52 @@
+/* MailX colours. Black is the brand colour; the layout follows Lumo's auth pages. */
+:root {
+  --ink: #0b0b0c;
+  --ink-soft: #3a3a3f;
+  --ink-mute: #6b6b73;
+  --line: rgba(11, 11, 12, .09);
+  --field: #f4f4f5;
+  --field-hover: #ececee;
+  --paper: #ffffff;
+  --brand: #0b0b0c;
+  --brand-hover: #2a2a2e;
+  --danger: #b42318;
+  --danger-soft: #fdecec;
+  --ok: #0f6b3e;
+  --ok-soft: #e9f9f0;
+
+  /* keyboard focus only; never browser blue */
+  --focus-ring: inset 0 0 0 1.5px rgba(11, 11, 12, .7);
+  --focus-outline: 2px solid rgba(11, 11, 12, .55);
+
+  --font: "Satoshi", ui-sans-serif, system-ui, -apple-system, sans-serif;
+  --font-mono: ui-monospace, "SF Mono", Menlo, monospace;
+  --pill: 999px;
+  --ease: cubic-bezier(.2, .7, .2, 1);
+}
+
+*, *::before, *::after { box-sizing: border-box; }
+html { -webkit-text-size-adjust: 100%; }
+body {
+  margin: 0; font-family: var(--font); font-size: 16px; color: var(--ink);
+  background: var(--paper); -webkit-font-smoothing: antialiased;
+}
+::selection { background: rgba(11, 11, 12, .14); color: inherit; }
+a { color: inherit; text-decoration: none; -webkit-tap-highlight-color: transparent; }
+button { font: inherit; color: inherit; cursor: pointer; -webkit-tap-highlight-color: transparent; }
+input { accent-color: var(--brand); -webkit-tap-highlight-color: transparent; }
+:focus:not(:focus-visible) { outline: none; }
+:focus-visible { outline: var(--focus-outline); outline-offset: 3px; }
+code { font-family: var(--font-mono); }
+.icon { flex: none; display: inline-block; vertical-align: middle; }
+.sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+.skip {
+  position: absolute; left: 12px; top: -60px; z-index: 100;
+  background: var(--ink); color: #fff; padding: 10px 14px; border-radius: var(--pill);
+  font-weight: 700; font-size: 14px; transition: top .2s;
+}
+.skip:focus { top: 12px; }
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { transition-duration: 0s !important; animation-duration: 0s !important; }
+  .btn:active { transform: none; }
+}
