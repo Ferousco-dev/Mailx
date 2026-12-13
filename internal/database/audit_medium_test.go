@@ -6,6 +6,8 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/Ferousco-dev/mailx/internal/feedback"
 )
 
 // TestAttemptMFAChallengeSerializesConcurrentChecks proves M4 deterministically:
@@ -81,5 +83,80 @@ func TestAttemptMFAChallengeSerializesConcurrentChecks(t *testing.T) {
 	}
 	if c.FailedAttempts != 1 {
 		t.Fatalf("failed_attempts = %d, want 1", c.FailedAttempts)
+	}
+}
+
+// TestProcessFeedbackHardBounceAfterNonQualifyingBounceStillSuppresses proves M11.
+func TestProcessFeedbackHardBounceAfterNonQualifyingBounceStillSuppresses(t *testing.T) {
+	db := newTestDB(t)
+	ctx := context.Background()
+	tenant, err := db.CreateTenant(ctx, "m11-feedback")
+	if err != nil {
+		t.Fatal(err)
+	}
+	msgID, err := newID()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.InsertMessage(ctx, NewMessage{
+		ID: msgID, TenantID: tenant.ID, MailFrom: "<from@example.com>", MessageIDHeader: "<m11@example.com>",
+		Recipients: []RecipientInput{{Address: "<user@dest.example>"}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().UTC()
+	// 1) Non-qualifying 5.7.1 permanent bounce transitions feedback_status to 'bounced' without suppressing.
+	if _, err := db.ProcessFeedback(ctx, msgID, feedback.Feedback{
+		Kind: feedback.KindBouncePermanent, Source: feedback.SourceDSN, FinalRecipient: "user@dest.example",
+		EnhancedStatus: "5.7.1", ReceivedAt: now, RawSHA256: [32]byte{1},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	sup, err := db.SuppressedForTenant(ctx, tenant.ID, []string{"user@dest.example"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if sup["user@dest.example"] {
+		t.Fatal("5.7.1 policy bounce must not suppress recipient")
+	}
+
+	// 2) Subsequent 5.1.1 hard bounce for the same recipient MUST still suppress.
+	if _, err := db.ProcessFeedback(ctx, msgID, feedback.Feedback{
+		Kind: feedback.KindBouncePermanent, Source: feedback.SourceDSN, FinalRecipient: "user@dest.example",
+		EnhancedStatus: "5.1.1", ReceivedAt: now.Add(time.Second), RawSHA256: [32]byte{2},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	sup, err = db.SuppressedForTenant(ctx, tenant.ID, []string{"user@dest.example"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !sup["user@dest.example"] {
+		t.Fatal("5.1.1 hard bounce after prior 5.7.1 bounce skipped suppression (Audit M11)")
+	}
+}
+
+// TestPurgeFKIndexesExistAndRollbackCleanly proves M14.
+func TestPurgeFKIndexesExistAndRollbackCleanly(t *testing.T) {
+	db := newTestDB(t)
+	ctx := context.Background()
+	for _, idx := range []string{
+		"idx_webhook_deliveries_tenant_event",
+		"idx_suppressions_message_id",
+		"idx_feedback_recipient_id",
+	} {
+		var exists bool
+		if err := db.pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM pg_indexes WHERE indexname = $1)`, idx).Scan(&exists); err != nil {
+			t.Fatal(err)
+		}
+		if !exists {
+			t.Fatalf("missing purge FK index %s", idx)
+		}
+	}
+	if err := db.MigrateDownOne(ctx); err != nil {
+		t.Fatalf("MigrateDownOne(000042): %v", err)
+	}
+	if err := db.Migrate(ctx); err != nil {
+		t.Fatalf("re-Migrate(000042): %v", err)
 	}
 }

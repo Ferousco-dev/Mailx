@@ -119,10 +119,10 @@ func (db *DB) ProcessFeedback(ctx context.Context, messageID string, f feedback.
 	if err != nil && !errors.Is(normalizeErr(err), ErrNotFound) {
 		return false, fmt.Errorf("database: update recipient feedback: %w", normalizeErr(err))
 	}
-	if !transitioned {
-		return true, tx.Commit(ctx) // already at this feedback state; no suppression/event re-fire
-	}
 
+	// Evaluate suppression independently of feedback_status transition: a
+	// qualifying 5.1.1/5.1.6 hard bounce arriving after a prior non-qualifying
+	// permanent bounce (e.g. 5.7.1) must still suppress the recipient (Audit M11).
 	shouldSuppress := f.Kind == feedback.KindComplaint ||
 		(f.Kind == feedback.KindBouncePermanent && f.EnhancedStatus != "" && suppression.QualifiesAsyncHardBounce(f.EnhancedStatus))
 	if shouldSuppress {
@@ -146,6 +146,10 @@ func (db *DB) ProcessFeedback(ctx context.Context, messageID string, f feedback.
 			suppID, tenantID, key, string(reason), string(suppression.SourceFeedback), messageID, es); err != nil {
 			return false, fmt.Errorf("database: suppress from feedback: %w", normalizeErr(err))
 		}
+	}
+
+	if !transitioned {
+		return true, tx.Commit(ctx) // already at this feedback state; do not re-fire duplicate event
 	}
 
 	eventID, err := newID()
