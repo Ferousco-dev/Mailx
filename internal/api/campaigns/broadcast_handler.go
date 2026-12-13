@@ -248,6 +248,9 @@ func (h *BroadcastHandler) resolveIdempotency(ctx context.Context, tenantID, ide
 		if perr != nil {
 			return BroadcastResource{}, true, perr
 		}
+		if claim.Fingerprint != fingerprint {
+			return BroadcastResource{}, true, httpx.NewError(httpx.ErrConflictType, "idempotency_key_conflict", "this Idempotency-Key was already used with a different request")
+		}
 	}
 	resp, ok := h.loadReplay(ctx, tenantID, claim)
 	if !ok {
@@ -286,6 +289,9 @@ func (h *BroadcastHandler) pollIdempotencyCompletion(ctx context.Context, tenant
 		case <-ticker.C:
 			claim, err := h.DB.GetIdempotencyKey(ctx, tenantID, idempotency.OperationBroadcastsCreate, idemKey)
 			if err != nil {
+				if errors.Is(err, database.ErrNotFound) {
+					return database.IdempotencyRecord{}, httpx.NewError(httpx.ErrTemporarilyUnavailable, "idempotency_in_progress", "the prior request with this Idempotency-Key did not complete; retry shortly")
+				}
 				return database.IdempotencyRecord{}, httpx.NewError(httpx.ErrInternal, "internal_error", "failed to check idempotency key status")
 			}
 			if claim.Status == database.IdempotencyCompleted {

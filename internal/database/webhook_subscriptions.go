@@ -185,20 +185,37 @@ func (db *DB) DisableWebhookSubscription(ctx context.Context, tenantID, id strin
 	if tag.RowsAffected() == 0 {
 		return ErrNotFound
 	}
-	if _, err := tx.Exec(ctx, `
-		UPDATE webhook_delivery_attempts a
-		SET status='failed', completed_at=now(), error_category='subscription_disabled'
-		FROM webhook_deliveries d
-		WHERE a.delivery_id=d.id AND a.status='in_progress'
-		  AND d.tenant_id=$1 AND d.subscription_id=$2 AND d.status='delivering'`, tenantID, id); err != nil {
-		return fmt.Errorf("database: close disabled webhook attempts: %w", normalizeErr(err))
-	}
-	if _, err := tx.Exec(ctx, `
+	// Lock and cancel webhook_deliveries BEFORE webhook_delivery_attempts to
+	// match CompleteWebhookAttempt and claimWebhookOnce's lock order (H12).
+	rows, err := tx.Query(ctx, `
 		UPDATE webhook_deliveries
 		SET status = 'cancelled', lease_token = NULL, lease_expires_at = NULL, updated_at = now()
 		WHERE tenant_id = $1 AND subscription_id = $2
-		  AND status IN ('pending','delivering')`, tenantID, id); err != nil {
+		  AND status IN ('pending','delivering')
+		RETURNING id`, tenantID, id)
+	if err != nil {
 		return fmt.Errorf("database: cancel webhook deliveries: %w", normalizeErr(err))
+	}
+	var cancelledIDs []string
+	for rows.Next() {
+		var did string
+		if err := rows.Scan(&did); err != nil {
+			rows.Close()
+			return fmt.Errorf("database: scan cancelled webhook delivery: %w", err)
+		}
+		cancelledIDs = append(cancelledIDs, did)
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return fmt.Errorf("database: iterate cancelled webhook deliveries: %w", normalizeErr(err))
+	}
+	if len(cancelledIDs) > 0 {
+		if _, err := tx.Exec(ctx, `
+			UPDATE webhook_delivery_attempts
+			SET status='failed', completed_at=now(), error_category='subscription_disabled'
+			WHERE delivery_id = ANY($1) AND status='in_progress'`, cancelledIDs); err != nil {
+			return fmt.Errorf("database: close disabled webhook attempts: %w", normalizeErr(err))
+		}
 	}
 	if err := tx.Commit(ctx); err != nil {
 		return fmt.Errorf("database: commit webhook disable: %w", normalizeErr(err))

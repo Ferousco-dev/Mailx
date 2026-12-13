@@ -2,6 +2,7 @@ package database
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"time"
@@ -184,7 +185,7 @@ func (db *DB) ListAudienceMembers(ctx context.Context, tenantID, audienceID stri
 	if after != nil {
 		afterTime, afterID = &after.CreatedAt, &after.ContactID
 	}
-	rows, err := db.pool.Query(ctx, `SELECT `+joinedContactColumns()+`
+	rows, err := db.pool.Query(ctx, `SELECT `+joinedContactColumns()+`, m.created_at
 		FROM audience_members m JOIN contacts c ON c.id = m.contact_id
 		WHERE m.tenant_id = $1 AND m.audience_id = $2
 		  AND ($3::timestamptz IS NULL OR (m.created_at, m.contact_id) > ($3, $4))
@@ -196,9 +197,15 @@ func (db *DB) ListAudienceMembers(ctx context.Context, tenantID, audienceID stri
 	defer rows.Close()
 	var out []Contact
 	for rows.Next() {
-		c, err := scanContact(rows)
-		if err != nil {
-			return nil, err
+		var c Contact
+		var attrs []byte
+		if err := rows.Scan(&c.ID, &c.TenantID, &c.Email, &c.Name, &attrs, &c.CreatedAt, &c.UpdatedAt, &c.MembershipCreatedAt); err != nil {
+			return nil, normalizeErr(err)
+		}
+		if len(attrs) > 0 {
+			if err := json.Unmarshal(attrs, &c.Attributes); err != nil {
+				return nil, fmt.Errorf("database: decode contact attributes: %w", err)
+			}
 		}
 		out = append(out, c)
 	}

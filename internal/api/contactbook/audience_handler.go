@@ -259,7 +259,7 @@ func (h *AudienceHandler) HandleListMembers(w http.ResponseWriter, r *http.Reque
 	}
 	if len(rows) > limit {
 		last := rows[limit-1]
-		token := encodeMembershipCursor(database.MembershipCursor{CreatedAt: last.CreatedAt, ContactID: last.ID})
+		token := encodeMembershipCursor(database.MembershipCursor{CreatedAt: last.MembershipCreatedAt, ContactID: last.ID})
 		resp.NextCursor = &token
 	}
 	httpx.WriteJSON(w, http.StatusOK, resp)
