@@ -10,6 +10,7 @@ import (
 
 	"github.com/Ferousco-dev/mailx/internal/database"
 	"github.com/Ferousco-dev/mailx/internal/emailtemplate"
+	"github.com/Ferousco-dev/mailx/internal/outbound"
 )
 
 const (
@@ -39,18 +40,28 @@ type sendEmailRequest struct {
 	ScheduledAt *string           `json:"scheduled_at"` // RFC 3339; nil/absent = send now
 	TrackOpens  bool              `json:"track_opens"`
 	TrackClicks bool              `json:"track_clicks"`
+
+	// Internal-only fields populated by SMTP submission (never decoded from JSON).
+	envelopeRecipients []string
+	attachments        []outbound.Attachment
 }
 
 func (req sendEmailRequest) validate(now time.Time, maxRecipients int) (scheduledAt time.Time, err *httpx.APIError) {
 	if strings.TrimSpace(req.From) == "" {
 		return time.Time{}, httpx.NewError(httpx.ErrValidation, "missing_from", "from is required")
 	}
-	if len(req.To) == 0 {
-		return time.Time{}, httpx.NewError(httpx.ErrValidation, "missing_recipient", "at least one 'to' recipient is required")
-	}
-	total := len(req.To) + len(req.Cc) + len(req.Bcc)
-	if total > maxRecipients {
-		return time.Time{}, httpx.NewError(httpx.ErrValidation, "too_many_recipients", fmt.Sprintf("a message may address at most %d recipients across to/cc/bcc, got %d", maxRecipients, total))
+	if len(req.envelopeRecipients) > 0 {
+		if len(req.envelopeRecipients) > maxRecipients {
+			return time.Time{}, httpx.NewError(httpx.ErrValidation, "too_many_recipients", fmt.Sprintf("a message may address at most %d recipients, got %d", maxRecipients, len(req.envelopeRecipients)))
+		}
+	} else {
+		if len(req.To) == 0 {
+			return time.Time{}, httpx.NewError(httpx.ErrValidation, "missing_recipient", "at least one 'to' recipient is required")
+		}
+		total := len(req.To) + len(req.Cc) + len(req.Bcc)
+		if total > maxRecipients {
+			return time.Time{}, httpx.NewError(httpx.ErrValidation, "too_many_recipients", fmt.Sprintf("a message may address at most %d recipients across to/cc/bcc, got %d", maxRecipients, total))
+		}
 	}
 	if req.TemplateID != "" {
 		if req.Subject != "" || req.HTML != "" || req.Text != "" {
@@ -69,7 +80,7 @@ func (req sendEmailRequest) validate(now time.Time, maxRecipients int) (schedule
 		if len(req.HTML) > MaxBodyLen || len(req.Text) > MaxBodyLen {
 			return time.Time{}, httpx.NewError(httpx.ErrValidation, "body_too_large", fmt.Sprintf("html/text body must each be at most %d bytes", MaxBodyLen))
 		}
-		if strings.TrimSpace(req.HTML) == "" && strings.TrimSpace(req.Text) == "" {
+		if strings.TrimSpace(req.HTML) == "" && strings.TrimSpace(req.Text) == "" && len(req.attachments) == 0 {
 			return time.Time{}, httpx.NewError(httpx.ErrValidation, "missing_body", "at least one of html or text is required")
 		}
 	}
