@@ -123,9 +123,22 @@ func NewRedisQueue(cfg RedisConfig) (*RedisQueue, error) {
 		capacity: normalized.Capacity,
 		lease:    normalized.ClaimLease,
 		poll:     normalized.PollInterval,
-		now:      func() time.Time { return time.Now().UTC() },
 		closed:   make(chan struct{}),
 	}, nil
+}
+
+func (q *RedisQueue) currentTime() time.Time {
+	if q.now != nil {
+		return q.now()
+	}
+	return time.Now().UTC()
+}
+
+func (q *RedisQueue) scriptNowMs() int64 {
+	if q.now != nil {
+		return toMillis(q.now())
+	}
+	return 0 // 0 tells Lua to read Redis's own TIME clock (Audit M9)
 }
 
 func (q *RedisQueue) isClosed() bool {
@@ -143,7 +156,7 @@ func (q *RedisQueue) Enqueue(ctx context.Context, job Job) error {
 	}
 	normalized := job
 	if normalized.EnqueuedAt.IsZero() {
-		normalized.EnqueuedAt = q.now()
+		normalized.EnqueuedAt = q.currentTime()
 	}
 	if normalized.AvailableAt.IsZero() {
 		normalized.AvailableAt = normalized.EnqueuedAt
@@ -179,10 +192,10 @@ func (q *RedisQueue) Claim(ctx context.Context) (Claim, error) {
 		if q.isClosed() {
 			return Claim{}, ErrQueueClosed
 		}
-		now := q.now()
+		now := q.currentTime()
 		res, err := claimScript.Run(ctx, q.client,
-			[]string{q.keys.available, q.keys.claimed},
-			toMillis(now), q.lease.Milliseconds(), q.keys.jobPrefix, q.keys.tokenSeq, reclaimBatchLimit,
+			[]string{q.keys.available, q.keys.claimed, q.keys.tokenSeq},
+			q.scriptNowMs(), q.lease.Milliseconds(), q.keys.jobPrefix, reclaimBatchLimit,
 		).Result()
 		if err != nil {
 			return Claim{}, fmt.Errorf("queue: redis claim: %w", err)
@@ -209,7 +222,7 @@ func (q *RedisQueue) Ack(ctx context.Context, id string, token uint64) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	res, err := ackScript.Run(ctx, q.client, []string{q.keys.claimed}, id, strconv.FormatUint(token, 10), q.keys.jobPrefix).Result()
+	res, err := ackScript.Run(ctx, q.client, []string{q.keys.claimed, q.keys.job(id)}, id, strconv.FormatUint(token, 10)).Result()
 	if err != nil {
 		return fmt.Errorf("queue: redis ack: %w", err)
 	}
@@ -229,9 +242,8 @@ func (q *RedisQueue) Renew(ctx context.Context, id string, token uint64) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	expiresAt := q.now().Add(q.lease)
-	res, err := renewScript.Run(ctx, q.client, []string{q.keys.claimed},
-		id, strconv.FormatUint(token, 10), toMillis(expiresAt), q.keys.jobPrefix,
+	res, err := renewScript.Run(ctx, q.client, []string{q.keys.claimed, q.keys.job(id)},
+		id, strconv.FormatUint(token, 10), q.scriptNowMs(), q.lease.Milliseconds(),
 	).Result()
 	if err != nil {
 		return fmt.Errorf("queue: redis renew: %w", err)
@@ -253,8 +265,8 @@ func (q *RedisQueue) Release(ctx context.Context, id string, token uint64, avail
 		return err
 	}
 	res, err := releaseScript.Run(ctx, q.client,
-		[]string{q.keys.available, q.keys.claimed},
-		id, strconv.FormatUint(token, 10), toMillis(availableAt), q.keys.jobPrefix,
+		[]string{q.keys.available, q.keys.claimed, q.keys.job(id)},
+		id, strconv.FormatUint(token, 10), toMillis(availableAt),
 	).Result()
 	if err != nil {
 		return fmt.Errorf("queue: redis release: %w", err)
