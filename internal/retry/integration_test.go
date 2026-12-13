@@ -256,6 +256,7 @@ func newIntegrationDeliveryEngine(t *testing.T, resolver delivery.Resolver, port
 		DialTimeout:  500 * time.Millisecond,
 		ReadTimeout:  2 * time.Second,
 		WriteTimeout: 2 * time.Second,
+		AllowPrivate: true,
 	})
 	if err != nil {
 		t.Fatal(err)

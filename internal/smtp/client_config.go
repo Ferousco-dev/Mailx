@@ -49,6 +49,12 @@ type ClientConfig struct {
 	// PTR/SPF/reputation are properties of the IP a receiver's TCP stack
 	// actually observes, not of a database column (see client.go's dialer).
 	SourceIP net.IP
+	// AllowPrivate permits dialing loopback, RFC 1918 private, link-local,
+	// and other non-public IP addresses. It defaults to false (fail-closed)
+	// so direct-MX delivery cannot be used for SSRF against localhost,
+	// internal services, or cloud metadata endpoints. Set true only for an
+	// explicitly operator-configured relay or local tests.
+	AllowPrivate bool
 }
 
 // DefaultClientConfig returns the finite default configuration.

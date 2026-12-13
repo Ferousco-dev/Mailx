@@ -15,6 +15,7 @@ const (
 	scopesKey
 	apiKeyIDKey
 	humanIDKey
+	humanSessionIDKey
 )
 
 // WithTenant is the ONLY place a request's tenant identity is attached to
@@ -65,12 +66,25 @@ func WithHumanID(r *http.Request, humanID string) *http.Request {
 	return r.WithContext(context.WithValue(r.Context(), humanIDKey, humanID))
 }
 
+// WithHumanSession attaches both human ID and the JWT's refresh-session ID
+// (`sid`) to the request context.
+func WithHumanSession(r *http.Request, humanID, sessionID string) *http.Request {
+	ctx := context.WithValue(r.Context(), humanIDKey, humanID)
+	ctx = context.WithValue(ctx, humanSessionIDKey, sessionID)
+	return r.WithContext(ctx)
+}
+
 func HumanIDFromContext(ctx context.Context) (string, bool) {
 	id, ok := ctx.Value(humanIDKey).(string)
 	if !ok || id == "" {
 		return "", false
 	}
 	return id, true
+}
+
+func HumanSessionIDFromContext(ctx context.Context) string {
+	id, _ := ctx.Value(humanSessionIDKey).(string)
+	return id
 }
 
 func HasScope(ctx context.Context, scope string) bool {

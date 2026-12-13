@@ -97,7 +97,6 @@ type Pool struct {
 	reportingMTA string
 	now          func() time.Time
 	onError      func(error)
-	states       *stateStore
 	wg           sync.WaitGroup
 	// permits (optional) bounds concurrent SMTP work per tenant and destination.
 	permits      Permits
@@ -137,7 +136,6 @@ func NewPool(q queue.Queue, loader Loader, coordinator Coordinator, outcomes Out
 		now:          func() time.Time { return time.Now().UTC() },
 		onError:      func(error) {},
 		log:          observability.Discard(),
-		states:       newStateStore(),
 	}
 	for _, opt := range opts {
 		opt(p)
@@ -194,6 +192,7 @@ func (p *Pool) runWorker(ctx context.Context) {
 // safeProcess recovers a panic from one job's processing, reports it, and
 // releases the claim rather than leaking it (queue claims have no lease).
 func (p *Pool) safeProcess(ctx context.Context, c queue.Claim) {
+	var activeState *retry.State
 	defer func() {
 		if r := recover(); r != nil {
 			p.onError(fmt.Errorf("worker: recovered panic processing job %s: %v", c.Job.ID, r))
@@ -201,15 +200,15 @@ func (p *Pool) safeProcess(ctx context.Context, c queue.Claim) {
 			// Once final DATA was accepted, releasing here would knowingly make
 			// the same SMTP transmission eligible again. Keep the claim; Redis
 			// lease recovery plus durable-state loading handles a later reclaim.
-			if state, ok := p.states.lookup(c.Job.ID); ok {
-				if latest, exists := state.Latest(); exists && latest.Result.Accepted {
+			if activeState != nil {
+				if latest, exists := activeState.Latest(); exists && latest.Result.Accepted {
 					return
 				}
 			}
 			p.release(c, p.now())
 		}
 	}()
-	p.processOne(ctx, c)
+	p.processOne(ctx, c, &activeState)
 }
 
 // release uses a fresh context so bookkeeping still completes after the

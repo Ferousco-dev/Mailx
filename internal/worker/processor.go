@@ -17,7 +17,7 @@ import (
 
 // processOne drives one claimed job through exactly one retry-level
 // delivery operation, then Acks or Releases it based on the outcome.
-func (p *Pool) processOne(ctx context.Context, c queue.Claim) {
+func (p *Pool) processOne(ctx context.Context, c queue.Claim, activeState **retry.State) {
 	durable, err := p.outcomes.Load(ctx, c.Job.MessageID)
 	if err != nil {
 		p.onError(fmt.Errorf("worker: load durable outcome for job %s: %w", c.Job.ID, err))
@@ -36,7 +36,17 @@ func (p *Pool) processOne(ctx context.Context, c queue.Claim) {
 	if durable.SendingMemberID != nil && p.holdIfMemberDisabled(ctx, c, *durable.SendingMemberID) {
 		return
 	}
-	state := p.states.getOrSet(c.Job.ID, durable.RetryState)
+	// Always use a fresh, claim-local retry.State reconstructed from the
+	// durable OutcomeStore: never cache retry.State across claims in process
+	// memory (prevents stale multi-node attempt numbers, concurrent claim
+	// races on the unsynchronized State struct, and unbounded memory leaks).
+	state := durable.RetryState
+	if state == nil {
+		state = &retry.State{}
+	}
+	if activeState != nil {
+		*activeState = state
+	}
 
 	loaded, err := p.loader.Load(c.Job.MessageID)
 	if err != nil {
@@ -82,7 +92,20 @@ func (p *Pool) processOne(ctx context.Context, c queue.Claim) {
 
 	outcome, attemptErr := p.coordinator.Attempt(ctx, state, req, p.now())
 	if attemptErr != nil {
+		if ctx.Err() != nil {
+			p.release(c, p.now())
+			return
+		}
 		p.handleAttemptError(c, attemptErr)
+		return
+	}
+	// If shutdown (SIGTERM/SIGINT) cut this attempt short, the engine reports
+	// KindContext: never commit a terminal failure or delete message content,
+	// release the claim so another worker retries it. An attempt that finished
+	// on its own (accepted, or a real remote answer) just before shutdown is
+	// still recorded below, with persistOutcome's one bounded try.
+	if ctx.Err() != nil && outcome.Result.Kind == delivery.KindContext {
+		p.release(c, p.now())
 		return
 	}
 	latest, ok := state.Latest()
@@ -161,6 +184,14 @@ func (p *Pool) persistOutcome(ctx context.Context, c queue.Claim, attempt retry.
 		}
 		if errors.Is(err, ErrOutcomeAlreadyTerminal) {
 			p.finishTerminal(c)
+			return false
+		}
+		if errors.Is(err, ErrOutcomeConflict) {
+			p.onError(fmt.Errorf("worker: persist outcome conflict for job %s: %w", c.Job.ID, err))
+			p.log.Error("outcome_persist_conflict", "job_id", c.Job.ID, "message_id", c.Job.MessageID, "attempt", attempt.Number)
+			if !attempt.Result.Accepted {
+				p.release(c, p.now().Add(time.Second))
+			}
 			return false
 		}
 		p.onError(fmt.Errorf("worker: persist outcome for job %s: %w", c.Job.ID, err))
@@ -281,9 +312,7 @@ func (p *Pool) observeOutcome(c queue.Claim, a retry.DeliveryAttempt) {
 // the ack fails, because the terminal outcome is already committed; a
 // failed forget is left to the sweep (see internal/forget).
 func (p *Pool) finishTerminal(c queue.Claim) {
-	if p.ack(c) {
-		p.states.delete(c.Job.ID)
-	}
+	p.ack(c)
 	if p.forgetter == nil {
 		return
 	}

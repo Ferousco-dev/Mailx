@@ -5,6 +5,7 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"net/netip"
 	"strings"
 
 	"github.com/Ferousco-dev/mailx/internal/api/httpx"
@@ -370,6 +371,12 @@ func OrgInviteAcceptIPLimitMiddleware(a *AbuseControls) func(http.Handler) http.
 // its own immediately-adjacent proxy, not for arbitrary earlier hops a
 // client could have forged into the header before it ever reached that
 // proxy.
+// AuthClientIP returns the IP to key the auth rate limiter on: the direct peer
+// address unless that peer falls inside trusted, in which case all
+// X-Forwarded-For header lines are walked right-to-left (skipping trusted
+// proxy hops and validating every entry with netip.ParseAddr) to return the
+// first valid untrusted client IP. Unparseable entries fall back to peer so a
+// client cannot mint arbitrary rate-limit bucket keys.
 func AuthClientIP(r *http.Request, trusted []*net.IPNet) string {
 	peer, _, err := net.SplitHostPort(r.RemoteAddr)
 	if err != nil {
@@ -378,30 +385,47 @@ func AuthClientIP(r *http.Request, trusted []*net.IPNet) string {
 	if len(trusted) == 0 {
 		return peer
 	}
-	peerIP := net.ParseIP(peer)
-	if peerIP == nil {
+	peerAddr, err := netip.ParseAddr(peer)
+	if err != nil {
 		return peer
 	}
-	isTrusted := false
-	for _, cidr := range trusted {
-		if cidr.Contains(peerIP) {
-			isTrusted = true
-			break
+	peerAddr = peerAddr.Unmap()
+	if !ipInTrusted(peerAddr, trusted) {
+		return peer
+	}
+	values := r.Header.Values("X-Forwarded-For")
+	if len(values) == 0 {
+		return peer
+	}
+	for i := len(values) - 1; i >= 0; i-- {
+		parts := strings.Split(values[i], ",")
+		for j := len(parts) - 1; j >= 0; j-- {
+			raw := strings.TrimSpace(parts[j])
+			if raw == "" {
+				continue
+			}
+			addr, perr := netip.ParseAddr(raw)
+			if perr != nil || addr.Zone() != "" {
+				return peer
+			}
+			addr = addr.Unmap()
+			if ipInTrusted(addr, trusted) {
+				continue
+			}
+			return addr.String()
 		}
 	}
-	if !isTrusted {
-		return peer
+	return peer
+}
+
+func ipInTrusted(addr netip.Addr, trusted []*net.IPNet) bool {
+	ip := net.IP(addr.AsSlice())
+	for _, cidr := range trusted {
+		if cidr.Contains(ip) {
+			return true
+		}
 	}
-	xff := r.Header.Get("X-Forwarded-For")
-	if xff == "" {
-		return peer
-	}
-	parts := strings.Split(xff, ",")
-	client := strings.TrimSpace(parts[len(parts)-1])
-	if client == "" {
-		return peer
-	}
-	return client
+	return false
 }
 
 func routeClass(r *http.Request) string {

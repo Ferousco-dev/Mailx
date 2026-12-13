@@ -185,13 +185,18 @@ export async function logOut(): Promise<boolean> {
 
 /** An authenticated call; on an expired access token it refreshes once. */
 export async function authed<T>(path: string, opts: { method?: string; body?: unknown; org?: string } = {}): Promise<T> {
+  const started = epoch;
   if (!access && !(await restore())) throw new ApiError(401, "signed_out", "Please sign in again.");
+  if (started !== epoch || !access) throw new ApiError(401, "signed_out", "Please sign in again.");
+  const used = access;
   try {
-    return await request<T>(path, { ...opts, token: access });
+    return await request<T>(path, { ...opts, token: used });
   } catch (e) {
     if (!(e instanceof ApiError) || e.status !== 401) throw e;
-    access = null;
-    if (!(await restore())) throw e;
+    if (started !== epoch) throw e;
+    if (access === used) access = null;
+    if (!access && !(await restore())) throw e;
+    if (started !== epoch || !access) throw e;
     return request<T>(path, { ...opts, token: access });
   }
 }

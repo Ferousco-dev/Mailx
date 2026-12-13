@@ -20,7 +20,7 @@ func TestRequestAccountDeletionRequiresMFAWhenEnabled(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := svc.ConfirmMFA(ctx, sess.Human.ID, codeAt(t, enr.Secret, *f.clock)); err != nil {
+	if err := svc.ConfirmMFA(ctx, sess.Human.ID, "", codeAt(t, enr.Secret, *f.clock)); err != nil {
 		t.Fatal(err)
 	}
 
@@ -55,7 +55,7 @@ func TestRequestAccountDeletionRequiresMFAWhenEnabled(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := svc.ConfirmMFA(ctx, sess2.Human.ID, codeAt(t, enr2.Secret, *f.clock)); err != nil {
+	if err := svc.ConfirmMFA(ctx, sess2.Human.ID, "", codeAt(t, enr2.Secret, *f.clock)); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := svc.RequestAccountDeletion(ctx, sess2.Human.ID, "mfa-backup-del@example.com", pass, enr2.BackupCodes[0]); err != nil {

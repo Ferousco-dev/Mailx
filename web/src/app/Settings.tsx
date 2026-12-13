@@ -387,6 +387,7 @@ function Team({ orgId, orgName, meId }: { orgId: string; orgName: string; meId: 
 function TwoStep({ on }: { on: boolean }) {
   const [setup, setSetup] = useState<{ secret: string; otpauth_uri: string; backup_codes: string[] } | null>(null);
   const [code, setCode] = useState("");
+  const [disableCode, setDisableCode] = useState("");
   const [password, setPassword] = useState("");
   const [turningOff, setTurningOff] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -424,12 +425,14 @@ function TwoStep({ on }: { on: boolean }) {
   async function turnOff(e: FormEvent) {
     e.preventDefault();
     if (!password) return setError("Enter your password to turn it off.");
+    if (!disableCode.trim()) return setError("Enter your 6-digit code or a backup code.");
     if (!(await confirm({ title: "Turn off two-step sign-in?", text: "Signing in will only need your password. Your backup codes stop working.", yes: "Turn off", danger: true }))) return;
     setBusy(true);
     setError(null);
     try {
-      await authed("/v1/auth/mfa/disable", { method: "POST", body: { password } });
+      await authed("/v1/auth/mfa/disable", { method: "POST", body: { password, code: disableCode.trim() } });
       setPassword("");
+      setDisableCode("");
       setTurningOff(false);
       await loadMe(true);
     } catch (err) {
@@ -487,8 +490,9 @@ function TwoStep({ on }: { on: boolean }) {
       {turningOff && (
         <form className="combo" onSubmit={turnOff} noValidate>
           <input className="combo-input" type="password" autoComplete="current-password" value={password} onChange={(e) => setPassword(e.target.value)} placeholder="Your password" aria-label="Your password" />
+          <input className="combo-input" autoComplete="one-time-code" value={disableCode} onChange={(e) => setDisableCode(e.target.value)} placeholder="6-digit or backup code" aria-label="Code from your app or backup code" />
           <button type="submit" className="btn btn-danger btn-sm" disabled={busy}>{busy ? "Turning off..." : "Turn off"}</button>
-          <button type="button" className="btn btn-ghost btn-sm" onClick={() => { setTurningOff(false); setError(null); }}>Keep on</button>
+          <button type="button" className="btn btn-ghost btn-sm" onClick={() => { setTurningOff(false); setDisableCode(""); setError(null); }}>Keep on</button>
         </form>
       )}
       <AuthAlert message={error} />
