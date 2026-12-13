@@ -18,11 +18,11 @@ func TestCLILoginLifecycle(t *testing.T) {
 	if len(l.UserCode) != 8 || len(l.DeviceCode) < 40 {
 		t.Fatalf("codes: %+v", l)
 	}
-	if _, _, err := db.ClaimCLILogin(ctx, l.DeviceCode, now); !errors.Is(err, ErrCLILoginPending) {
+	if _, _, _, err := db.ClaimCLILogin(ctx, l.DeviceCode, now); !errors.Is(err, ErrCLILoginPending) {
 		t.Fatalf("first poll: %v", err)
 	}
 	// Polling again at once is too fast.
-	if _, _, err := db.ClaimCLILogin(ctx, l.DeviceCode, now.Add(time.Second)); !errors.Is(err, ErrCLILoginSlowDown) {
+	if _, _, _, err := db.ClaimCLILogin(ctx, l.DeviceCode, now.Add(time.Second)); !errors.Is(err, ErrCLILoginSlowDown) {
 		t.Fatalf("fast poll: %v", err)
 	}
 	// Past the expiry the code is dead for both sides.
@@ -30,7 +30,7 @@ func TestCLILoginLifecycle(t *testing.T) {
 	if _, err := db.GetPendingCLILogin(ctx, l.UserCode, later); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("view expired: %v", err)
 	}
-	if _, _, err := db.ClaimCLILogin(ctx, l.DeviceCode, later); !errors.Is(err, ErrCLILoginExpired) {
+	if _, _, _, err := db.ClaimCLILogin(ctx, l.DeviceCode, later); !errors.Is(err, ErrCLILoginExpired) {
 		t.Fatalf("poll expired: %v", err)
 	}
 	got, err := db.GetPendingCLILogin(ctx, "  "+FormatUserCode(l.UserCode)+" ", now)
@@ -79,7 +79,7 @@ func TestCLILoginClaimedOnce(t *testing.T) {
 	errs := make(chan error, racers)
 	for i := 0; i < racers; i++ {
 		go func() {
-			tenant, _, err := db.ClaimCLILogin(ctx, l.DeviceCode, now.Add(5*time.Second))
+			tenant, _, _, err := db.ClaimCLILogin(ctx, l.DeviceCode, now.Add(5*time.Second))
 			if err != nil {
 				errs <- err
 				return
