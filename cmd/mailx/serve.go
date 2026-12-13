@@ -466,7 +466,9 @@ func buildWorkerPool(q queue.Queue, store *storage.FileStore, db *database.DB, o
 	if relay != nil && !ident.Public {
 		o.Log.Warn("smtp_identity_local_with_relay", "hint", "set MAILX_SMTP_HOSTNAME so EHLO, Message-ID and bounce identity are public")
 	}
-	clientCfg := smtp.ClientConfig{Identity: ident.Name(), TLS: tlsCfg}
+	// Direct MX delivery never dials non-public IPs (SSRF protection).
+	// An operator-configured relay may live on a private VPC or local host.
+	clientCfg := smtp.ClientConfig{Identity: ident.Name(), TLS: tlsCfg, AllowPrivate: relay != nil}
 	if o.Metrics != nil {
 		clientCfg.AuthObserver = o.Metrics
 	}

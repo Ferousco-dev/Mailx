@@ -50,7 +50,7 @@ func TestWorkerSurvivesBrokenTLSPeerAndStillDeliversOthers(t *testing.T) {
 	goodMX := smtptest.Start(t, smtptest.Options{Advertise: true, Cert: &good})
 	badMX := smtptest.Start(t, smtptest.Options{Advertise: true, Cert: &bad})
 
-	client, err := smtp.NewClient(smtp.ClientConfig{TLS: smtp.TLSConfig{Policy: smtp.TLSRequired, RootCAs: pki.Pool, HandshakeTimeout: time.Second}})
+	client, err := smtp.NewClient(smtp.ClientConfig{AllowPrivate: true, TLS: smtp.TLSConfig{Policy: smtp.TLSRequired, RootCAs: pki.Pool, HandshakeTimeout: time.Second}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -132,7 +132,7 @@ func TestWorkerAcceptedOverTLSWithQuitFailureIsTerminalSuccess(t *testing.T) {
 	pki := smtptest.NewPKI(t)
 	cert := pki.Leaf(t, []string{"localhost"}, nil, time.Hour)
 	mx := smtptest.Start(t, smtptest.Options{Advertise: true, Cert: &cert, QuitCloses: true})
-	client, _ := smtp.NewClient(smtp.ClientConfig{TLS: smtp.TLSConfig{Policy: smtp.TLSRequired, RootCAs: pki.Pool}})
+	client, _ := smtp.NewClient(smtp.ClientConfig{AllowPrivate: true, TLS: smtp.TLSConfig{Policy: smtp.TLSRequired, RootCAs: pki.Pool}})
 	svc, _ := transfer.NewService(client)
 	rt := routedTransfer{svc, map[string]string{"mx.ok.example": mx.Addr("127.0.0.1")}}
 	engine, _ := delivery.NewEngine(domainResolver{}, rt, delivery.Config{SMTPPort: 25, Shuffle: func([]dns.MX) {}})

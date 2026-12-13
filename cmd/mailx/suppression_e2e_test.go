@@ -133,7 +133,7 @@ func TestHardBounceThenSuppressedThenUnsuppressedEndToEnd(t *testing.T) {
 	ctx := context.Background()
 	tenant, _ := db.CreateTenant(ctx, "e2e")
 	mx := smtptest.Start(t, smtptest.Options{Capture: true, RcptReplies: map[string]string{"dead@": "550 5.1.1 The email account does not exist"}})
-	client, err := smtp.NewClient(smtp.ClientConfig{})
+	client, err := smtp.NewClient(smtp.ClientConfig{AllowPrivate: true})
 	if err != nil {
 		t.Fatal(err)
 	}
