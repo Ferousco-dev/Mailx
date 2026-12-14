@@ -26,6 +26,7 @@ import (
 	"errors"
 	"fmt"
 	"strconv"
+	"sync"
 	"time"
 
 	"github.com/redis/go-redis/v9"
@@ -88,13 +89,15 @@ func (c RedisConfig) normalized() (RedisConfig, error) {
 // namespace safely. Close only shuts down this process's client — it does
 // not affect other processes using the same Redis namespace.
 type RedisQueue struct {
-	client   *redis.Client
-	keys     redisKeys
-	capacity int
-	lease    time.Duration
-	poll     time.Duration
-	now      func() time.Time
-	closed   chan struct{}
+	client          *redis.Client
+	keys            redisKeys
+	capacity        int
+	lease           time.Duration
+	poll            time.Duration
+	now             func() time.Time
+	closed          chan struct{}
+	closeOnce       sync.Once
+	clientCloseOnce sync.Once
 }
 
 var _ Queue = (*RedisQueue)(nil)
@@ -120,9 +123,22 @@ func NewRedisQueue(cfg RedisConfig) (*RedisQueue, error) {
 		capacity: normalized.Capacity,
 		lease:    normalized.ClaimLease,
 		poll:     normalized.PollInterval,
-		now:      func() time.Time { return time.Now().UTC() },
 		closed:   make(chan struct{}),
 	}, nil
+}
+
+func (q *RedisQueue) currentTime() time.Time {
+	if q.now != nil {
+		return q.now()
+	}
+	return time.Now().UTC()
+}
+
+func (q *RedisQueue) scriptNowMs() int64 {
+	if q.now != nil {
+		return toMillis(q.now())
+	}
+	return 0 // 0 tells Lua to read Redis's own TIME clock (Audit M9)
 }
 
 func (q *RedisQueue) isClosed() bool {
@@ -140,7 +156,7 @@ func (q *RedisQueue) Enqueue(ctx context.Context, job Job) error {
 	}
 	normalized := job
 	if normalized.EnqueuedAt.IsZero() {
-		normalized.EnqueuedAt = q.now()
+		normalized.EnqueuedAt = q.currentTime()
 	}
 	if normalized.AvailableAt.IsZero() {
 		normalized.AvailableAt = normalized.EnqueuedAt
@@ -176,10 +192,10 @@ func (q *RedisQueue) Claim(ctx context.Context) (Claim, error) {
 		if q.isClosed() {
 			return Claim{}, ErrQueueClosed
 		}
-		now := q.now()
+		now := q.currentTime()
 		res, err := claimScript.Run(ctx, q.client,
-			[]string{q.keys.available, q.keys.claimed},
-			toMillis(now), q.lease.Milliseconds(), q.keys.jobPrefix, q.keys.tokenSeq, reclaimBatchLimit,
+			[]string{q.keys.available, q.keys.claimed, q.keys.tokenSeq},
+			q.scriptNowMs(), q.lease.Milliseconds(), q.keys.jobPrefix, reclaimBatchLimit,
 		).Result()
 		if err != nil {
 			return Claim{}, fmt.Errorf("queue: redis claim: %w", err)
@@ -206,7 +222,7 @@ func (q *RedisQueue) Ack(ctx context.Context, id string, token uint64) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	res, err := ackScript.Run(ctx, q.client, []string{q.keys.claimed}, id, strconv.FormatUint(token, 10), q.keys.jobPrefix).Result()
+	res, err := ackScript.Run(ctx, q.client, []string{q.keys.claimed, q.keys.job(id)}, id, strconv.FormatUint(token, 10)).Result()
 	if err != nil {
 		return fmt.Errorf("queue: redis ack: %w", err)
 	}
@@ -226,9 +242,8 @@ func (q *RedisQueue) Renew(ctx context.Context, id string, token uint64) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	expiresAt := q.now().Add(q.lease)
-	res, err := renewScript.Run(ctx, q.client, []string{q.keys.claimed},
-		id, strconv.FormatUint(token, 10), toMillis(expiresAt), q.keys.jobPrefix,
+	res, err := renewScript.Run(ctx, q.client, []string{q.keys.claimed, q.keys.job(id)},
+		id, strconv.FormatUint(token, 10), q.scriptNowMs(), q.lease.Milliseconds(),
 	).Result()
 	if err != nil {
 		return fmt.Errorf("queue: redis renew: %w", err)
@@ -250,8 +265,8 @@ func (q *RedisQueue) Release(ctx context.Context, id string, token uint64, avail
 		return err
 	}
 	res, err := releaseScript.Run(ctx, q.client,
-		[]string{q.keys.available, q.keys.claimed},
-		id, strconv.FormatUint(token, 10), toMillis(availableAt), q.keys.jobPrefix,
+		[]string{q.keys.available, q.keys.claimed, q.keys.job(id)},
+		id, strconv.FormatUint(token, 10), toMillis(availableAt),
 	).Result()
 	if err != nil {
 		return fmt.Errorf("queue: redis release: %w", err)
@@ -268,19 +283,27 @@ func (q *RedisQueue) Release(ctx context.Context, id string, token uint64, avail
 	}
 }
 
-// Close shuts down this process's Redis client only; other processes
-// sharing the namespace are unaffected and keep processing jobs.
+// Close stops new Enqueue/Claim calls idempotently without breaking in-flight
+// Ack/Renew/Release calls (matching Queue contract and MemoryQueue parity).
+// Call CloseClient once workers have drained to close the Redis TCP pool.
 func (q *RedisQueue) Close() error {
-	if q.isClosed() {
-		return nil
-	}
-	close(q.closed)
-	return q.client.Close()
+	q.closeOnce.Do(func() { close(q.closed) })
+	return nil
+}
+
+// CloseClient closes the underlying Redis client after in-flight claims have
+// finished Ack/Renew/Release. Idempotent.
+func (q *RedisQueue) CloseClient() error {
+	_ = q.Close()
+	var err error
+	q.clientCloseOnce.Do(func() { err = q.client.Close() })
+	return err
 }
 
 // waitHint looks at the earliest available-job score to avoid polling
 // faster than necessary when the next due job is known; it is a read-only
-// hint, not part of any atomic transition.
+// hint, not part of any atomic transition. Capped at q.poll so a configured
+// PollInterval is never degraded when a future retrying/scheduled job exists.
 func (q *RedisQueue) waitHint(ctx context.Context, now time.Time) (time.Duration, error) {
 	top, err := q.client.ZRangeWithScores(ctx, q.keys.available, 0, 0).Result()
 	if err != nil {
@@ -294,8 +317,12 @@ func (q *RedisQueue) waitHint(ctx context.Context, now time.Time) (time.Duration
 	if wait <= 0 {
 		return 0, nil
 	}
-	if wait > maxPollInterval {
-		wait = maxPollInterval
+	capInterval := q.poll
+	if capInterval <= 0 || capInterval > maxPollInterval {
+		capInterval = maxPollInterval
+	}
+	if wait > capInterval {
+		wait = capInterval
 	}
 	return wait, nil
 }

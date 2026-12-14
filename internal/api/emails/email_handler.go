@@ -23,6 +23,7 @@ import (
 	"github.com/Ferousco-dev/mailx/internal/mail"
 	"github.com/Ferousco-dev/mailx/internal/outbound"
 	"github.com/Ferousco-dev/mailx/internal/storage"
+	"github.com/Ferousco-dev/mailx/internal/tracking"
 )
 
 // v0.20 HTTP idempotency tuning. Retention matches the common (e.g.
@@ -217,13 +218,57 @@ func (h *EmailHandler) acceptOne(ctx context.Context, tenantID string, req sendE
 	// with the same Idempotency-Key does not change the fingerprint — the retry
 	// correctly replays the ORIGINAL accepted (already-rendered) message rather
 	// than re-rendering or conflicting.
+	if req.TopicID != "" {
+		if _, err := h.DB.GetTopic(ctx, tenantID, req.TopicID); err != nil {
+			if errors.Is(err, database.ErrNotFound) {
+				return Email{}, false, httpx.NewError(httpx.ErrNotFoundType, "topic_not_found", "no topic found with that id")
+			}
+			return Email{}, false, httpx.NewError(httpx.ErrInternal, "internal_error", "failed to load topic")
+		}
+	}
+	var unsubURL, unsubMailto string
+	if req.Unsubscribe {
+		// No default mailto: nothing at MailX reads replies to it, so only a
+		// sender-supplied address that the sender handles is advertised.
+		if req.UnsubscribeMailto != "" {
+			unsubMailto, _ = normalizeUnsubscribeMailto(req.UnsubscribeMailto)
+		}
+		if h.TrackingBaseURL != "" && len(h.TrackingSecret) > 0 && len(req.To) > 0 {
+			tok, terr := tracking.Sign(h.TrackingSecret, tracking.Payload{
+				Kind:      tracking.KindUnsubscribe,
+				TenantID:  tenantID,
+				MessageID: id,
+				Recipient: req.To[0],
+				TopicID:   req.TopicID,
+				ExpiresAt: now.Add(tracking.DefaultUnsubscribeTTL).Unix(),
+			})
+			if terr != nil {
+				return Email{}, false, httpx.NewError(httpx.ErrInternal, "internal_error", "failed to sign unsubscribe link")
+			}
+			unsubURL = strings.TrimRight(h.TrackingBaseURL, "/") + "/unsubscribe/" + tok
+		}
+	}
+
+	attachments := req.attachments
+	if len(req.Attachments) > 0 {
+		decoded, aerr := decodeAndValidateAttachments(req.Attachments)
+		if aerr != nil {
+			return Email{}, false, aerr
+		}
+		attachments = decoded
+	}
+
 	built, err := outbound.Build(outbound.Request{
 		From: req.From, To: req.To, Cc: req.Cc, Bcc: req.Bcc,
 		EnvelopeRecipients: req.envelopeRecipients,
 		ReplyTo:            req.ReplyTo,
 		Subject:            subject, Text: text, HTML: html,
-		Attachments: req.attachments,
+		Attachments: attachments,
+		Headers:     req.Headers,
 		MessageID:   h.messageID(id), Date: now,
+		ListUnsubscribeURL:      unsubURL,
+		ListUnsubscribeMailto:   unsubMailto,
+		ListUnsubscribeOneClick: unsubURL != "",
 	})
 	if err != nil {
 		return Email{}, false, httpx.NewError(httpx.ErrValidation, "invalid_message", err.Error())
@@ -236,7 +281,7 @@ func (h *EmailHandler) acceptOne(ctx context.Context, tenantID string, req sendE
 	if aerr != nil {
 		return Email{}, false, aerr
 	}
-	deliverable, aerr := h.checkRecipientsForAcceptance(ctx, tenantID, built.Envelope)
+	deliverable, aerr := h.checkRecipientsForAcceptance(ctx, tenantID, built.Envelope, req.TopicID)
 	if aerr != nil {
 		return Email{}, false, aerr
 	}
@@ -308,6 +353,7 @@ func (h *EmailHandler) acceptOne(ctx context.Context, tenantID string, req sendE
 		Subject: subject, MessageIDHeader: h.messageID(id),
 		Recipients: recipients, AvailableAt: scheduledAt, IdempotencyCompletion: idemCompletion,
 		SenderDomain: fromDomain, UnbilledRecipients: len(recipients) - deliverable,
+		Tags: req.Tags, TopicID: req.TopicID,
 	})
 	if errors.Is(err, database.ErrPlanLimit) {
 		// Out of free emails and credit, decided in the same transaction
@@ -322,6 +368,10 @@ func (h *EmailHandler) acceptOne(ctx context.Context, tenantID string, req sendE
 		return Email{}, false, subscriptions.PlanLimitAPIError(err, true)
 	}
 	if errors.Is(err, database.ErrSenderNotAuthorized) { // domain removed after the pre-check
+		if derr := h.store.Delete(id); derr != nil {
+			h.Abuse.Logger().Error("send_error_content_cleanup_failed", "message_id", id, "error", derr.Error())
+		}
+		h.releaseClaim(tenantID, idemCompletion, idemClaimedAt)
 		return Email{}, false, httpx.NewError(httpx.ErrForbidden, "from_domain_not_authorized", "the From domain is not a verified domain of this account")
 	}
 	if err != nil {
@@ -334,8 +384,24 @@ func (h *EmailHandler) acceptOne(ctx context.Context, tenantID string, req sendE
 		// a request that would otherwise have succeeded.
 		if idemCompletion != nil && errors.Is(err, database.ErrConflict) {
 			if r, ok := h.ReplayIfCompleted(ctx, tenantID, idemCompletion.Operation, idemCompletion.IdempotencyKey, idemCompletion.Fingerprint); ok {
+				if derr := h.store.Delete(id); derr != nil {
+					h.Abuse.Logger().Error("send_replay_content_cleanup_failed", "message_id", id, "error", derr.Error())
+				}
 				return r, true, nil
 			}
+		}
+		// Clean up the uncommitted message content on disk and release our
+		// idempotency claim so retries are not stalled (Audit M15). A commit
+		// error can be ambiguous (connection lost after Postgres committed),
+		// so only delete when the row is confirmed absent: deleting the
+		// content of a saved message would leave a job that can never load.
+		if !h.messageRowExists(tenantID, id) {
+			if derr := h.store.Delete(id); derr != nil {
+				h.Abuse.Logger().Error("send_error_content_cleanup_failed", "message_id", id, "error", derr.Error())
+			}
+		}
+		if !errors.Is(err, database.ErrConflict) {
+			h.releaseClaim(tenantID, idemCompletion, idemClaimedAt)
 		}
 		// The outbox insert is part of the SAME transaction as the
 		// message/recipients: a failure here durably rolls back
@@ -344,7 +410,17 @@ func (h *EmailHandler) acceptOne(ctx context.Context, tenantID string, req sendE
 		return Email{}, false, httpx.NewError(httpx.ErrInternal, "internal_error", "failed to durably record message")
 	}
 
-	return emailFromRow(msg, recipientsFromInputs(id, recipients)), false, nil
+	res := emailFromRow(msg, recipientsFromInputs(id, recipients))
+	res.Tags = req.Tags
+	for _, a := range attachments {
+		res.Attachments = append(res.Attachments, EmailAttachment{
+			Filename:    a.Filename,
+			ContentType: a.ContentType,
+			SizeBytes:   len(a.Content),
+			ContentID:   a.ContentID,
+		})
+	}
+	return res, false, nil
 }
 
 // resolveIdempotency claims (tenantID, operation, idemKey) or discovers
@@ -371,9 +447,13 @@ func (h *EmailHandler) resolveIdempotency(ctx context.Context, tenantID, idemKey
 
 	if claim.Status == database.IdempotencyInProgress {
 		var perr *httpx.APIError
-		claim, perr = h.pollIdempotencyCompletion(ctx, tenantID, idemKey)
+		claim, perr = h.pollIdempotencyCompletion(ctx, tenantID, idemKey, fingerprint)
 		if perr != nil {
 			return Email{}, true, time.Time{}, perr
+		}
+		if claim.Fingerprint != fingerprint {
+			return Email{}, true, time.Time{}, httpx.NewError(httpx.ErrConflictType, "idempotency_key_conflict",
+				"this Idempotency-Key was already used with a different request")
 		}
 	}
 
@@ -422,7 +502,7 @@ func (h *EmailHandler) loadReplay(ctx context.Context, tenantID string, claim da
 // pollIdempotencyCompletion waits, bounded, for a genuinely concurrent
 // duplicate request to finish — never indefinitely, and it stops early if
 // ctx is canceled (the client gave up, so this request should too).
-func (h *EmailHandler) pollIdempotencyCompletion(ctx context.Context, tenantID, idemKey string) (database.IdempotencyRecord, *httpx.APIError) {
+func (h *EmailHandler) pollIdempotencyCompletion(ctx context.Context, tenantID, idemKey, fingerprint string) (database.IdempotencyRecord, *httpx.APIError) {
 	deadline := h.now().Add(IdempotencyPollTimeout)
 	ticker := time.NewTicker(IdempotencyPollInterval)
 	defer ticker.Stop()
@@ -434,7 +514,15 @@ func (h *EmailHandler) pollIdempotencyCompletion(ctx context.Context, tenantID, 
 		case <-ticker.C:
 			claim, err := h.DB.GetIdempotencyKey(ctx, tenantID, idempotency.OperationEmailsCreate, idemKey)
 			if err != nil {
+				if errors.Is(err, database.ErrNotFound) {
+					return database.IdempotencyRecord{}, httpx.NewError(httpx.ErrTemporarilyUnavailable, "idempotency_in_progress",
+						"the prior request with this Idempotency-Key did not complete; retry shortly")
+				}
 				return database.IdempotencyRecord{}, httpx.NewError(httpx.ErrInternal, "internal_error", "failed to check idempotency key status")
+			}
+			if claim.Fingerprint != fingerprint {
+				return database.IdempotencyRecord{}, httpx.NewError(httpx.ErrConflictType, "idempotency_key_conflict",
+					"this Idempotency-Key was already used with a different request")
 			}
 			if claim.Status == database.IdempotencyCompleted {
 				return claim, nil
@@ -515,6 +603,9 @@ func (h *EmailHandler) HandleGet(w http.ResponseWriter, r *http.Request) {
 	}
 
 	resource := emailFromRow(msg, recipients)
+	if tags, err := h.DB.ListMessageTags(r.Context(), msg.ID); err == nil && len(tags) > 0 {
+		resource.Tags = tags
+	}
 	// Body is only available while the message is in flight: once its
 	// content is forgotten there is nothing to load (v0.48).
 	if resource.ContentDeleted {
@@ -528,6 +619,14 @@ func (h *EmailHandler) HandleGet(w http.ResponseWriter, r *http.Request) {
 			}
 			if parsed.HTMLBody != "" {
 				resource.HTML = &parsed.HTMLBody
+			}
+			for _, a := range parsed.Attachments {
+				resource.Attachments = append(resource.Attachments, EmailAttachment{
+					Filename:    a.Filename,
+					ContentType: a.ContentType,
+					SizeBytes:   len(a.Content),
+					ContentID:   a.ContentID,
+				})
 			}
 		}
 	}
@@ -570,7 +669,25 @@ func (h *EmailHandler) HandleList(w http.ResponseWriter, r *http.Request) {
 		status = &s
 	}
 
-	rows, err := h.DB.ListMessages(r.Context(), tenantID, status, limit, after)
+	var tagFilter *database.MessageTag
+	if raw := q.Get("tag"); raw != "" {
+		name, val, ok := strings.Cut(raw, ":")
+		if !ok {
+			name, val, ok = strings.Cut(raw, "=")
+		}
+		if !ok || strings.TrimSpace(name) == "" || strings.TrimSpace(val) == "" {
+			httpx.WriteError(w, r, httpx.NewError(httpx.ErrValidation, "invalid_tag_filter", "tag filter must be in name:value format"))
+			return
+		}
+		tf := database.MessageTag{Name: strings.TrimSpace(name), Value: strings.TrimSpace(val)}
+		if err := database.ValidateMessageTags([]database.MessageTag{tf}); err != nil {
+			httpx.WriteError(w, r, httpx.NewError(httpx.ErrValidation, "invalid_tag_filter", err.Error()))
+			return
+		}
+		tagFilter = &tf
+	}
+
+	rows, err := h.DB.ListMessagesFiltered(r.Context(), tenantID, status, tagFilter, limit, after)
 	if err != nil {
 		httpx.WriteError(w, r, httpx.NewError(httpx.ErrInternal, "internal_error", "failed to list emails"))
 		return
@@ -585,9 +702,16 @@ func (h *EmailHandler) HandleList(w http.ResponseWriter, r *http.Request) {
 		httpx.WriteError(w, r, httpx.NewError(httpx.ErrInternal, "internal_error", "failed to list emails"))
 		return
 	}
+	tagsByMsg, err := h.DB.ListMessageTagsForMessages(r.Context(), ids)
+	if err != nil {
+		httpx.WriteError(w, r, httpx.NewError(httpx.ErrInternal, "internal_error", "failed to list emails"))
+		return
+	}
 	resp := EmailList{Data: make([]Email, 0, len(rows))}
 	for _, msg := range rows {
-		resp.Data = append(resp.Data, emailFromRow(msg, recipients[msg.ID]))
+		e := emailFromRow(msg, recipients[msg.ID])
+		e.Tags = tagsByMsg[msg.ID]
+		resp.Data = append(resp.Data, e)
 	}
 	if len(rows) == limit {
 		last := rows[len(rows)-1]
@@ -628,4 +752,14 @@ func (h *EmailHandler) authorizeAndSign(ctx context.Context, tenantID, envelopeF
 		return "", "", httpx.NewError(httpx.ErrTemporarilyUnavailable, "dkim_signing_unavailable", "message signing is unavailable for this domain right now; retry later")
 	}
 	return fromDomain, string(out), nil
+}
+
+// messageRowExists reports whether the message row was committed. It uses
+// its own short context because the request context may already be done.
+// When the answer is unknown it reports true, so content is kept.
+func (h *EmailHandler) messageRowExists(tenantID, id string) bool {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	_, err := h.DB.GetMessage(ctx, tenantID, id)
+	return !errors.Is(err, database.ErrNotFound)
 }

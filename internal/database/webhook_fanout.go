@@ -48,6 +48,9 @@ func (db *DB) FanOutWebhookEvents(ctx context.Context, limit int) (FanOutResult,
 		events = append(events, e)
 	}
 	rows.Close()
+	if err := rows.Err(); err != nil {
+		return FanOutResult{}, fmt.Errorf("database: iterate fan-out events: %w", normalizeErr(err))
+	}
 
 	result := FanOutResult{Events: len(events)}
 	for _, event := range events {
@@ -72,6 +75,9 @@ func (db *DB) FanOutWebhookEvents(ctx context.Context, limit int) (FanOutResult,
 				ids = append(ids, id)
 			}
 			subs.Close()
+			if err := subs.Err(); err != nil {
+				return FanOutResult{}, fmt.Errorf("database: iterate webhook subscriptions: %w", normalizeErr(err))
+			}
 			for _, subscriptionID := range ids {
 				deliveryID, err := newID()
 				if err != nil {

@@ -178,6 +178,11 @@ func (db *DB) claimWebhookOnce(ctx context.Context, now time.Time, lease time.Du
 	if err := tx.Commit(ctx); err != nil {
 		return ClaimedWebhookDelivery{}, "", fmt.Errorf("database: commit webhook claim: %w", normalizeErr(err))
 	}
+	// Best-effort load of message tags for inclusion in webhook payloads
+	// (runs outside the claim tx; ignores undefined_table on rolled-back schemas).
+	if tags, terr := db.ListMessageTags(ctx, out.Event.MessageID); terr == nil && len(tags) > 0 {
+		out.Event.Tags = tags
+	}
 	return out, "", nil
 }
 

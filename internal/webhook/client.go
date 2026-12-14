@@ -83,13 +83,19 @@ func payloadFor(event database.Event) (EventEnvelope, error) {
 	// tenant's own recipient address — not cross-tenant data) and, for bounces,
 	// the RFC 3463 enhanced status. Never the raw DSN/diagnostic text or any
 	// internal correlation token (see docs/design/design-v0.32.md "Events").
-	if publicType == EventBounced || publicType == EventComplained {
+	if publicType == EventBounced || publicType == EventComplained || publicType == EventUnsubscribed {
 		if v, ok := event.Metadata["recipient"]; ok {
 			data["recipient"] = v
 		}
 		if v, ok := event.Metadata["enhanced_status"]; ok {
 			data["enhanced_status"] = v
 		}
+		if v, ok := event.Metadata["topic_id"]; ok {
+			data["topic_id"] = v
+		}
+	}
+	if len(event.Tags) > 0 {
+		data["tags"] = event.Tags
 	}
 	return EventEnvelope{ID: event.ID, Type: publicType, APIVersion: APIVersion, CreatedAt: event.OccurredAt, Data: data}, nil
 }

@@ -11,6 +11,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"strings"
 	"sync"
 	"time"
 
@@ -24,6 +25,7 @@ import (
 	"github.com/Ferousco-dev/mailx/internal/ratelimit"
 	"github.com/Ferousco-dev/mailx/internal/storage"
 	"github.com/Ferousco-dev/mailx/internal/suppression"
+	"github.com/Ferousco-dev/mailx/internal/tracking"
 )
 
 const (
@@ -89,21 +91,31 @@ func WithLogger(l *slog.Logger) Option {
 }
 func WithMetrics(m *observability.Metrics) Option { return func(e *Expander) { e.metrics = m } }
 func WithOnError(fn func(error)) Option           { return func(e *Expander) { e.onError = fn } }
+func WithUnsubscribe(baseURL string, secret []byte) Option {
+	return func(e *Expander) {
+		e.unsubBaseURL = strings.TrimRight(strings.TrimSpace(baseURL), "/")
+		if len(secret) > 0 {
+			e.unsubSecret = append([]byte(nil), secret...)
+		}
+	}
+}
 
 // Expander polls for broadcasts needing work (mirrors internal/dispatch's
 // outbox-polling pattern) and advances each by one bounded step.
 type Expander struct {
-	db        *database.DB
-	store     *storage.FileStore
-	dkim      *dkim.Service
-	limiter   Limiter
-	policy    ratelimit.Policy
-	msgDomain string
-	now       func() time.Time
-	interval  time.Duration
-	log       *slog.Logger
-	metrics   *observability.Metrics
-	onError   func(error)
+	db           *database.DB
+	store        *storage.FileStore
+	dkim         *dkim.Service
+	limiter      Limiter
+	policy       ratelimit.Policy
+	msgDomain    string
+	now          func() time.Time
+	interval     time.Duration
+	log          *slog.Logger
+	metrics      *observability.Metrics
+	unsubBaseURL string
+	unsubSecret  []byte
+	onError      func(error)
 
 	// heldBack maps broadcasts stopped for lack of credit to when they may be
 	// tried again, so they do not fill every claim slot (see tick).
@@ -238,6 +250,19 @@ func (e *Expander) process(ctx context.Context, b database.Broadcast) {
 // recipient 'pending' for a later tick — this IS the broadcast's
 // backpressure: it never bypasses v0.31, it just proceeds more slowly.
 func (e *Expander) materializeBatch(ctx context.Context, b database.Broadcast, fromDomain string, pending []database.BroadcastRecipient) {
+	releaseRemaining := func(fromIdx int) {
+		if fromIdx >= len(pending) {
+			return
+		}
+		ids := make([]string, 0, len(pending)-fromIdx)
+		for _, rem := range pending[fromIdx:] {
+			ids = append(ids, rem.ID)
+		}
+		if err := e.db.ReleaseBroadcastRecipients(ctx, ids); err != nil {
+			e.onError(fmt.Errorf("broadcast %s: release claimed recipients: %w", b.ID, err))
+		}
+	}
+
 	keys := make([]string, 0, len(pending))
 	keyOf := make(map[string]string, len(pending))
 	for _, r := range pending {
@@ -249,10 +274,32 @@ func (e *Expander) materializeBatch(ctx context.Context, b database.Broadcast, f
 	suppressed, err := e.db.SuppressedForTenant(ctx, b.TenantID, keys)
 	if err != nil {
 		e.onError(fmt.Errorf("broadcast %s: suppression check: %w", b.ID, err))
+		releaseRemaining(0)
 		return // unknown suppression state: fail safe, retry next tick, no sends
 	}
+	if b.TopicID != nil && *b.TopicID != "" {
+		topicUnsubs, terr := e.db.TopicUnsubscribedForTenant(ctx, b.TenantID, *b.TopicID, keys)
+		if terr != nil {
+			e.onError(fmt.Errorf("broadcast %s: topic unsubscribe check: %w", b.ID, terr))
+			releaseRemaining(0)
+			return
+		}
+		for k := range topicUnsubs {
+			suppressed[k] = true
+		}
+	}
 
-	for _, r := range pending {
+	for i, r := range pending {
+		if ctx.Err() != nil {
+			releaseCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			defer cancel()
+			ids := make([]string, 0, len(pending)-i)
+			for _, rem := range pending[i:] {
+				ids = append(ids, rem.ID)
+			}
+			_ = e.db.ReleaseBroadcastRecipients(releaseCtx, ids)
+			return
+		}
 		if suppressed[keyOf[r.ID]] {
 			if err := e.db.MarkBroadcastRecipientSuppressed(ctx, r.ID); err != nil {
 				e.onError(fmt.Errorf("broadcast recipient %s: mark suppressed: %w", r.ID, err))
@@ -276,12 +323,14 @@ func (e *Expander) materializeBatch(ctx context.Context, b database.Broadcast, f
 			if reason == "no_credit" {
 				e.holdBack(b.ID)
 			}
+			releaseRemaining(i)
 			e.metrics.BroadcastExpansionBatch("materialize", reason)
-			return // stop this batch; unprocessed rows stay 'pending' for the next tick
+			return // stop this batch; unprocessed rows stay 'pending' and unclaimed
 		}
 
 		if err := e.materializeOne(ctx, b, fromDomain, r); err != nil {
 			if errors.Is(err, database.ErrBroadcastStateConflict) {
+				releaseRemaining(i)
 				return
 			}
 			if errors.Is(err, database.ErrPlanLimit) {
@@ -289,6 +338,7 @@ func (e *Expander) materializeBatch(ctx context.Context, b database.Broadcast, f
 				// broadcast waits, pending, until a top-up or tomorrow's
 				// free allowance. Nobody is dropped.
 				e.holdBack(b.ID)
+				releaseRemaining(i)
 				e.metrics.BroadcastExpansionBatch("materialize", "no_credit")
 				return
 			}
@@ -368,7 +418,31 @@ func (e *Expander) admitCapacity(ctx context.Context, b database.Broadcast) bool
 // retry (retries re-enter this function only via the idempotency check in
 // materializeBatch, which skips straight past this on a second attempt).
 func (e *Expander) materializeOne(ctx context.Context, b database.Broadcast, fromDomain string, r database.BroadcastRecipient) error {
+	now := e.now()
+	var unsubURL string
+	if e.unsubBaseURL != "" && len(e.unsubSecret) > 0 {
+		topicID := ""
+		if b.TopicID != nil {
+			topicID = *b.TopicID
+		}
+		tok, err := tracking.Sign(e.unsubSecret, tracking.Payload{
+			Kind:      tracking.KindUnsubscribe,
+			TenantID:  b.TenantID,
+			MessageID: r.ID,
+			Recipient: r.Email,
+			TopicID:   topicID,
+			ExpiresAt: now.Add(tracking.DefaultUnsubscribeTTL).Unix(),
+		})
+		if err == nil {
+			unsubURL = e.unsubBaseURL + "/unsubscribe/" + tok
+		}
+	}
 	vars := mergeVariables(b.Variables, r)
+	if unsubURL != "" {
+		if _, exists := vars["unsubscribe_url"]; !exists {
+			vars["unsubscribe_url"] = unsubURL
+		}
+	}
 	rendered, err := emailtemplate.Render(b.SubjectTemplate, b.TextTemplate, b.HTMLTemplate, vars)
 	if err != nil {
 		// Deterministic: the same frozen template+variables will render the
@@ -376,12 +450,17 @@ func (e *Expander) materializeOne(ctx context.Context, b database.Broadcast, fro
 		// counter (see errDeterministic's doc).
 		return fmt.Errorf("render: %w: %w", errDeterministic, err)
 	}
-	now := e.now()
 	messageID := "<" + r.ID + "@" + e.msgDomain + ">"
+	// No mailto: unsubscribe address. Nothing at MailX reads mail sent to
+	// one, so the one-click https link is the only advertised method.
+	unsubMailto := ""
 	built, err := outbound.Build(outbound.Request{
 		From: b.FromAddress, To: []string{r.Email}, ReplyTo: b.ReplyTo,
 		Subject: rendered.Subject, Text: rendered.Text, HTML: rendered.HTML,
 		MessageID: messageID, Date: now,
+		ListUnsubscribeURL:      unsubURL,
+		ListUnsubscribeMailto:   unsubMailto,
+		ListUnsubscribeOneClick: unsubURL != "",
 	})
 	if err != nil {
 		// Deterministic: fixed inputs (frozen subject/text/html, fixed
@@ -428,6 +507,7 @@ func (e *Expander) materializeOne(ctx context.Context, b database.Broadcast, fro
 		Recipients:                  []database.RecipientInput{{Address: built.Envelope[0], HeaderKind: &role}},
 		SenderDomain:                fromDomain,
 		RequireBroadcastRecipientID: r.ID,
+		TopicID:                     derefString(b.TopicID),
 	})
 	if errors.Is(err, database.ErrBroadcastStateConflict) || errors.Is(err, database.ErrPlanLimit) {
 		var delErr error
@@ -506,4 +586,11 @@ func mergeVariables(global map[string]string, r database.BroadcastRecipient) map
 	}
 	vars["email"] = r.Email
 	return vars
+}
+
+func derefString(s *string) string {
+	if s == nil {
+		return ""
+	}
+	return *s
 }

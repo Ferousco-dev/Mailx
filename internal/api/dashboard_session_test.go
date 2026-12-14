@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -72,7 +73,10 @@ func TestUnverifiedOwnerIsRefused(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	org, err := d.svc.CreateOrganization(ctx, s.Human.ID, "Fresh", "")
+	if _, err := d.svc.CreateOrganization(ctx, s.Human.ID, "Fresh", ""); !errors.Is(err, humanauth.ErrEmailNotVerified) {
+		t.Fatalf("CreateOrganization unverified = %v, want ErrEmailNotVerified", err)
+	}
+	org, err := d.db.CreateOrganization(ctx, s.Human.ID, "Fresh")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -129,7 +133,7 @@ func TestUnverifiedCannotReadMembersOrInvite(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	org, err := d.svc.CreateOrganization(ctx, s.Human.ID, "Fresh", "")
+	org, err := d.db.CreateOrganization(ctx, s.Human.ID, "Fresh")
 	if err != nil {
 		t.Fatal(err)
 	}

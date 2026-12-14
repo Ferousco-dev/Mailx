@@ -29,13 +29,14 @@ const (
 	EventComplained EventType = "complained"
 	// EventOpened/EventClicked (v0.43) are opt-in, unreliable-by-nature
 	// engagement signals — never treated as proof a human read a message.
-	EventOpened  EventType = "opened"
-	EventClicked EventType = "clicked"
+	EventOpened       EventType = "opened"
+	EventClicked      EventType = "clicked"
+	EventUnsubscribed EventType = "unsubscribed"
 )
 
 func (e EventType) valid() bool {
 	switch e {
-	case EventQueued, EventDeliveryAttempted, EventDelivered, EventDeferred, EventBounced, EventFailed, EventSuppressed, EventComplained, EventOpened, EventClicked:
+	case EventQueued, EventDeliveryAttempted, EventDelivered, EventDeferred, EventBounced, EventFailed, EventSuppressed, EventComplained, EventOpened, EventClicked, EventUnsubscribed:
 		return true
 	}
 	return false
@@ -64,6 +65,8 @@ func PublicEventType(e EventType) (string, bool) {
 		return "email.opened", true
 	case EventClicked:
 		return "email.clicked", true
+	case EventUnsubscribed:
+		return "email.unsubscribed", true
 	default:
 		return "", false
 	}
@@ -78,6 +81,7 @@ type Event struct {
 	OccurredAt            time.Time
 	Metadata              map[string]any
 	DeliveryAttemptNumber *int
+	Tags                  []MessageTag
 }
 
 // AppendEvent inserts one event. Metadata is small, genuinely
@@ -211,7 +215,7 @@ func (db *DB) listTenantEvents(ctx context.Context, tenantID string, limit int, 
 		FROM events
 		WHERE tenant_id = $1
 		  AND ($2::timestamptz IS NULL OR (occurred_at, id) < ($2, $3))
-		  AND (NOT $5 OR event_type IN ('queued','delivered','deferred','failed','bounced','suppressed','complained','opened','clicked'))
+		  AND (NOT $5 OR event_type IN ('queued','delivered','deferred','failed','bounced','suppressed','complained','opened','clicked','unsubscribed'))
 		ORDER BY occurred_at DESC, id DESC
 		LIMIT $4`,
 		tenantID, afterTime, afterID, limit, publicOnly,

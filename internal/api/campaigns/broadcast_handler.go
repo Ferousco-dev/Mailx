@@ -46,7 +46,8 @@ type createBroadcastRequest struct {
 	// is part of the idempotency fingerprint like every other field, so a
 	// retry with the same key but a different send_at conflicts (409)
 	// rather than silently rescheduling.
-	SendAt *string `json:"send_at"`
+	SendAt  *string `json:"send_at"`
+	TopicID string  `json:"topic_id,omitempty"`
 }
 
 // BroadcastResource never claims delivery: status values are orchestration
@@ -58,6 +59,7 @@ type BroadcastResource struct {
 	Name       string     `json:"name"`
 	AudienceID string     `json:"audience_id"`
 	TemplateID string     `json:"template_id"`
+	TopicID    *string    `json:"topic_id,omitempty"`
 	From       string     `json:"from"`
 	ReplyTo    string     `json:"reply_to,omitempty"`
 	Status     string     `json:"status"`
@@ -86,7 +88,7 @@ type BroadcastRecipientList struct {
 
 func broadcastFromRow(b database.Broadcast) BroadcastResource {
 	return BroadcastResource{ID: b.ID, Name: b.Name, AudienceID: b.AudienceID, TemplateID: b.TemplateID,
-		From: b.FromAddress, ReplyTo: b.ReplyTo, Status: b.Status, SendAt: b.SendAt, CreatedAt: b.CreatedAt, UpdatedAt: b.UpdatedAt}
+		TopicID: b.TopicID, From: b.FromAddress, ReplyTo: b.ReplyTo, Status: b.Status, SendAt: b.SendAt, CreatedAt: b.CreatedAt, UpdatedAt: b.UpdatedAt}
 }
 
 func (h *BroadcastHandler) HandleCreate(w http.ResponseWriter, r *http.Request) {
@@ -152,6 +154,19 @@ func (h *BroadcastHandler) HandleCreate(w http.ResponseWriter, r *http.Request) 
 		httpx.WriteError(w, r, httpx.NewError(httpx.ErrInternal, "internal_error", "failed to load template"))
 		return
 	}
+	var topicID *string
+	if req.TopicID != "" {
+		if _, err := h.DB.GetTopic(r.Context(), tenantID, req.TopicID); err != nil {
+			if errors.Is(err, database.ErrNotFound) {
+				httpx.WriteError(w, r, httpx.NewError(httpx.ErrNotFoundType, "topic_not_found", "no topic found with that id"))
+				return
+			}
+			httpx.WriteError(w, r, httpx.NewError(httpx.ErrInternal, "internal_error", "failed to load topic"))
+			return
+		}
+		tid := req.TopicID
+		topicID = &tid
+	}
 	fromDomain, err := domain.FromDomain(req.From)
 	if err != nil {
 		httpx.WriteError(w, r, httpx.NewError(httpx.ErrValidation, "invalid_from", "the From address does not have a valid domain"))
@@ -190,7 +205,7 @@ func (h *BroadcastHandler) HandleCreate(w http.ResponseWriter, r *http.Request) 
 		TenantID: tenantID, AudienceID: aud.ID, TemplateID: tmpl.ID, Name: req.Name,
 		FromAddress: req.From, ReplyTo: req.ReplyTo,
 		SubjectTemplate: tmpl.Subject, TextTemplate: tmpl.Text, HTMLTemplate: tmpl.HTML,
-		Variables: req.Variables, SendAt: sendAt, IdempotencyCompletion: completion,
+		Variables: req.Variables, SendAt: sendAt, TopicID: topicID, IdempotencyCompletion: completion,
 	})
 	if err != nil {
 		if completion != nil && errors.Is(err, database.ErrConflict) {
@@ -224,7 +239,7 @@ func validateBroadcastRequest(req createBroadcastRequest, now time.Time) (sendAt
 	if strings.TrimSpace(req.From) == "" {
 		return nil, httpx.NewError(httpx.ErrValidation, "missing_from", "from is required")
 	}
-	if err := emailtemplate.ValidateVariables(req.Variables); err != nil {
+	if err := emailtemplate.ValidateBroadcastVariables(req.Variables); err != nil {
 		return nil, httpx.NewError(httpx.ErrValidation, "invalid_variables", err.Error())
 	}
 	return httpx.ParseSendAt(req.SendAt, now)
@@ -244,9 +259,12 @@ func (h *BroadcastHandler) resolveIdempotency(ctx context.Context, tenantID, ide
 	}
 	if claim.Status == database.IdempotencyInProgress {
 		var perr *httpx.APIError
-		claim, perr = h.pollIdempotencyCompletion(ctx, tenantID, idemKey)
+		claim, perr = h.pollIdempotencyCompletion(ctx, tenantID, idemKey, fingerprint)
 		if perr != nil {
 			return BroadcastResource{}, true, perr
+		}
+		if claim.Fingerprint != fingerprint {
+			return BroadcastResource{}, true, httpx.NewError(httpx.ErrConflictType, "idempotency_key_conflict", "this Idempotency-Key was already used with a different request")
 		}
 	}
 	resp, ok := h.loadReplay(ctx, tenantID, claim)
@@ -275,7 +293,7 @@ func (h *BroadcastHandler) loadReplay(ctx context.Context, tenantID string, clai
 	return broadcastFromRow(b), true
 }
 
-func (h *BroadcastHandler) pollIdempotencyCompletion(ctx context.Context, tenantID, idemKey string) (database.IdempotencyRecord, *httpx.APIError) {
+func (h *BroadcastHandler) pollIdempotencyCompletion(ctx context.Context, tenantID, idemKey, fingerprint string) (database.IdempotencyRecord, *httpx.APIError) {
 	deadline := h.Now().Add(emails.IdempotencyPollTimeout)
 	ticker := time.NewTicker(emails.IdempotencyPollInterval)
 	defer ticker.Stop()
@@ -286,7 +304,13 @@ func (h *BroadcastHandler) pollIdempotencyCompletion(ctx context.Context, tenant
 		case <-ticker.C:
 			claim, err := h.DB.GetIdempotencyKey(ctx, tenantID, idempotency.OperationBroadcastsCreate, idemKey)
 			if err != nil {
+				if errors.Is(err, database.ErrNotFound) {
+					return database.IdempotencyRecord{}, httpx.NewError(httpx.ErrTemporarilyUnavailable, "idempotency_in_progress", "the prior request with this Idempotency-Key did not complete; retry shortly")
+				}
 				return database.IdempotencyRecord{}, httpx.NewError(httpx.ErrInternal, "internal_error", "failed to check idempotency key status")
+			}
+			if claim.Fingerprint != fingerprint {
+				return database.IdempotencyRecord{}, httpx.NewError(httpx.ErrConflictType, "idempotency_key_conflict", "this Idempotency-Key was already used with a different request")
 			}
 			if claim.Status == database.IdempotencyCompleted {
 				return claim, nil

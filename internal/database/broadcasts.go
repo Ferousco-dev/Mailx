@@ -30,6 +30,7 @@ type Broadcast struct {
 	SendAt             *time.Time
 	AudienceSnapshotAt time.Time
 	SnapshotComplete   bool
+	TopicID            *string
 	CreatedAt          time.Time
 	UpdatedAt          time.Time
 }
@@ -48,6 +49,10 @@ type NewBroadcast struct {
 	// SendAt is nil for immediate expansion (unchanged v0.36 behavior) or a
 	// future instant; validated (RFC3339, not-in-past) by the API layer.
 	SendAt *time.Time
+	// TopicID optionally binds this broadcast to a subscription topic so
+	// topic-level unsubscribes are honored and one-click unsubscribe links
+	// opt out only of that topic (Item 15).
+	TopicID *string
 	// IdempotencyCompletion, if set, completes that claim IN THE SAME
 	// transaction as the broadcast insert (mirrors InsertMessage).
 	IdempotencyCompletion *IdempotencyCompletion
@@ -80,14 +85,14 @@ type BroadcastRecipientCursor struct {
 
 const broadcastColumns = `id, tenant_id, audience_id, template_id, name, from_address, reply_to,
 	subject_template, text_template, html_template, variables, status, coalesce(failure_reason,''),
-	send_at, audience_snapshot_at, snapshot_complete, created_at, updated_at`
+	send_at, audience_snapshot_at, snapshot_complete, topic_id, created_at, updated_at`
 
 func scanBroadcast(row rowScanner) (Broadcast, error) {
 	var b Broadcast
 	var vars []byte
 	err := row.Scan(&b.ID, &b.TenantID, &b.AudienceID, &b.TemplateID, &b.Name, &b.FromAddress, &b.ReplyTo,
 		&b.SubjectTemplate, &b.TextTemplate, &b.HTMLTemplate, &vars, &b.Status, &b.FailureReason,
-		&b.SendAt, &b.AudienceSnapshotAt, &b.SnapshotComplete, &b.CreatedAt, &b.UpdatedAt)
+		&b.SendAt, &b.AudienceSnapshotAt, &b.SnapshotComplete, &b.TopicID, &b.CreatedAt, &b.UpdatedAt)
 	if err != nil {
 		return Broadcast{}, normalizeErr(err)
 	}
@@ -131,11 +136,11 @@ func (db *DB) CreateBroadcast(ctx context.Context, in NewBroadcast) (Broadcast, 
 
 	b, err := scanBroadcast(tx.QueryRow(ctx, `
 		INSERT INTO broadcasts (id, tenant_id, audience_id, template_id, name, from_address, reply_to,
-			subject_template, text_template, html_template, variables, send_at, audience_snapshot_at)
-		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12, now())
+			subject_template, text_template, html_template, variables, send_at, topic_id, audience_snapshot_at)
+		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13, now())
 		RETURNING `+broadcastColumns,
 		id, in.TenantID, in.AudienceID, in.TemplateID, in.Name, in.FromAddress, in.ReplyTo,
-		in.SubjectTemplate, in.TextTemplate, in.HTMLTemplate, varsJSON, in.SendAt))
+		in.SubjectTemplate, in.TextTemplate, in.HTMLTemplate, varsJSON, in.SendAt, in.TopicID))
 	if err != nil {
 		return Broadcast{}, fmt.Errorf("database: create broadcast: %w", normalizeErr(err))
 	}

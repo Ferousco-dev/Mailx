@@ -147,6 +147,13 @@ func (p *WorkerPool) safeDeliver(ctx context.Context, claim database.ClaimedWebh
 		return
 	}
 	outcome := p.client.Deliver(ctx, claim, secret)
+	if ctx.Err() != nil && outcome.Status != "succeeded" {
+		// Graceful shutdown canceled an in-flight delivery before a final
+		// response arrived: leave the durable lease to expire so another worker
+		// retries it (Audit M7). The reclaim still counts as an attempt, so an
+		// interrupted delivery uses one retry, but it is never left stuck.
+		return
+	}
 	p.complete(claim, outcome)
 }
 

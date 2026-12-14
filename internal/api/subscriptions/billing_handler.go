@@ -38,10 +38,11 @@ const PlanPeriod = 30 * 24 * time.Hour
 const MaxWebhookBody = 1 << 20
 
 type BillingHandler struct {
-	DB  *database.DB
-	Cfg *BillingConfig
-	Now func() time.Time
-	Log *slog.Logger
+	DB                   *database.DB
+	Cfg                  *BillingConfig
+	RequireEmailVerified bool
+	Now                  func() time.Time
+	Log                  *slog.Logger
 }
 
 // PlanLimitAPIError maps a database.ErrPlanLimit to the API error shape;
@@ -118,6 +119,10 @@ func (h *BillingHandler) HandleCheckout(w http.ResponseWriter, r *http.Request) 
 	owner, err := h.DB.GetHuman(r.Context(), humanID)
 	if err != nil {
 		httpx.WriteError(w, r, httpx.NewError(httpx.ErrInternal, "internal_error", "failed to load account"))
+		return
+	}
+	if h.RequireEmailVerified && owner.EmailVerifiedAt == nil {
+		httpx.WriteError(w, r, httpx.NewError(httpx.ErrForbidden, "email_not_verified", "confirm your email to continue"))
 		return
 	}
 	res, err := h.Cfg.Paystack.InitializeTransaction(r.Context(), owner.Email, req.AmountCents,

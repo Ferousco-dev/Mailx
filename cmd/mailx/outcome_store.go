@@ -43,6 +43,9 @@ var _ worker.MemberRoutingGate = databaseOutcomeStore{}
 // unrecognized member holds instead of exhausting real retry attempts.
 var _ worker.MemberRegistryGate = databaseOutcomeStore{}
 
+// databaseOutcomeStore also handles reserved @test.mailx.dev test-mode outcomes.
+var _ worker.TestModeGate = databaseOutcomeStore{}
+
 func (s databaseOutcomeStore) Load(ctx context.Context, messageID string) (worker.DurableDeliveryState, error) {
 	durable, err := s.db.LoadDeliveryState(ctx, messageID)
 	if err != nil {
@@ -176,6 +179,11 @@ func (s databaseOutcomeStore) RecordSuppressed(ctx context.Context, messageID st
 		return worker.ErrOutcomeAlreadyTerminal
 	}
 	return err
+}
+
+// RecordTestOutcomes implements worker.TestModeGate.
+func (s databaseOutcomeStore) RecordTestOutcomes(ctx context.Context, messageID string, outcomes []database.TestOutcome) error {
+	return s.db.RecordTestOutcomes(ctx, messageID, outcomes)
 }
 
 func decisionToDatabase(decision retry.Decision) database.Decision {

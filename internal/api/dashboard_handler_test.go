@@ -76,6 +76,7 @@ func newDashFixture(t *testing.T, d dashAPI) dashFixture {
 	if err != nil {
 		t.Fatal(err)
 	}
+	markVerified(t, d.db, owner.Human.ID)
 	org, err := d.svc.CreateOrganization(ctx, owner.Human.ID, "Acme", "")
 	if err != nil {
 		t.Fatal(err)
@@ -95,7 +96,7 @@ func newDashFixture(t *testing.T, d dashAPI) dashFixture {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, h := range []humanauth.Session{owner, member, outsider} {
+	for _, h := range []humanauth.Session{member, outsider} {
 		markVerified(t, d.db, h.Human.ID)
 	}
 	return dashFixture{owner: owner, member: member, outsider: outsider, orgID: org.ID}

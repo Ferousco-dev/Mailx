@@ -104,6 +104,11 @@ type NewMessage struct {
 	// UnbilledRecipients is how many of Recipients are suppressed and will
 	// never be attempted; they are recorded but not charged (DEC-259).
 	UnbilledRecipients int
+	// Tags are optional caller-supplied key/value labels stored in message_tags.
+	Tags []MessageTag
+	// TopicID, when set, is the subscription topic the message is sent
+	// under; the worker skips recipients who opted out of it.
+	TopicID string
 }
 
 // ErrSenderNotAuthorized means the tenant does not (or no longer does) own the
@@ -257,6 +262,10 @@ func (db *DB) InsertMessage(ctx context.Context, in NewMessage) (Message, error)
 		batch.Queue(`INSERT INTO recipients (id, message_id, address, header_kind) VALUES ($1, $2, $3, $4)`,
 			rid, msg.ID, r.Address, r.HeaderKind)
 	}
+	for _, t := range in.Tags {
+		batch.Queue(`INSERT INTO message_tags (message_id, tenant_id, name, value) VALUES ($1, $2, $3, $4)`,
+			msg.ID, in.TenantID, t.Name, t.Value)
+	}
 	results := tx.SendBatch(ctx, batch)
 	for range in.Recipients {
 		if _, err := results.Exec(); err != nil {
@@ -264,8 +273,19 @@ func (db *DB) InsertMessage(ctx context.Context, in NewMessage) (Message, error)
 			return Message{}, fmt.Errorf("database: insert recipient: %w", normalizeErr(err))
 		}
 	}
+	for range in.Tags {
+		if _, err := results.Exec(); err != nil {
+			_ = results.Close()
+			return Message{}, fmt.Errorf("database: insert message tag: %w", normalizeErr(err))
+		}
+	}
 	if err := results.Close(); err != nil {
 		return Message{}, fmt.Errorf("database: close recipient batch: %w", normalizeErr(err))
+	}
+	if in.TopicID != "" {
+		if _, err := tx.Exec(ctx, `UPDATE messages SET topic_id = $2 WHERE id = $1`, msg.ID, in.TopicID); err != nil {
+			return Message{}, fmt.Errorf("database: set message topic: %w", normalizeErr(err))
+		}
 	}
 
 	eventID, err := newID()

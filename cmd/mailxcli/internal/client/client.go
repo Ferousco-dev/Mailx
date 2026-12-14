@@ -132,16 +132,33 @@ type Email struct {
 	ContentDeleted bool       `json:"content_deleted"`
 }
 
+// Attachment is a base64-encoded file uploaded on POST /v1/emails.
+type Attachment struct {
+	Filename    string `json:"filename"`
+	Content     string `json:"content"`
+	ContentType string `json:"content_type,omitempty"`
+	ContentID   string `json:"content_id,omitempty"`
+}
+
+// Tag is a key/value label attached to an email.
+type Tag struct {
+	Name  string `json:"name"`
+	Value string `json:"value"`
+}
+
 // SendRequest is the body of POST /v1/emails.
 type SendRequest struct {
-	From    string   `json:"from"`
-	To      []string `json:"to"`
-	Cc      []string `json:"cc,omitempty"`
-	Bcc     []string `json:"bcc,omitempty"`
-	ReplyTo string   `json:"reply_to,omitempty"`
-	Subject string   `json:"subject,omitempty"`
-	HTML    string   `json:"html,omitempty"`
-	Text    string   `json:"text,omitempty"`
+	From        string            `json:"from"`
+	To          []string          `json:"to"`
+	Cc          []string          `json:"cc,omitempty"`
+	Bcc         []string          `json:"bcc,omitempty"`
+	ReplyTo     string            `json:"reply_to,omitempty"`
+	Subject     string            `json:"subject,omitempty"`
+	HTML        string            `json:"html,omitempty"`
+	Text        string            `json:"text,omitempty"`
+	Attachments []Attachment      `json:"attachments,omitempty"`
+	Headers     map[string]string `json:"headers,omitempty"`
+	Tags        []Tag             `json:"tags,omitempty"`
 }
 
 // NewIdempotencyKey returns a random key so a retried send is not sent twice.
@@ -304,6 +321,11 @@ func (c *Client) PollLogin(ctx context.Context, deviceCode string) (LoginResult,
 	var out LoginResult
 	err := c.do(ctx, http.MethodPost, "/v1/cli/login/token", nil, map[string]string{"device_code": deviceCode}, nil, &out)
 	return out, err
+}
+
+// Logout revokes the client's API key on the server.
+func (c *Client) Logout(ctx context.Context) error {
+	return c.do(ctx, http.MethodPost, "/v1/cli/logout", nil, nil, nil, nil)
 }
 
 // ErrorCode is the API error code in err, or "".

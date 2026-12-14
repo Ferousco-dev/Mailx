@@ -720,7 +720,17 @@ func TestAttemptErrorNotRetryableDefensivelyAcks(t *testing.T) {
 	if err := q.Enqueue(context.Background(), queue.Job{ID: "j1", MessageID: "m1"}); err != nil {
 		t.Fatal(err)
 	}
-	runPoolUntilIdle(t, p, q, 2*time.Second)
+	// Wait on the queue itself, not on the attempt count: the attempt is
+	// recorded before the ack lands, so cancelling at that point races it.
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() { p.Run(ctx); close(done) }()
+	deadline := time.Now().Add(2 * time.Second)
+	for q.Len() != 0 && time.Now().Before(deadline) {
+		time.Sleep(5 * time.Millisecond)
+	}
+	cancel()
+	<-done
 
 	if q.Len() != 0 {
 		t.Fatalf("ErrNotRetryable must be handled defensively via ack (stop the loop), Len=%d", q.Len())

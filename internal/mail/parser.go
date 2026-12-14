@@ -86,7 +86,7 @@ func interpretTopLevelBody(message *Message, mediaType string, parameters map[st
 		return err
 	}
 	if disposition == "attachment" {
-		return addAttachment(message, []byte(message.Body), mediaType, parameters, dispositionParameters, message.ContentTransferEncoding)
+		return addAttachment(message, []byte(message.Body), mediaType, parameters, dispositionParameters, message.ContentTransferEncoding, "")
 	}
 
 	switch mediaType {
@@ -104,6 +104,11 @@ func interpretTopLevelBody(message *Message, mediaType string, parameters map[st
 			return err
 		}
 		return parseMultipartMixed(message, parameters["boundary"])
+	case "multipart/related":
+		if err := requireIdentityTransferEncoding(message.ContentTransferEncoding); err != nil {
+			return err
+		}
+		return parseMultipart(message, message.Body, "multipart/related", parameters["boundary"], 1)
 	}
 	return nil
 }
@@ -131,8 +136,11 @@ func interpretPart(message *Message, part *multipart.Part, content []byte, depth
 		return err
 	}
 	mediaType, parameters := partMediaType(part)
-	if disposition == "attachment" {
-		return addAttachment(message, content, mediaType, parameters, dispositionParameters, part.Header.Get("Content-Transfer-Encoding"))
+	cid := strings.Trim(strings.TrimSpace(part.Header.Get("Content-ID")), "<>")
+	// An inline part with a Content-ID is an embedded file (cid: image), never
+	// the message body, even when it is text/html or text/plain.
+	if disposition == "attachment" || (disposition == "inline" && cid != "") {
+		return addAttachment(message, content, mediaType, parameters, dispositionParameters, part.Header.Get("Content-Transfer-Encoding"), cid)
 	}
 
 	switch mediaType {
@@ -140,11 +148,14 @@ func interpretPart(message *Message, part *multipart.Part, content []byte, depth
 		return setTextBody(message, content, part.Header.Get("Content-Transfer-Encoding"))
 	case "text/html":
 		return setHTMLBody(message, content, part.Header.Get("Content-Transfer-Encoding"))
-	case "multipart/alternative", "multipart/mixed":
+	case "multipart/alternative", "multipart/mixed", "multipart/related":
 		if err := requireIdentityTransferEncoding(part.Header.Get("Content-Transfer-Encoding")); err != nil {
 			return err
 		}
 		return parseMultipart(message, string(content), mediaType, parameters["boundary"], depth+1)
+	}
+	if cid != "" {
+		return addAttachment(message, content, mediaType, parameters, dispositionParameters, part.Header.Get("Content-Transfer-Encoding"), cid)
 	}
 	return nil
 }
@@ -195,7 +206,7 @@ func parseDisposition(value string) (string, map[string]string, error) {
 	return disposition, parameters, nil
 }
 
-func addAttachment(message *Message, content []byte, contentType string, contentParameters, dispositionParameters map[string]string, transferEncoding string) error {
+func addAttachment(message *Message, content []byte, contentType string, contentParameters, dispositionParameters map[string]string, transferEncoding, contentID string) error {
 	decoded, err := decodeTransferEncoding(content, transferEncoding)
 	if err != nil {
 		return err
@@ -209,6 +220,7 @@ func addAttachment(message *Message, content []byte, contentType string, content
 		Filename:    filename,
 		ContentType: contentType,
 		Content:     decoded,
+		ContentID:   contentID,
 	})
 	return nil
 }

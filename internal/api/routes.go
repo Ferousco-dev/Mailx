@@ -110,6 +110,8 @@ func newMux(h *emails.EmailHandler, authSvc authService, readiness func() error,
 	v1.HandleFunc("GET /v1/emails", requireScope(auth.ScopeEmailsRead)(h.HandleList))
 	usage := &subscriptions.UsageHandler{DB: h.DB}
 	v1.HandleFunc("GET /v1/usage", requireScope(auth.ScopeEmailsRead)(usage.HandleUsage))
+	cliLogout := &accounts.CLILoginHandler{DB: h.DB}
+	v1.HandleFunc("POST /v1/cli/logout", cliLogout.HandleLogout)
 	v1.HandleFunc("POST /v1/domains", requireScope(auth.ScopeDomainsWrite)(domains.HandleCreate))
 	v1.HandleFunc("GET /v1/domains/{id}", requireScope(auth.ScopeDomainsRead)(domains.HandleGet))
 	v1.HandleFunc("GET /v1/domains", requireScope(auth.ScopeDomainsRead)(domains.HandleList))
@@ -143,6 +145,13 @@ func newMux(h *emails.EmailHandler, authSvc authService, readiness func() error,
 	v1.HandleFunc("GET /v1/audiences", requireScope(auth.ScopeAudiencesRead)(audiences.HandleList))
 	v1.HandleFunc("GET /v1/audiences/{id}", requireScope(auth.ScopeAudiencesRead)(audiences.HandleGet))
 	v1.HandleFunc("PATCH /v1/audiences/{id}", requireScope(auth.ScopeAudiencesWrite)(audiences.HandleUpdate))
+	topics := &contactbook.TopicHandler{DB: h.DB}
+	v1.HandleFunc("POST /v1/topics", requireScope(auth.ScopeAudiencesWrite)(topics.HandleCreate))
+	v1.HandleFunc("GET /v1/topics", requireScope(auth.ScopeAudiencesRead)(topics.HandleList))
+	v1.HandleFunc("DELETE /v1/topics/{id}", requireScope(auth.ScopeAudiencesWrite)(topics.HandleDelete))
+	v1.HandleFunc("POST /v1/topics/{id}/unsubscribes", requireScope(auth.ScopeAudiencesWrite)(topics.HandleUnsubscribe))
+	v1.HandleFunc("GET /v1/topics/{id}/unsubscribes", requireScope(auth.ScopeAudiencesRead)(topics.HandleListUnsubscribes))
+	v1.HandleFunc("DELETE /v1/topics/{id}/unsubscribes/{email}", requireScope(auth.ScopeAudiencesWrite)(topics.HandleResubscribe))
 	v1.HandleFunc("DELETE /v1/audiences/{id}", requireScope(auth.ScopeAudiencesWrite)(audiences.HandleDelete))
 	v1.HandleFunc("POST /v1/audiences/{id}/contacts", requireScope(auth.ScopeAudiencesWrite)(audiences.HandleAddMember))
 	v1.HandleFunc("GET /v1/audiences/{id}/contacts", requireScope(auth.ScopeAudiencesRead)(audiences.HandleListMembers))
@@ -230,7 +239,7 @@ func newMux(h *emails.EmailHandler, authSvc authService, readiness func() error,
 		mux.Handle("POST /v1/auth/cancel-deletion", httpx.Chain(http.HandlerFunc(ha.HandleCancelAccountDeletion), limits.AuthIPLimitMiddleware(abuse)))
 		orgsAuthenticated := accounts.HumanAuthMiddleware(extras[0].humanAuth)
 		accounts.RegisterMFAAndOAuthRoutes(mux, ha, orgsAuthenticated, abuse)
-		mux.Handle("POST /v1/orgs", orgsAuthenticated(http.HandlerFunc(ha.HandleCreateOrg)))
+		mux.Handle("POST /v1/orgs", orgsAuthenticated(httpx.Chain(http.HandlerFunc(ha.HandleCreateOrg), limits.AuthIPLimitMiddleware(abuse))))
 		mux.Handle("GET /v1/orgs", orgsAuthenticated(http.HandlerFunc(ha.HandleListOrgs)))
 		// Owner-only, JWT-authenticated, then its own tighter per-human
 		// bucket (see orgInviteLimitMiddleware's doc) — chained in that
@@ -288,13 +297,14 @@ func newMux(h *emails.EmailHandler, authSvc authService, readiness func() error,
 		if lg == nil {
 			lg = observability.Discard()
 		}
-		bh := &subscriptions.BillingHandler{DB: h.DB, Cfg: extras[0].billing, Now: func() time.Time { return time.Now().UTC() }, Log: lg}
+		requireVerified := extras[0].humanAuth != nil && extras[0].humanAuth.RequiresEmailVerification()
+		bh := &subscriptions.BillingHandler{DB: h.DB, Cfg: extras[0].billing, RequireEmailVerified: requireVerified, Now: func() time.Time { return time.Now().UTC() }, Log: lg}
 		// Public: Paystack calls it directly. Authenticated solely by its
 		// HMAC-SHA512 signature inside the handler (DEC-225).
 		mux.HandleFunc("POST /v1/billing/webhook", bh.HandleWebhook)
 		if extras[0].humanAuth != nil {
 			billingAuthenticated := accounts.HumanAuthMiddleware(extras[0].humanAuth)
-			mux.Handle("POST /v1/billing/checkout", billingAuthenticated(http.HandlerFunc(bh.HandleCheckout)))
+			mux.Handle("POST /v1/billing/checkout", billingAuthenticated(httpx.Chain(http.HandlerFunc(bh.HandleCheckout), limits.AuthIPLimitMiddleware(abuse))))
 			mux.Handle("GET /v1/billing/subscription", billingAuthenticated(http.HandlerFunc(bh.HandleSubscription)))
 			mux.Handle("PATCH /v1/billing/auto-renew", billingAuthenticated(http.HandlerFunc(bh.HandleAutoRenew)))
 		}
@@ -308,6 +318,8 @@ func newMux(h *emails.EmailHandler, authSvc authService, readiness func() error,
 	if len(extras) > 0 && extras[0].track != nil {
 		mux.Handle("GET /track/open/{token}", httpx.Chain(http.HandlerFunc(extras[0].track.HandleOpen), limits.TrackIPLimitMiddleware(abuse)))
 		mux.Handle("GET /track/click/{token}", httpx.Chain(http.HandlerFunc(extras[0].track.HandleClick), limits.TrackIPLimitMiddleware(abuse)))
+		mux.Handle("GET /unsubscribe/{token}", httpx.Chain(http.HandlerFunc(extras[0].track.HandleUnsubscribeGet), limits.TrackIPLimitMiddleware(abuse)))
+		mux.Handle("POST /unsubscribe/{token}", httpx.Chain(http.HandlerFunc(extras[0].track.HandleUnsubscribePost), limits.TrackIPLimitMiddleware(abuse)))
 	}
 	mux.HandleFunc("GET /openapi.json", docs.ServeOpenAPI)
 	mux.HandleFunc("GET /docs", docs.ServeDocs)

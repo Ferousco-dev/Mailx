@@ -15,10 +15,10 @@
     "DOM": 0,
     "DES": 8,
     "TC": 0,
-    "DEF": 50,
+    "DEF": 83,
     "CR": 25,
-    "RSK": 63,
-    "DEC": 273,
+    "RSK": 66,
+    "DEC": 281,
     "MET": 72,
     "ETH": 1
   },
@@ -34,11 +34,11 @@
     "G8": 1
   },
   "mailx": {
-    "last_completed_milestone": "Developer CLI stage 2: browser login and web sign-in (DEC-260, DEC-261)",
-    "ilana_current_through": "Developer CLI stage 2",
-    "current_milestone": "Web app dashboard",
-    "current_milestone_status": "Auth flows, onboarding and dashboard pages built in web/ (DEC-265, DEC-266); PR #45 review fixes applied.",
-    "next_milestone": "Serve web/dist from the Go server; one-click DNS setup; auto top-up (RSK-056); user logo in web/; mailx keys commands; new-account warm-up; v0.49 stress test; deploy.",
+    "last_completed_milestone": "Deep bug audit fixes (PR #55/#56 + Mediums) and core email features (DEC-274..281, DEF-051..075)",
+    "ilana_current_through": "Audit hardening and email features (attachments, inline cid, headers, tags, unsubscribe, test mode, topics)",
+    "current_milestone": "Audit hardening & email features PR",
+    "current_milestone_status": "All Part 1-3 audit fixes, email features, OpenAPI, CLI, dashboard Emails tags/attachments view, public docs, and deferred roadmap study complete on feat/audit-fixes-and-email-features.",
+    "next_milestone": "Serve web/dist from the Go server; one-click DNS setup; auto top-up (RSK-056); dashboard webhooks/team/topics UI; mailx keys commands; new-account warm-up; inbound webhooks & SDKs (docs/roadmap-next-and-competitor-notes.md); v0.49 stress test; deploy.",
     "broadcast_controls": {
       "status": "implemented in PR #30; pending review",
       "decision": "DEC-250",

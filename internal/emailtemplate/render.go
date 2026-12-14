@@ -9,6 +9,7 @@
 package emailtemplate
 
 import (
+	"encoding/json"
 	"errors"
 	"html"
 	"regexp"
@@ -16,12 +17,13 @@ import (
 )
 
 const (
-	MaxNameLen          = 200
-	MaxSubjectLen       = 500
-	MaxBodyLen          = 2 << 20 // matches the migration CHECK and the email API's own body limit
-	MaxVariables        = 50
-	MaxVariableKeyLen   = 64
-	MaxVariableValueLen = 4096
+	MaxNameLen            = 200
+	MaxSubjectLen         = 500
+	MaxBodyLen            = 2 << 20 // matches the migration CHECK and the email API's own body limit
+	MaxVariables          = 50
+	MaxVariableKeyLen     = 64
+	MaxVariableValueLen   = 4096
+	MaxVariablesJSONBytes = 8192 // matches broadcasts.variables CHECK constraint
 )
 
 var (
@@ -76,6 +78,26 @@ func ValidateVariables(vars map[string]string) error {
 	return nil
 }
 
+// ValidateBroadcastVariables validates variables stored on a broadcast row,
+// enforcing PostgreSQL's 8 KiB jsonb::text CHECK constraint before insert so
+// oversized payloads return 422 instead of HTTP 500 (Audit M12).
+func ValidateBroadcastVariables(vars map[string]string) error {
+	if err := ValidateVariables(vars); err != nil {
+		return err
+	}
+	if len(vars) > 0 {
+		raw, err := json.Marshal(vars)
+		if err != nil {
+			return ErrTooLarge
+		}
+		// PostgreSQL jsonb::text inserts a space after each ':' and ','.
+		if len(raw)+2*len(vars) > MaxVariablesJSONBytes {
+			return ErrTooLarge
+		}
+	}
+	return nil
+}
+
 // Rendered is the result of substituting variables into a template's three
 // fields, ready to feed straight into outbound.Build — no further rendering
 // ever happens after this (retries resend these exact bytes, matching the
@@ -96,44 +118,44 @@ type Rendered struct {
 // unmatched "{{") is left in the output verbatim rather than erroring, so a
 // literal "{{" in body copy does not break sending.
 func Render(subject, text, htmlBody string, vars map[string]string) (Rendered, error) {
-	s, err := substitute(subject, vars, false)
+	s, err := substituteLimit(subject, vars, false, MaxSubjectLen)
 	if err != nil {
 		return Rendered{}, err
 	}
-	t, err := substitute(text, vars, false)
+	t, err := substituteLimit(text, vars, false, MaxBodyLen)
 	if err != nil {
 		return Rendered{}, err
 	}
-	h, err := substitute(htmlBody, vars, true)
+	h, err := substituteLimit(htmlBody, vars, true, MaxBodyLen)
 	if err != nil {
 		return Rendered{}, err
 	}
 	return Rendered{Subject: s, Text: t, HTML: h}, nil
 }
 
-// substitute does one linear left-to-right pass over tpl: each iteration
+// substituteLimit does one linear left-to-right pass over tpl: each iteration
 // consumes a strictly non-empty prefix of what remains, so total work is
 // O(len(tpl)) regardless of how many "{{" it contains (no quadratic
 // rescanning, no recursive expansion — a substituted value is never
-// re-scanned for further "{{...}}" tokens). out is capped at MaxBodyLen so a
-// pathological template cannot force an unbounded allocation.
-func substitute(tpl string, vars map[string]string, escapeHTML bool) (string, error) {
+// re-scanned for further "{{...}}" tokens). out is capped at maxLen so a
+// pathological template cannot produce an oversized header or allocation.
+func substituteLimit(tpl string, vars map[string]string, escapeHTML bool, maxLen int) (string, error) {
 	var out strings.Builder
 	rest := tpl
 	for {
 		i := strings.Index(rest, "{{")
 		if i < 0 {
-			if err := grow(&out, rest); err != nil {
+			if err := grow(&out, rest, maxLen); err != nil {
 				return "", err
 			}
 			break
 		}
-		if err := grow(&out, rest[:i]); err != nil {
+		if err := grow(&out, rest[:i], maxLen); err != nil {
 			return "", err
 		}
 		j := strings.Index(rest[i:], "}}")
 		if j < 0 { // unmatched "{{": emit the remainder verbatim and stop
-			if err := grow(&out, rest[i:]); err != nil {
+			if err := grow(&out, rest[i:], maxLen); err != nil {
 				return "", err
 			}
 			break
@@ -144,11 +166,11 @@ func substitute(tpl string, vars map[string]string, escapeHTML bool) (string, er
 			if escapeHTML {
 				v = html.EscapeString(v)
 			}
-			if err := grow(&out, v); err != nil {
+			if err := grow(&out, v, maxLen); err != nil {
 				return "", err
 			}
 		} else {
-			if err := grow(&out, rest[i:i+j+2]); err != nil { // malformed token, kept literal
+			if err := grow(&out, rest[i:i+j+2], maxLen); err != nil { // malformed token, kept literal
 				return "", err
 			}
 		}
@@ -157,8 +179,8 @@ func substitute(tpl string, vars map[string]string, escapeHTML bool) (string, er
 	return out.String(), nil
 }
 
-func grow(out *strings.Builder, s string) error {
-	if out.Len()+len(s) > MaxBodyLen {
+func grow(out *strings.Builder, s string, maxLen int) error {
+	if out.Len()+len(s) > maxLen {
 		return ErrTooLarge
 	}
 	out.WriteString(s)

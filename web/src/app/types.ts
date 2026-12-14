@@ -8,7 +8,21 @@ export type Usage = {
   free_daily: number; free_left_today: number; daily_cap: number;
 };
 export type OrgKey = { id: string; name: string; scopes: string[]; created_at: string; last_used_at?: string | null; revoked_at?: string | null; expires_at?: string | null; status?: string };
-export type Email = { id: string; from: string; to: string[] | null; subject: string; status: string; created_at: string; content_deleted?: boolean };
+export type EmailTag = { name: string; value: string };
+export type EmailAttachment = { filename: string; content_type: string; size_bytes: number; content_id?: string };
+export type Email = {
+  id: string;
+  from: string;
+  to: string[] | null;
+  cc?: string[] | null;
+  subject: string;
+  status: string;
+  created_at: string;
+  delivered_at?: string | null;
+  content_deleted?: boolean;
+  tags?: EmailTag[];
+  attachments?: EmailAttachment[];
+};
 
 export const PLAN_NAME: Record<string, string> = { free: "Free", payg: "Pay as you go", plus: "Plus", pro: "Pro" };
 

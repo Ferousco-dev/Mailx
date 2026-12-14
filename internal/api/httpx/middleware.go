@@ -127,13 +127,26 @@ func WithRecoverMiddleware(log *slog.Logger) func(http.Handler) http.Handler {
 	}
 }
 
-// MaxBodyBytes bounds every /v1 request body; JSON decoding an unbounded
-// body is an easy memory-exhaustion vector.
-const MaxBodyBytes = 5 << 20 // 5 MiB
+// MaxBodyBytes bounds ordinary /v1 request bodies; email send endpoints allow
+// larger bodies to carry up to 10 MiB of base64-encoded attachments.
+const (
+	MaxBodyBytes      = 5 << 20  // 5 MiB
+	MaxEmailBodyBytes = 20 << 20 // 20 MiB (10 MiB decoded attachments base64 + bodies)
+	MaxBatchBodyBytes = 32 << 20 // 32 MiB
+)
 
 func LimitBody(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		r.Body = http.MaxBytesReader(w, r.Body, MaxBodyBytes)
+		limit := int64(MaxBodyBytes)
+		if r.Method == http.MethodPost {
+			switch r.URL.Path {
+			case "/v1/emails":
+				limit = MaxEmailBodyBytes
+			case "/v1/emails/batch":
+				limit = MaxBatchBodyBytes
+			}
+		}
+		r.Body = http.MaxBytesReader(w, r.Body, limit)
 		next.ServeHTTP(w, r)
 	})
 }

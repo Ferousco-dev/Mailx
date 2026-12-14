@@ -3,6 +3,7 @@ package emails
 import (
 	"encoding/base64"
 	"fmt"
+	"net/mail"
 	"strings"
 	"time"
 
@@ -40,6 +41,13 @@ type sendEmailRequest struct {
 	ScheduledAt *string           `json:"scheduled_at"` // RFC 3339; nil/absent = send now
 	TrackOpens  bool              `json:"track_opens"`
 	TrackClicks bool              `json:"track_clicks"`
+	// Unsubscribe adds RFC 8058 one-click List-Unsubscribe headers when true.
+	Unsubscribe       bool                  `json:"unsubscribe,omitempty"`
+	UnsubscribeMailto string                `json:"unsubscribe_mailto,omitempty"`
+	Attachments       []AttachmentInput     `json:"attachments,omitempty"`
+	Headers           map[string]string     `json:"headers,omitempty"`
+	Tags              []database.MessageTag `json:"tags,omitempty"`
+	TopicID           string                `json:"topic_id,omitempty"`
 
 	// Internal-only fields populated by SMTP submission (never decoded from JSON).
 	envelopeRecipients []string
@@ -80,8 +88,31 @@ func (req sendEmailRequest) validate(now time.Time, maxRecipients int) (schedule
 		if len(req.HTML) > MaxBodyLen || len(req.Text) > MaxBodyLen {
 			return time.Time{}, httpx.NewError(httpx.ErrValidation, "body_too_large", fmt.Sprintf("html/text body must each be at most %d bytes", MaxBodyLen))
 		}
-		if strings.TrimSpace(req.HTML) == "" && strings.TrimSpace(req.Text) == "" && len(req.attachments) == 0 {
+		if strings.TrimSpace(req.HTML) == "" && strings.TrimSpace(req.Text) == "" && len(req.attachments) == 0 && len(req.Attachments) == 0 {
 			return time.Time{}, httpx.NewError(httpx.ErrValidation, "missing_body", "at least one of html or text is required")
+		}
+	}
+	if len(req.Headers) > 0 {
+		if err := outbound.ValidateCustomHeaders(req.Headers); err != nil {
+			return time.Time{}, httpx.NewError(httpx.ErrValidation, "invalid_headers", err.Error())
+		}
+	}
+	if req.Unsubscribe && len(req.To)+len(req.Cc)+len(req.Bcc) > 1 {
+		// One List-Unsubscribe link is shared by every copy of the message,
+		// so with several recipients a click would unsubscribe the wrong one.
+		return time.Time{}, httpx.NewError(httpx.ErrValidation, "unsubscribe_single_recipient", "unsubscribe works only on emails with one recipient")
+	}
+	if req.UnsubscribeMailto != "" {
+		if !req.Unsubscribe {
+			return time.Time{}, httpx.NewError(httpx.ErrValidation, "invalid_unsubscribe_mailto", "unsubscribe_mailto requires unsubscribe: true")
+		}
+		if _, ok := normalizeUnsubscribeMailto(req.UnsubscribeMailto); !ok {
+			return time.Time{}, httpx.NewError(httpx.ErrValidation, "invalid_unsubscribe_mailto", "unsubscribe_mailto must be one email address")
+		}
+	}
+	if len(req.Tags) > 0 {
+		if err := database.ValidateMessageTags(req.Tags); err != nil {
+			return time.Time{}, httpx.NewError(httpx.ErrValidation, "invalid_tags", err.Error())
 		}
 	}
 	t, perr := httpx.ParseSendAt(req.ScheduledAt, now)
@@ -102,19 +133,21 @@ func (req sendEmailRequest) validate(now time.Time, maxRecipients int) (schedule
 // it would otherwise require re-reading and re-parsing raw MIME from
 // FileStore for every row.
 type Email struct {
-	ID          string     `json:"id"`
-	From        string     `json:"from"`
-	To          []string   `json:"to"`
-	Cc          []string   `json:"cc,omitempty"`
-	Bcc         []string   `json:"bcc,omitempty"`
-	ReplyTo     string     `json:"reply_to,omitempty"`
-	Subject     string     `json:"subject"`
-	HTML        *string    `json:"html,omitempty"`
-	Text        *string    `json:"text,omitempty"`
-	Status      string     `json:"status"`
-	CreatedAt   time.Time  `json:"created_at"`
-	QueuedAt    *time.Time `json:"queued_at,omitempty"`
-	DeliveredAt *time.Time `json:"delivered_at,omitempty"`
+	ID          string                `json:"id"`
+	From        string                `json:"from"`
+	To          []string              `json:"to"`
+	Cc          []string              `json:"cc,omitempty"`
+	Bcc         []string              `json:"bcc,omitempty"`
+	ReplyTo     string                `json:"reply_to,omitempty"`
+	Subject     string                `json:"subject"`
+	HTML        *string               `json:"html,omitempty"`
+	Text        *string               `json:"text,omitempty"`
+	Attachments []EmailAttachment     `json:"attachments,omitempty"`
+	Tags        []database.MessageTag `json:"tags,omitempty"`
+	Status      string                `json:"status"`
+	CreatedAt   time.Time             `json:"created_at"`
+	QueuedAt    *time.Time            `json:"queued_at,omitempty"`
+	DeliveredAt *time.Time            `json:"delivered_at,omitempty"`
 	// ContentDeleted is true once the message reached a terminal status and
 	// its content (body, subject, From header) was deleted (v0.48). What is
 	// left is the delivery receipt.
@@ -187,4 +220,21 @@ func decodeCursor(token string) (database.MessageCursor, error) {
 		return database.MessageCursor{}, err
 	}
 	return database.MessageCursor{CreatedAt: t, ID: parts[1]}, nil
+}
+
+// normalizeUnsubscribeMailto accepts "addr" or "mailto:addr" for a single
+// plain address and returns "mailto:addr".
+func normalizeUnsubscribeMailto(raw string) (string, bool) {
+	v := strings.TrimSpace(raw)
+	if len(v) >= 7 && strings.EqualFold(v[:7], "mailto:") {
+		v = v[7:]
+	}
+	if v == "" || len(v) > 254 || strings.ContainsAny(v, "<>,;?& \t\r\n\x00") {
+		return "", false
+	}
+	a, err := mail.ParseAddress(v)
+	if err != nil || a.Name != "" || a.Address != v {
+		return "", false
+	}
+	return "mailto:" + v, true
 }

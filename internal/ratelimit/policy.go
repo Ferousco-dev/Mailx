@@ -107,7 +107,7 @@ const (
 func DefaultPolicy() Policy {
 	return Policy{
 		TenantRequestRate: 50, TenantRequestBurst: 100,
-		KeyRequestRate: 25, KeyRequestBurst: 50,
+		KeyRequestRate: 25, KeyRequestBurst: 100,
 		TenantRecipientRate: 20, TenantRecipientBurst: 500,
 		TenantMaxQueuedMessages: 10_000, MaxPendingDispatch: 100_000,
 		TenantDeliveryConcurrency: 16, DestinationDeliveryConcurrency: 16,

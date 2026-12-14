@@ -281,6 +281,24 @@
         }
       }
     },
+    "/cli/logout": {
+      "post": {
+        "summary": "Revoke the calling CLI API key",
+        "security": [
+          {
+            "ApiKeyAuth": []
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Revoked"
+          },
+          "401": {
+            "description": "Error"
+          }
+        }
+      }
+    },
     "/auth/signup": {
       "post": {
         "summary": "Create a human account",
@@ -869,6 +887,14 @@
                 "suppressed"
               ]
             }
+          },
+          {
+            "name": "tag",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            },
+            "description": "Filter emails by a tag in name:value format (for example env:prod)."
           }
         ],
         "responses": {
@@ -996,7 +1022,7 @@
     "/events": {
       "get": {
         "summary": "List durable events",
-        "description": "Requires emails:read or webhooks:read. Lists immutable tenant events newest first. Public types are email.queued, email.delivered, email.delivery_delayed, email.failed, email.bounced, and email.suppressed (recipients were skipped by suppression policy; no SMTP attempt named them). delivered means final SMTP DATA was accepted, not inbox placement.",
+        "description": "Requires emails:read or webhooks:read. Lists immutable tenant events newest first. Public types are email.queued, email.delivered, email.delivery_delayed, email.failed, email.bounced, email.complained, email.suppressed (recipients were skipped by suppression policy; no SMTP attempt named them), and email.unsubscribed. delivered means final SMTP DATA was accepted, not inbox placement.",
         "parameters": [
           {
             "name": "limit",
@@ -1945,6 +1971,286 @@
           "Audiences"
         ],
         "operationId": "deleteAudiencesIdContactsContactId"
+      }
+    },
+    "/topics": {
+      "post": {
+        "summary": "Create a subscription topic",
+        "description": "Requires audiences:write. Creates a named subscription topic (such as newsletter or receipts) so contacts can unsubscribe from one topic without suppressing others.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "name"
+                ],
+                "additionalProperties": false,
+                "properties": {
+                  "name": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 128
+                  },
+                  "description": {
+                    "type": "string",
+                    "maxLength": 500
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Created",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SubscriptionTopic"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error"
+          },
+          "422": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "tags": [
+          "Topics"
+        ],
+        "operationId": "createTopics"
+      },
+      "get": {
+        "summary": "List subscription topics",
+        "description": "Requires audiences:read.",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/SubscriptionTopic"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "tags": [
+          "Topics"
+        ],
+        "operationId": "getTopics"
+      }
+    },
+    "/topics/{id}": {
+      "delete": {
+        "summary": "Delete a subscription topic",
+        "description": "Requires audiences:write. Removes the topic and its per-topic unsubscribes.",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Deleted"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "tags": [
+          "Topics"
+        ],
+        "operationId": "deleteTopicsId"
+      }
+    },
+    "/topics/{id}/unsubscribes": {
+      "post": {
+        "summary": "Unsubscribe an address from a topic",
+        "description": "Requires audiences:write. Opts an email address out of this topic only; other topics and global sends are unaffected.",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "email"
+                ],
+                "additionalProperties": false,
+                "properties": {
+                  "email": {
+                    "type": "string",
+                    "format": "email"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Created",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TopicUnsubscribe"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error"
+          },
+          "422": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "tags": [
+          "Topics"
+        ],
+        "operationId": "createTopicsIdUnsubscribes"
+      },
+      "get": {
+        "summary": "List addresses unsubscribed from a topic",
+        "description": "Requires audiences:read.",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/TopicUnsubscribe"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "tags": [
+          "Topics"
+        ],
+        "operationId": "getTopicsIdUnsubscribes"
+      }
+    },
+    "/topics/{id}/unsubscribes/{email}": {
+      "delete": {
+        "summary": "Resubscribe an address to a topic",
+        "description": "Requires audiences:write. Removes the per-topic unsubscribe entry for this email address.",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "email",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Resubscribed"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "tags": [
+          "Topics"
+        ],
+        "operationId": "deleteTopicsIdUnsubscribesEmail"
       }
     },
     "/contacts": {
@@ -3742,6 +4048,42 @@
             "type": "boolean",
             "default": false,
             "description": "Opt-in, off by default. Rewrites HTTP(S) links in the HTML body to route through a signed redirect; links containing 'unsubscribe' are never rewritten. No-op if the server has no tracking secret configured or the message has no HTML body."
+          },
+          "unsubscribe": {
+            "type": "boolean",
+            "default": false,
+            "description": "Opt-in RFC 8058 one-click unsubscribe headers (List-Unsubscribe and List-Unsubscribe-Post). Requires a single recipient and tracking configured on the server. Broadcasts include these headers automatically."
+          },
+          "unsubscribe_mailto": {
+            "type": "string",
+            "description": "Optional mailto address paired with the HTTPS one-click URL in List-Unsubscribe (for example unsubscribe@example.com)."
+          },
+          "attachments": {
+            "type": "array",
+            "maxItems": 10,
+            "items": {
+              "$ref": "#/components/schemas/AttachmentInput"
+            },
+            "description": "Up to 10 base64-encoded files, 10 MiB total decoded size. Executable/script extensions are rejected. Set content_id to embed an inline image via <img src=\"cid:...\">. Deleted after delivery along with the body."
+          },
+          "headers": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string"
+            },
+            "description": "Optional custom email headers (up to 25). MailX-managed headers (From, To, Cc, Bcc, Subject, Date, Message-ID, DKIM-Signature, Return-Path, Content-Type, etc.) are blocked; In-Reply-To and References are allowed for threading."
+          },
+          "tags": {
+            "type": "array",
+            "maxItems": 10,
+            "items": {
+              "$ref": "#/components/schemas/EmailTag"
+            },
+            "description": "Optional key/value labels (up to 10) stored with the email, returned by GET /emails/{id}, filterable via GET /emails?tag=name:value, and included in webhook events."
+          },
+          "topic_id": {
+            "type": "string",
+            "description": "Optional subscription topic ID. Addresses unsubscribed from this topic are skipped, and unsubscribe links generated for this email scope to this topic."
           }
         },
         "additionalProperties": false
@@ -3805,6 +4147,44 @@
             "type": "string",
             "format": "date-time",
             "nullable": true
+          },
+          "track_opens": {
+            "type": "boolean",
+            "default": false
+          },
+          "track_clicks": {
+            "type": "boolean",
+            "default": false
+          },
+          "unsubscribe": {
+            "type": "boolean",
+            "default": false
+          },
+          "unsubscribe_mailto": {
+            "type": "string"
+          },
+          "attachments": {
+            "type": "array",
+            "maxItems": 10,
+            "items": {
+              "$ref": "#/components/schemas/AttachmentInput"
+            }
+          },
+          "headers": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string"
+            }
+          },
+          "tags": {
+            "type": "array",
+            "maxItems": 10,
+            "items": {
+              "$ref": "#/components/schemas/EmailTag"
+            }
+          },
+          "topic_id": {
+            "type": "string"
           },
           "idempotency_key": {
             "type": "string",
@@ -3906,6 +4286,10 @@
           "reply_to": {
             "type": "string"
           },
+          "topic_id": {
+            "type": "string",
+            "description": "Optional subscription topic ID scoping recipient opt-outs and one-click unsubscribe links."
+          },
           "status": {
             "type": "string",
             "enum": [
@@ -3984,6 +4368,10 @@
             "format": "date-time",
             "nullable": true,
             "description": "v0.37: RFC 3339 absolute instant. Omit to expand immediately (unchanged v0.36 behavior). The Audience snapshot boundary is always acceptance time regardless of send_at - scheduling only delays WHEN expansion may begin, never which recipients are eligible. Suppression is still re-checked at expansion time, not frozen at creation. Part of the idempotency fingerprint: a retry with the same key but a different send_at is a 409 conflict, not a reschedule. Use POST /broadcasts/{id}/reschedule before expansion starts, or POST /broadcasts/{id}/cancel to stop further handoffs."
+          },
+          "topic_id": {
+            "type": "string",
+            "description": "Optional subscription topic ID. Contacts unsubscribed from this topic are skipped during expansion, and unsubscribe links opt the contact out of this topic only."
           }
         },
         "additionalProperties": false
@@ -4537,6 +4925,138 @@
           "content_deleted": {
             "type": "boolean",
             "description": "True once the message reached a terminal status (delivered, failed, bounced, suppressed) and MailX deleted its content: body, attachments, subject and From header. Only the delivery receipt remains."
+          },
+          "attachments": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/EmailAttachment"
+            },
+            "description": "Metadata for uploaded attachments. Only returned on GET /v1/emails/{id} while the message is in flight (omitted once content_deleted is true)."
+          },
+          "tags": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/EmailTag"
+            },
+            "description": "Caller-supplied tags attached to this email."
+          }
+        }
+      },
+      "AttachmentInput": {
+        "type": "object",
+        "required": [
+          "filename",
+          "content"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "filename": {
+            "type": "string",
+            "maxLength": 255,
+            "example": "invoice.pdf"
+          },
+          "content": {
+            "type": "string",
+            "description": "Base64-encoded file bytes (upload only; remote URLs are not fetched)."
+          },
+          "content_type": {
+            "type": "string",
+            "example": "application/pdf"
+          },
+          "content_id": {
+            "type": "string",
+            "maxLength": 255,
+            "example": "logo@example.com",
+            "description": "Optional Content-ID for inline images referenced in HTML as <img src=\"cid:...\">."
+          }
+        }
+      },
+      "EmailAttachment": {
+        "type": "object",
+        "required": [
+          "filename",
+          "content_type",
+          "size_bytes"
+        ],
+        "properties": {
+          "filename": {
+            "type": "string"
+          },
+          "content_type": {
+            "type": "string"
+          },
+          "size_bytes": {
+            "type": "integer"
+          },
+          "content_id": {
+            "type": "string"
+          }
+        }
+      },
+      "EmailTag": {
+        "type": "object",
+        "required": [
+          "name",
+          "value"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "name": {
+            "type": "string",
+            "maxLength": 128,
+            "example": "env"
+          },
+          "value": {
+            "type": "string",
+            "maxLength": 128,
+            "example": "prod"
+          }
+        }
+      },
+      "SubscriptionTopic": {
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "created_at"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "description": {
+            "type": "string"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
+      "TopicUnsubscribe": {
+        "type": "object",
+        "required": [
+          "id",
+          "topic_id",
+          "email",
+          "created_at"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "topic_id": {
+            "type": "string"
+          },
+          "email": {
+            "type": "string"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
           }
         }
       },
@@ -5428,7 +5948,9 @@
                 "email.delivery_delayed",
                 "email.failed",
                 "email.bounced",
-                "email.suppressed"
+                "email.complained",
+                "email.suppressed",
+                "email.unsubscribed"
               ]
             }
           }
@@ -5701,6 +6223,10 @@
     {
       "name": "Audiences",
       "description": "Named groups of contacts, used as broadcast recipient lists."
+    },
+    {
+      "name": "Topics",
+      "description": "Subscription topics allowing contacts to opt out of one category of email while still receiving others."
     },
     {
       "name": "Broadcasts",

@@ -21,6 +21,9 @@ type Contact struct {
 	Attributes map[string]string
 	CreatedAt  time.Time
 	UpdatedAt  time.Time
+	// MembershipCreatedAt is populated only by ListAudienceMembers so keyset
+	// pagination encodes m.created_at rather than c.created_at (H10).
+	MembershipCreatedAt time.Time
 }
 
 type NewContact struct {

@@ -13,6 +13,11 @@ const (
 	// DefaultReplyLineCount caps multiline reply length to a defensible bound.
 	DefaultReplyLineCount = 128
 	defaultClientTimeout  = 5 * time.Minute
+	// defaultSessionTimeout bounds a whole session. RFC 5321 section
+	// 4.5.3.2.6 allows a server 10 minutes to answer the end of DATA, and
+	// attachments now allow ~20 MiB messages, so 2 minutes failed slow MXes
+	// permanently. The worker renews its queue lease meanwhile (audit H14).
+	defaultSessionTimeout = 10 * time.Minute
 	defaultDialTimeout    = 30 * time.Second
 	defaultClientIdentity = "localhost"
 )
@@ -26,10 +31,14 @@ type ClientConfig struct {
 	Identity string
 	// DialTimeout bounds the TCP connect. Zero selects a finite default.
 	DialTimeout time.Duration
-	// ReadTimeout bounds each SMTP reply read. Zero selects the default.
+	// ReadTimeout bounds each SMTP reply (all continuation lines combined). Zero selects the default.
 	ReadTimeout time.Duration
 	// WriteTimeout bounds each SMTP write. Zero selects the default.
 	WriteTimeout time.Duration
+	// SessionTimeout caps total wall-clock duration of one SMTP delivery
+	// session across greeting, STARTTLS, commands, and DATA so a tarpit MX
+	// cannot hold a worker indefinitely. Zero selects defaultSessionTimeout.
+	SessionTimeout time.Duration
 	// MaxReplyLineBytes caps one SMTP reply line including CRLF. Zero
 	// selects DefaultReplyLineLimit.
 	MaxReplyLineBytes int
@@ -79,6 +88,9 @@ func (c ClientConfig) normalized() (ClientConfig, error) {
 	if c.WriteTimeout == 0 {
 		c.WriteTimeout = defaultClientTimeout
 	}
+	if c.SessionTimeout == 0 {
+		c.SessionTimeout = defaultSessionTimeout
+	}
 	if c.MaxReplyLineBytes == 0 {
 		c.MaxReplyLineBytes = DefaultReplyLineLimit
 	}
@@ -94,7 +106,7 @@ func (c ClientConfig) normalized() (ClientConfig, error) {
 	if c.TLS.Policy != TLSOpportunistic && c.TLS.Policy != TLSRequired {
 		return ClientConfig{}, fmt.Errorf("SMTP TLS policy is not recognized")
 	}
-	if c.DialTimeout < 0 || c.ReadTimeout < 0 || c.WriteTimeout < 0 {
+	if c.DialTimeout < 0 || c.ReadTimeout < 0 || c.WriteTimeout < 0 || c.SessionTimeout < 0 {
 		return ClientConfig{}, fmt.Errorf("SMTP client timeouts must not be negative")
 	}
 	if c.MaxReplyLineBytes < DefaultReplyLineLimit {

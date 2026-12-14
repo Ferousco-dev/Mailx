@@ -14,6 +14,7 @@ type Attachment struct {
 	Filename    string
 	ContentType string
 	Content     []byte
+	ContentID   string
 }
 
 // Message contains the email content transmitted during SMTP DATA. Its fields

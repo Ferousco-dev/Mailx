@@ -537,3 +537,41 @@ func TestEveryCommandHasHelpWithoutSignIn(t *testing.T) {
 		}
 	}
 }
+
+func TestSendWithAttachAndHeaderFlags(t *testing.T) {
+	r := newRig(t).signedIn()
+	f1 := filepath.Join(t.TempDir(), "report.txt")
+	if err := os.WriteFile(f1, []byte("hello attachment"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	code := r.run(context.Background(), "send",
+		"--from", "a@example.com", "--to", "b@example.com",
+		"--subject", "Hi", "--text", "Body",
+		"--attach", f1,
+		"--header", "X-Custom: abc",
+		"--header", "In-Reply-To: <m1@example.com>",
+	)
+	if code != 0 {
+		t.Fatalf("send --attach exit %d: %s", code, r.errOut)
+	}
+	if r.srv.lastSend == nil {
+		t.Fatal("expected POST /v1/emails to be called")
+	}
+	rawJSON, _ := json.Marshal(r.srv.lastSend)
+	var got struct {
+		Attachments []struct {
+			Filename string `json:"filename"`
+			Content  string `json:"content"`
+		} `json:"attachments"`
+		Headers map[string]string `json:"headers"`
+	}
+	if err := json.Unmarshal(rawJSON, &got); err != nil {
+		t.Fatal(err)
+	}
+	if len(got.Attachments) != 1 || got.Attachments[0].Filename != "report.txt" || got.Attachments[0].Content == "" {
+		t.Fatalf("unexpected attachments payload: %+v", got.Attachments)
+	}
+	if got.Headers["X-Custom"] != "abc" || got.Headers["In-Reply-To"] != "<m1@example.com>" {
+		t.Fatalf("unexpected headers payload: %+v", got.Headers)
+	}
+}

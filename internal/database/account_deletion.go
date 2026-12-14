@@ -429,6 +429,8 @@ func (db *DB) purgeOneDeletedAccount(ctx context.Context, now time.Time, deleteD
 			`DELETE FROM api_keys WHERE tenant_id = ANY($1)`,
 			`DELETE FROM events WHERE tenant_id = ANY($1)`,
 			`DELETE FROM messages WHERE tenant_id = ANY($1)`,
+			`DELETE FROM contact_topic_unsubscribes WHERE tenant_id = ANY($1)`,
+			`DELETE FROM subscription_topics WHERE tenant_id = ANY($1)`,
 			`DELETE FROM tenants WHERE id = ANY($1)`,
 		} {
 			if _, err := tx.Exec(ctx, stmt, soloTenantIDs); err != nil {

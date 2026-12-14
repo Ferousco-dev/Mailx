@@ -8,6 +8,7 @@ import (
 	stdmail "net/mail"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/Ferousco-dev/mailx/internal/api/subscriptions"
 
@@ -111,7 +112,16 @@ func (h *HumanAuthHandler) HandleSignup(w http.ResponseWriter, r *http.Request) 
 			httpx.WriteError(w, r, perr)
 			return
 		}
-		httpx.WriteError(w, r, httpx.NewError(httpx.ErrValidation, "invalid_signup", err.Error()))
+		if strings.TrimSpace(req.Name) == "" || strings.TrimSpace(req.Email) == "" {
+			httpx.WriteError(w, r, httpx.NewError(httpx.ErrValidation, "invalid_signup", "name and email are required"))
+			return
+		}
+		if nameTooLong(req.Name) {
+			httpx.WriteError(w, r, httpx.NewError(httpx.ErrValidation, "invalid_signup", "name must be at most 200 characters"))
+			return
+		}
+		slog.Default().Error("signup_failed", "error", err.Error())
+		httpx.WriteError(w, r, httpx.NewError(httpx.ErrInternal, "internal_error", "could not create account"))
 		return
 	}
 	httpx.WriteJSON(w, http.StatusCreated, sessionResponseFrom(session))
@@ -254,7 +264,8 @@ func (h *HumanAuthHandler) HandleResetPassword(w http.ResponseWriter, r *http.Re
 			httpx.WriteError(w, r, perr)
 			return
 		}
-		httpx.WriteError(w, r, httpx.NewError(httpx.ErrValidation, "invalid_reset", err.Error()))
+		slog.Default().Error("reset_password_failed", "error", err.Error())
+		httpx.WriteError(w, r, httpx.NewError(httpx.ErrInternal, "internal_error", "could not reset password"))
 		return
 	}
 	httpx.WriteJSON(w, http.StatusOK, map[string]string{"message": "password updated; all other sessions have been signed out"})
@@ -339,7 +350,16 @@ func (h *HumanAuthHandler) HandleCreateOrg(w http.ResponseWriter, r *http.Reques
 	}
 	tenant, err := h.Svc.CreateOrganization(r.Context(), humanID, req.Name, req.Slug)
 	if err != nil {
-		httpx.WriteError(w, r, httpx.NewError(httpx.ErrValidation, "invalid_organization", err.Error()))
+		if errors.Is(err, humanauth.ErrEmailNotVerified) {
+			httpx.WriteError(w, r, httpx.NewError(httpx.ErrForbidden, "email_not_verified", "confirm your email to continue"))
+			return
+		}
+		if strings.TrimSpace(req.Name) == "" {
+			httpx.WriteError(w, r, httpx.NewError(httpx.ErrValidation, "invalid_organization", "organization name is required"))
+			return
+		}
+		slog.Default().Error("create_org_failed", "error", err.Error())
+		httpx.WriteError(w, r, httpx.NewError(httpx.ErrInternal, "internal_error", "could not create organization"))
 		return
 	}
 	httpx.WriteJSON(w, http.StatusCreated, orgResourceFrom(tenant))
@@ -414,7 +434,7 @@ func (h *HumanAuthHandler) HandleCreateInvite(w http.ResponseWriter, r *http.Req
 			return
 		}
 		slog.Default().Error("org_invite_failed", "error", err.Error())
-		httpx.WriteError(w, r, httpx.NewError(httpx.ErrValidation, "invalid_invitation", err.Error()))
+		httpx.WriteError(w, r, httpx.NewError(httpx.ErrInternal, "internal_error", "could not send invitation"))
 		return
 	}
 	httpx.WriteJSON(w, http.StatusOK, map[string]string{"message": "invitation sent"})
@@ -476,7 +496,16 @@ func (h *HumanAuthHandler) HandleAcceptInvite(w http.ResponseWriter, r *http.Req
 		case passwordProblem(err) != nil:
 			httpx.WriteError(w, r, passwordProblem(err))
 		default:
-			httpx.WriteError(w, r, httpx.NewError(httpx.ErrValidation, "invalid_invitation", err.Error()))
+			if existingHumanID == "" && strings.TrimSpace(req.Name) == "" {
+				httpx.WriteError(w, r, httpx.NewError(httpx.ErrValidation, "invalid_invitation", "name is required"))
+				return
+			}
+			if existingHumanID == "" && nameTooLong(req.Name) {
+				httpx.WriteError(w, r, httpx.NewError(httpx.ErrValidation, "invalid_invitation", "name must be at most 200 characters"))
+				return
+			}
+			slog.Default().Error("accept_invite_failed", "error", err.Error())
+			httpx.WriteError(w, r, httpx.NewError(httpx.ErrInternal, "internal_error", "could not accept invitation"))
 		}
 		return
 	}
@@ -613,4 +642,10 @@ func writeTokenError(w http.ResponseWriter, r *http.Request, err error) {
 		return
 	}
 	httpx.WriteError(w, r, httpx.NewError(httpx.ErrTemporarilyUnavailable, "authentication_unavailable", "authentication is temporarily unavailable"))
+}
+
+// nameTooLong matches the humans.name CHECK (length BETWEEN 1 AND 200), so a
+// long name is a clear validation error instead of a server error.
+func nameTooLong(name string) bool {
+	return utf8.RuneCountInString(strings.TrimSpace(name)) > 200
 }

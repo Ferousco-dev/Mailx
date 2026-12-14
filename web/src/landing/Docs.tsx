@@ -208,6 +208,39 @@ const GROUPS: Group[] = [
               A <code>202</code> means MailX has the email and will deliver it. Add <code>html</code> for an HTML body,
               and <code>cc</code>, <code>bcc</code> or <code>reply_to</code> when you need them.
             </p>
+            <h2 id="fields">Attachments, headers, tags and unsubscribe</h2>
+            <ul>
+              <li>
+                <b>Attachments (<code>attachments</code>):</b> up to 10 base64-encoded files (10 MB total decoded).
+                Upload bytes directly; remote URLs are never fetched. Executable and script extensions are blocked.
+                Add <code>content_id</code> to embed an inline image with <code>&lt;img src="cid:..."&gt;</code>.
+                Attachments are deleted after delivery along with the body.
+              </li>
+              <li>
+                <b>Custom headers (<code>headers</code>):</b> pass a JSON object of extra headers (for example{" "}
+                <code>In-Reply-To</code> and <code>References</code> for threading). Headers MailX controls (such as{" "}
+                <code>From</code>, <code>To</code>, <code>Subject</code>, <code>Date</code>, <code>Message-ID</code>,{" "}
+                <code>DKIM-Signature</code> and <code>Content-Type</code>) are rejected.
+              </li>
+              <li>
+                <b>Tags (<code>tags</code>):</b> attach up to 10 <code>{"{\"name\":\"env\",\"value\":\"prod\"}"}</code>{" "}
+                labels. Tags appear on <code>GET /v1/emails/{"{id}"}</code>, in webhook payloads, and filter{" "}
+                <code>GET /v1/emails?tag=env:prod</code>.
+              </li>
+              <li>
+                <b>One-click unsubscribe (<code>unsubscribe</code>, <code>topic_id</code>):</b> broadcasts include
+                RFC 8058 <code>List-Unsubscribe</code> and <code>List-Unsubscribe-Post</code> headers automatically.
+                Transactional sends to a single recipient can opt in with <code>unsubscribe: true</code> (and an optional{" "}
+                <code>unsubscribe_mailto</code> address you read yourself). Pass a <code>topic_id</code> from <code>/v1/topics</code> so contacts
+                can opt out of one category (like newsletters) while still receiving others (like receipts).
+              </li>
+            </ul>
+            <h2 id="test-mode">Test mode</h2>
+            <p>
+              Send to <code>delivered@test.mailx.dev</code>, <code>bounced@test.mailx.dev</code> or{" "}
+              <code>complained@test.mailx.dev</code> to test your integration and webhooks without sending external
+              mail. MailX records the matching event locally and never dials SMTP or suppresses test addresses.
+            </p>
             <h2 id="retries">Safe retries</h2>
             <p>
               Send an <code>Idempotency-Key</code> header that's unique to the email. If your request times out and you
@@ -275,8 +308,9 @@ const GROUPS: Group[] = [
             <h2 id="events">Events</h2>
             <ul>
               <li><code>email.queued</code>, <code>email.delivered</code>, <code>email.delivery_delayed</code></li>
-              <li><code>email.bounced</code>, <code>email.complained</code>, <code>email.failed</code>, <code>email.suppressed</code></li>
+              <li><code>email.bounced</code>, <code>email.complained</code>, <code>email.failed</code>, <code>email.suppressed</code>, <code>email.unsubscribed</code></li>
             </ul>
+            <p>If an email was sent with <code>tags</code>, webhook payloads include them under <code>data.tags</code>.</p>
             <h2 id="verify">Check it's really MailX</h2>
             <p>
               Each request carries <code>MailX-Webhook-Timestamp</code> and <code>MailX-Webhook-Signature</code>. The
@@ -318,10 +352,10 @@ function fromMailX(rawBody, headers, secret) {
               <tbody>
                 {[
                   ["mailx login", "Sign in with your browser. --no-browser prints the link; --with-key pastes a key."],
-                  ["mailx logout", "Remove the saved key."],
+                  ["mailx logout", "Revoke the CLI key on the server and remove the saved file."],
                   ["mailx whoami", "Show where you're signed in."],
                   ["mailx balance", "Your balance and today's free emails."],
-                  ["mailx send", "--from, --to (repeat for more), --cc, --bcc, --reply-to, --subject, --text, --html, --html-file."],
+                  ["mailx send", "--from, --to (repeat for more), --cc, --bcc, --reply-to, --subject, --text, --html, --html-file, --attach (repeat), --header 'Name: Value', --tag 'name=value'."],
                   ["mailx logs", "Recent emails. --limit N, --follow."],
                   ["mailx domains list", "Your domains and their state."],
                   ["mailx domains add NAME", "Add a domain and print its TXT record."],

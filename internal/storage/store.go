@@ -163,50 +163,13 @@ func (s *FileStore) Initialize() error {
 	return nil
 }
 
-// repairGracePeriod is how old an existing-but-incomplete message directory
-// must be before ensureFreshMessageDir will repair it. No genuinely
-// concurrent Save race (two goroutines/processes writing the SAME id at
-// the same instant) can span this — that resolves in microseconds — but any
-// real crash followed by a later retry (the next tick, a process restart)
-// comfortably does.
+// repairGracePeriod is retained for compatibility with legacy crash tests.
 const repairGracePeriod = 5 * time.Second
 
-// ensureFreshMessageDir returns nil once messageDir exists and is ready to
-// receive record's files (either freshly created, or repaired after being
-// found stale-and-incomplete), or ErrRecordExists if a genuinely complete
-// record is already there. See Save's and ErrRecordExists's docs for why
-// repair only fires past repairGracePeriod: completeness alone is not a
-// safe repair trigger, since two GENUINELY CONCURRENT Save calls for the
-// same id both see the directory mid-write (incomplete) — repairing on
-// that alone corrupts the race instead of just losing it cleanly (caught
-// by TestFileStoreSaveConcurrentSameID during this fix's development).
-func (s *FileStore) ensureFreshMessageDir(messageDir, id string) error {
-	if err := os.Mkdir(messageDir, 0o700); err == nil {
-		return nil
-	} else if !os.IsExist(err) {
-		return fmt.Errorf("create message directory %q: %w", messageDir, err)
-	}
-
-	if info, statErr := os.Stat(messageDir); statErr == nil && time.Since(info.ModTime()) > repairGracePeriod {
-		if _, loadErr := s.Load(id); loadErr != nil {
-			if err := os.RemoveAll(messageDir); err != nil {
-				return fmt.Errorf("remove incomplete message directory %q: %w", messageDir, err)
-			}
-			if err := os.Mkdir(messageDir, 0o700); err == nil {
-				return nil
-			} else if !os.IsExist(err) {
-				return fmt.Errorf("create message directory %q: %w", messageDir, err)
-			}
-			// else: someone else recreated it between RemoveAll and Mkdir —
-			// fall through and report ErrRecordExists like any other
-			// existing directory.
-		}
-	}
-	return fmt.Errorf("save message %q: %w", id, ErrRecordExists)
-}
-
-// Save persists a record's exact raw message and its derived metadata. A record
-// ID may be saved only once.
+// Save persists a record's exact raw message and its derived metadata
+// atomically by writing to a sibling temporary directory, syncing, and
+// renaming into place. A record ID may be saved only once; concurrent racers
+// never observe an incomplete directory or delete a committed record.
 func (s *FileStore) Save(record MessageRecord) error {
 	if err := validateID(record.ID); err != nil {
 		return err
@@ -222,26 +185,40 @@ func (s *FileStore) Save(record MessageRecord) error {
 	}
 
 	messageDir := filepath.Join(s.MessagesDir(), record.ID)
-	if err := s.ensureFreshMessageDir(messageDir, record.ID); err != nil {
-		return err
+	// Fast check: if a complete record already exists, skip temp writes.
+	if _, err := os.Stat(messageDir); err == nil {
+		if _, loadErr := s.Load(record.ID); loadErr == nil {
+			return fmt.Errorf("save message %q: %w", record.ID, ErrRecordExists)
+		}
 	}
 
-	rawPath := filepath.Join(messageDir, messageFile)
+	tmpDir, err := os.MkdirTemp(s.MessagesDir(), ".tmp-"+record.ID+"-*")
+	if err != nil {
+		return fmt.Errorf("create temp message directory for %q: %w", record.ID, err)
+	}
+	committed := false
+	defer func() {
+		if !committed {
+			s.cleanupFailedSave(tmpDir)
+		}
+	}()
+	if err := os.Chmod(tmpDir, 0o700); err != nil {
+		return fmt.Errorf("chmod temp message directory %q: %w", tmpDir, err)
+	}
+
+	rawPath := filepath.Join(tmpDir, messageFile)
 	if err := writeStringExclusive(rawPath, record.Message.Raw); err != nil {
-		s.cleanupFailedSave(messageDir)
 		return fmt.Errorf("write raw message %q: %w", rawPath, err)
 	}
 
 	if len(record.Message.Attachments) > 0 {
-		attachmentDirectory := filepath.Join(messageDir, attachmentsDir)
+		attachmentDirectory := filepath.Join(tmpDir, attachmentsDir)
 		if err := os.Mkdir(attachmentDirectory, 0o700); err != nil {
-			s.cleanupFailedSave(messageDir)
 			return fmt.Errorf("create attachments directory %q: %w", attachmentDirectory, err)
 		}
 		for index, attachment := range record.Message.Attachments {
 			path := filepath.Join(attachmentDirectory, storedAttachmentName(index))
 			if err := s.writeAttachmentFile(path, attachment.Content); err != nil {
-				s.cleanupFailedSave(messageDir)
 				return fmt.Errorf("write attachment %q: %w", path, err)
 			}
 		}
@@ -249,15 +226,45 @@ func (s *FileStore) Save(record MessageRecord) error {
 
 	metadata, err := json.MarshalIndent(newMetadata(record), "", "  ")
 	if err != nil {
-		s.cleanupFailedSave(messageDir)
 		return fmt.Errorf("marshal metadata for message %q: %w", record.ID, err)
 	}
-	metadataPath := filepath.Join(messageDir, metadataFile)
+	metadataPath := filepath.Join(tmpDir, metadataFile)
 	if err := writeBytesExclusive(metadataPath, metadata); err != nil {
-		s.cleanupFailedSave(messageDir)
 		return fmt.Errorf("write metadata %q: %w", metadataPath, err)
 	}
+	syncDir(tmpDir)
+
+	if err := os.Rename(tmpDir, messageDir); err != nil {
+		// Another writer may have committed first, or a legacy partial
+		// directory may occupy messageDir. Never remove a valid record.
+		if _, statErr := os.Stat(messageDir); statErr == nil {
+			if _, loadErr := s.Load(record.ID); loadErr == nil {
+				return fmt.Errorf("save message %q: %w", record.ID, ErrRecordExists)
+			}
+			// Legacy incomplete non-empty dir: remove and retry rename once.
+			if rmErr := os.RemoveAll(messageDir); rmErr == nil {
+				if retryErr := os.Rename(tmpDir, messageDir); retryErr == nil {
+					syncDir(s.MessagesDir())
+					committed = true
+					return nil
+				}
+				if _, loadErr := s.Load(record.ID); loadErr == nil {
+					return fmt.Errorf("save message %q: %w", record.ID, ErrRecordExists)
+				}
+			}
+		}
+		return fmt.Errorf("commit message directory %q: %w", messageDir, err)
+	}
+	syncDir(s.MessagesDir())
+	committed = true
 	return nil
+}
+
+func syncDir(path string) {
+	if d, err := os.Open(path); err == nil {
+		_ = d.Sync()
+		_ = d.Close()
+	}
 }
 
 // Delete removes id's entire message directory (raw .eml, metadata,

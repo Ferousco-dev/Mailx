@@ -121,6 +121,21 @@
 .pill-delivered, .pill-sent, .pill-verified { background: var(--ok-soft); color: var(--ok); }
 .pill-failed, .pill-bounced, .pill-rejected { background: var(--danger-soft); color: var(--danger); }
 
+.tr-click { cursor: pointer; border-radius: 8px; }
+.tr-click:hover, .tr-selected { background: var(--field); }
+.email-filter { display: flex; gap: 8px; align-items: center; margin-bottom: 14px; flex-wrap: wrap; }
+.email-filter .input { max-width: 280px; }
+.email-subj-cell { display: flex; align-items: center; gap: 8px; }
+.tag-list { display: inline-flex; flex-wrap: wrap; gap: 4px; }
+.tag-badge { display: inline-block; padding: 1px 7px; border-radius: var(--pill); font-size: 11.5px; font-weight: 500; background: var(--field); color: var(--ink-soft); border: 1px solid var(--line); }
+.email-detail { margin-top: 16px; padding: 16px; border: 1px solid var(--line); border-radius: 14px; background: var(--field); }
+.email-detail-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; margin-bottom: 12px; }
+.email-detail-meta { font-size: 12.5px; margin-top: 4px; }
+.email-detail-section { margin-top: 12px; }
+.email-detail-section h4 { font-size: 12.5px; font-weight: 600; color: var(--ink-mute); margin: 0 0 6px; }
+.attachment-list { list-style: none; padding: 0; margin: 0; display: flex; flex-direction: column; gap: 6px; font-size: 13.5px; }
+.attachment-list li { display: flex; justify-content: space-between; gap: 12px; flex-wrap: wrap; padding: 6px 10px; border-radius: 8px; background: var(--bg); border: 1px solid var(--line); }
+
 /* Fields. A combo holds an input and its button in one box, so they read as one thing. */
 .field-label { font-size: 14px; font-weight: 700; }
 .field {

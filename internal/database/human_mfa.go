@@ -217,6 +217,98 @@ func (db *DB) RecordMFAChallengeFailure(ctx context.Context, challengeID string,
 	return normalizeErr(err)
 }
 
+// AttemptMFAChallenge serializes verification attempts on a single MFA
+// challenge row via SELECT ... FOR UPDATE (Audit M4), preventing concurrent
+// requests from bypassing maxAttempts via TOCTOU races. checkFn inspects the
+// human's sealed MFA secrets and returns either a TOTP step or a backup code
+// hash, or ErrMFAConsumed when the presented code is invalid (which records a
+// failed attempt and burns the challenge at maxAttempts).
+func (db *DB) AttemptMFAChallenge(
+	ctx context.Context,
+	tokenHash string,
+	maxAttempts int,
+	now time.Time,
+	checkFn func(c MFAChallenge, m MFASecrets) (totpStep *int64, backupHash string, err error),
+) (string, error) {
+	tx, err := db.pool.Begin(ctx)
+	if err != nil {
+		return "", normalizeErr(err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+
+	var c MFAChallenge
+	err = tx.QueryRow(ctx, `
+		SELECT id, human_id, expires_at, used_at, failed_attempts
+		FROM mfa_challenges
+		WHERE token_hash = $1
+		FOR UPDATE`, tokenHash,
+	).Scan(&c.ID, &c.HumanID, &c.ExpiresAt, &c.UsedAt, &c.FailedAttempts)
+	if err != nil {
+		return "", normalizeErr(err)
+	}
+	if c.UsedAt != nil || !c.ExpiresAt.After(now) || c.FailedAttempts >= maxAttempts {
+		return "", ErrMFAConsumed
+	}
+
+	var m MFASecrets
+	err = tx.QueryRow(ctx, `
+		SELECT mfa_enabled, mfa_secret_ciphertext, mfa_secret_nonce, mfa_pending_secret_ciphertext, mfa_pending_secret_nonce
+		FROM humans WHERE id = $1`, c.HumanID,
+	).Scan(&m.Enabled, &m.SecretCiphertext, &m.SecretNonce, &m.PendingCiphertext, &m.PendingNonce)
+	if err != nil {
+		return "", normalizeErr(err)
+	}
+
+	recordFail := func() (string, error) {
+		if _, ferr := tx.Exec(ctx, `
+			UPDATE mfa_challenges SET failed_attempts = failed_attempts + 1,
+				used_at = CASE WHEN failed_attempts + 1 >= $2 THEN COALESCE(used_at, $3) ELSE used_at END
+			WHERE id = $1`, c.ID, maxAttempts, now); ferr != nil {
+			return "", normalizeErr(ferr)
+		}
+		if cerr := tx.Commit(ctx); cerr != nil {
+			return "", normalizeErr(cerr)
+		}
+		return "", ErrMFAConsumed
+	}
+
+	totpStep, backupHash, checkErr := checkFn(c, m)
+	if checkErr != nil {
+		if errors.Is(checkErr, ErrMFAConsumed) {
+			return recordFail()
+		}
+		return "", checkErr
+	}
+
+	var rowsAffected int64
+	if totpStep != nil {
+		tag, err := tx.Exec(ctx, `UPDATE humans SET mfa_last_used_step = $2 WHERE id = $1 AND mfa_enabled AND (mfa_last_used_step IS NULL OR mfa_last_used_step < $2)`,
+			c.HumanID, *totpStep)
+		if err != nil {
+			return "", normalizeErr(err)
+		}
+		rowsAffected = tag.RowsAffected()
+	} else {
+		tag, err := tx.Exec(ctx, `UPDATE mfa_backup_codes SET used_at = $3 WHERE human_id = $1 AND code_hash = $2 AND used_at IS NULL`,
+			c.HumanID, backupHash, now)
+		if err != nil {
+			return "", normalizeErr(err)
+		}
+		rowsAffected = tag.RowsAffected()
+	}
+	if rowsAffected == 0 {
+		return recordFail()
+	}
+
+	if _, err := tx.Exec(ctx, `UPDATE mfa_challenges SET used_at = $2 WHERE id = $1`, c.ID, now); err != nil {
+		return "", normalizeErr(err)
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return "", normalizeErr(err)
+	}
+	return c.HumanID, nil
+}
+
 // CompleteMFAChallenge atomically consumes the challenge AND the second factor
 // that satisfied it: either a TOTP step (must be newer than the last accepted
 // step, so a code cannot be replayed) or a backup code hash (must be unused).
