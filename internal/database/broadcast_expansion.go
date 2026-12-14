@@ -123,13 +123,17 @@ func (db *DB) SnapshotBroadcastBatch(ctx context.Context, b Broadcast, batchSize
 		return 0, true, nil
 	}
 
+	// FOR SHARE OF c (audit H17): a GDPR delete of one of these contacts
+	// waits until this snapshot commits, and its later scan of
+	// broadcast_recipients then sees and removes the rows written here.
 	rows, err := tx.Query(ctx, `
 		SELECT m.contact_id, m.created_at, c.email, c.name, c.attributes
 		FROM audience_members m JOIN contacts c ON c.id = m.contact_id
 		WHERE m.tenant_id = $1 AND m.audience_id = $2 AND m.created_at <= $3
 		  AND ($4::timestamptz IS NULL OR (m.created_at, m.contact_id) > ($4, $5))
 		ORDER BY m.created_at, m.contact_id
-		LIMIT $6`, b.TenantID, b.AudienceID, b.AudienceSnapshotAt, cursorAt, cursorID, batchSize)
+		LIMIT $6
+		FOR SHARE OF c`, b.TenantID, b.AudienceID, b.AudienceSnapshotAt, cursorAt, cursorID, batchSize)
 	if err != nil {
 		return 0, false, fmt.Errorf("database: scan audience batch: %w", normalizeErr(err))
 	}

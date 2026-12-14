@@ -137,7 +137,9 @@ func interpretPart(message *Message, part *multipart.Part, content []byte, depth
 	}
 	mediaType, parameters := partMediaType(part)
 	cid := strings.Trim(strings.TrimSpace(part.Header.Get("Content-ID")), "<>")
-	if disposition == "attachment" {
+	// An inline part with a Content-ID is an embedded file (cid: image), never
+	// the message body, even when it is text/html or text/plain.
+	if disposition == "attachment" || (disposition == "inline" && cid != "") {
 		return addAttachment(message, content, mediaType, parameters, dispositionParameters, part.Header.Get("Content-Transfer-Encoding"), cid)
 	}
 

@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Ferousco-dev/mailx/internal/database"
 	"github.com/Ferousco-dev/mailx/internal/delivery"
 	"github.com/Ferousco-dev/mailx/internal/mail"
 	"github.com/Ferousco-dev/mailx/internal/queue"
@@ -27,10 +28,12 @@ func (s *testModeFakeStore) Persist(context.Context, string, retry.DeliveryAttem
 	return nil
 }
 
-func (s *testModeFakeStore) RecordTestOutcome(_ context.Context, messageID, outcome, recipient string) error {
+func (s *testModeFakeStore) RecordTestOutcomes(_ context.Context, messageID string, outcomes []database.TestOutcome) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.recorded = append(s.recorded, struct{ msgID, outcome, recipient string }{messageID, outcome, recipient})
+	for _, o := range outcomes {
+		s.recorded = append(s.recorded, struct{ msgID, outcome, recipient string }{messageID, o.Outcome, o.Recipient})
+	}
 	return nil
 }
 

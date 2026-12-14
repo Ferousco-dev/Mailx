@@ -97,12 +97,21 @@ func ValidateCustomHeaders(headers map[string]string) error {
 		if len(val) > MaxCustomHeaderValue {
 			return fmt.Errorf("outbound: header %q value exceeds %d bytes", name, MaxCustomHeaderValue)
 		}
-		if err := rejectControlChars("header "+name, val); err != nil {
-			return err
+		for i := 0; i < len(val); i++ {
+			if c := val[i]; (c < 0x20 && c != '\t') || c == 0x7f {
+				return fmt.Errorf("outbound: header %q contains a forbidden control character", name)
+			}
+		}
+		// Header lines are never folded, so the whole encoded line must fit
+		// the RFC 5322 limit of 998 characters.
+		if len(name)+2+len(encodeHeaderValue(val)) > maxHeaderLine {
+			return fmt.Errorf("outbound: header %q is too long", name)
 		}
 	}
 	return nil
 }
+
+const maxHeaderLine = 998
 
 var (
 	ErrEmptyBody   = errors.New("outbound: message has neither text nor html body")
@@ -305,7 +314,9 @@ func Build(req Request) (Built, error) {
 func writeMessageBody(w *bytes.Buffer, text, html string, attachments []Attachment) (contentType, encoding string, err error) {
 	var inline, regular []Attachment
 	for _, att := range attachments {
-		if strings.TrimSpace(att.ContentID) != "" {
+		// Inline cid: parts only make sense next to an HTML body; without
+		// one they would hide the text part, so send them as attachments.
+		if strings.TrimSpace(att.ContentID) != "" && html != "" {
 			inline = append(inline, att)
 		} else {
 			regular = append(regular, att)
@@ -416,8 +427,13 @@ func writeAttachmentPart(mw *multipart.Writer, att Attachment, isInline bool) er
 	ct := strings.TrimSpace(att.ContentType)
 	if ct == "" || strings.ContainsAny(ct, "\r\n\x00") {
 		ct = "application/octet-stream"
-	} else if mt, _, perr := mime.ParseMediaType(ct); perr == nil && mt != "" {
+	} else if mt, mparams, perr := mime.ParseMediaType(ct); perr == nil && mt != "" {
 		ct = mt
+		if cs := mparams["charset"]; cs != "" && strings.HasPrefix(mt, "text/") {
+			if withCS := mime.FormatMediaType(mt, map[string]string{"charset": cs}); withCS != "" {
+				ct = withCS
+			}
+		}
 	} else {
 		ct = "application/octet-stream"
 	}

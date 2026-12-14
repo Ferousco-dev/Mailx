@@ -8,6 +8,7 @@ import (
 	stdmail "net/mail"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/Ferousco-dev/mailx/internal/api/subscriptions"
 
@@ -113,6 +114,10 @@ func (h *HumanAuthHandler) HandleSignup(w http.ResponseWriter, r *http.Request) 
 		}
 		if strings.TrimSpace(req.Name) == "" || strings.TrimSpace(req.Email) == "" {
 			httpx.WriteError(w, r, httpx.NewError(httpx.ErrValidation, "invalid_signup", "name and email are required"))
+			return
+		}
+		if nameTooLong(req.Name) {
+			httpx.WriteError(w, r, httpx.NewError(httpx.ErrValidation, "invalid_signup", "name must be at most 200 characters"))
 			return
 		}
 		slog.Default().Error("signup_failed", "error", err.Error())
@@ -495,6 +500,10 @@ func (h *HumanAuthHandler) HandleAcceptInvite(w http.ResponseWriter, r *http.Req
 				httpx.WriteError(w, r, httpx.NewError(httpx.ErrValidation, "invalid_invitation", "name is required"))
 				return
 			}
+			if existingHumanID == "" && nameTooLong(req.Name) {
+				httpx.WriteError(w, r, httpx.NewError(httpx.ErrValidation, "invalid_invitation", "name must be at most 200 characters"))
+				return
+			}
 			slog.Default().Error("accept_invite_failed", "error", err.Error())
 			httpx.WriteError(w, r, httpx.NewError(httpx.ErrInternal, "internal_error", "could not accept invitation"))
 		}
@@ -633,4 +642,10 @@ func writeTokenError(w http.ResponseWriter, r *http.Request, err error) {
 		return
 	}
 	httpx.WriteError(w, r, httpx.NewError(httpx.ErrTemporarilyUnavailable, "authentication_unavailable", "authentication is temporarily unavailable"))
+}
+
+// nameTooLong matches the humans.name CHECK (length BETWEEN 1 AND 200), so a
+// long name is a clear validation error instead of a server error.
+func nameTooLong(name string) bool {
+	return utf8.RuneCountInString(strings.TrimSpace(name)) > 200
 }

@@ -20,8 +20,19 @@ CREATE TABLE contact_topic_unsubscribes (
     UNIQUE (tenant_id, topic_id, email)
 );
 
-CREATE INDEX idx_contact_topic_unsubscribes_lookup
-    ON contact_topic_unsubscribes (tenant_id, topic_id, email);
+-- Lookups by (tenant_id, topic_id, email) use the UNIQUE index above. This
+-- one serves the ON DELETE CASCADE when a topic is deleted.
+CREATE INDEX idx_contact_topic_unsubscribes_topic
+    ON contact_topic_unsubscribes (topic_id);
 
 ALTER TABLE broadcasts
     ADD COLUMN topic_id TEXT REFERENCES subscription_topics(id) ON DELETE SET NULL;
+
+CREATE INDEX idx_broadcasts_topic ON broadcasts (topic_id) WHERE topic_id IS NOT NULL;
+
+-- The topic a message was sent under, so the worker re-checks topic
+-- opt-outs at delivery time, not only when the message is accepted.
+ALTER TABLE messages
+    ADD COLUMN topic_id TEXT REFERENCES subscription_topics(id) ON DELETE SET NULL;
+
+CREATE INDEX idx_messages_topic ON messages (topic_id) WHERE topic_id IS NOT NULL;

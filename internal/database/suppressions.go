@@ -184,7 +184,11 @@ func (db *DB) SuppressedForMessage(ctx context.Context, messageID string, emails
 	rows, err := db.pool.Query(ctx, `
 		SELECT s.email FROM messages m
 		JOIN suppressions s ON s.tenant_id = m.tenant_id
-		WHERE m.id = $1 AND s.email = ANY($2)`, messageID, emails)
+		WHERE m.id = $1 AND s.email = ANY($2)
+		UNION
+		SELECT u.email FROM messages m
+		JOIN contact_topic_unsubscribes u ON u.tenant_id = m.tenant_id AND u.topic_id = m.topic_id
+		WHERE m.id = $1 AND u.email = ANY($2)`, messageID, emails)
 	if err != nil {
 		return nil, fmt.Errorf("database: check suppressions for message: %w", normalizeErr(err))
 	}
@@ -327,8 +331,13 @@ func (db *DB) RecordUnsubscribe(ctx context.Context, tenantID, messageID, recipi
 				return false, fmt.Errorf("database: insert topic unsubscribe: %w", normalizeErr(err))
 			}
 			created = tag.RowsAffected() > 0
+		} else if err == nil {
+			// The topic was deleted after this link was sent. The person
+			// asked to leave that topic only, so never widen it into a
+			// tenant-wide suppression; record nothing.
+			return false, nil
 		} else {
-			topicID = ""
+			return false, fmt.Errorf("database: check unsubscribe topic: %w", normalizeErr(err))
 		}
 	}
 

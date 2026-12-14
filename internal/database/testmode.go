@@ -6,12 +6,26 @@ import (
 	"fmt"
 )
 
-// RecordTestOutcome records a synthetic terminal outcome for a reserved
-// @test.mailx.dev recipient without any network/SMTP activity (Item 14).
-// Idempotent when the message has already reached a terminal status. Never adds
-// test addresses to suppressions so developers can test bounces/complaints
-// repeatedly.
+// TestOutcome is the simulated result for one reserved @test.mailx.dev
+// recipient of a message.
+type TestOutcome struct {
+	Recipient string // address as given (brackets optional)
+	Outcome   string // "delivered", "bounced" or "complained"
+}
+
+// RecordTestOutcome is RecordTestOutcomes for a single recipient.
 func (db *DB) RecordTestOutcome(ctx context.Context, messageID, outcome, recipient string) error {
+	return db.RecordTestOutcomes(ctx, messageID, []TestOutcome{{Recipient: recipient, Outcome: outcome}})
+}
+
+// RecordTestOutcomes records synthetic terminal outcomes for reserved
+// @test.mailx.dev recipients without any network/SMTP activity (Item 14),
+// each recipient getting its own outcome, all in one transaction. Rows the
+// worker already marked suppressed are left alone. The message is delivered
+// if any recipient was delivered, otherwise bounced. Idempotent once the
+// message is terminal. Never adds test addresses to suppressions so
+// developers can test bounces and complaints repeatedly.
+func (db *DB) RecordTestOutcomes(ctx context.Context, messageID string, outcomes []TestOutcome) error {
 	tx, err := db.pool.Begin(ctx)
 	if err != nil {
 		return fmt.Errorf("database: begin record test outcome: %w", normalizeErr(err))
@@ -43,65 +57,60 @@ func (db *DB) RecordTestOutcome(ctx context.Context, messageID, outcome, recipie
 		return err
 	}
 
-	switch outcome {
-	case "bounced":
-		if _, err := tx.Exec(ctx, `
-			UPDATE messages SET status = 'bounced', updated_at = now() WHERE id = $1`, messageID); err != nil {
-			return fmt.Errorf("database: mark test message bounced: %w", normalizeErr(err))
-		}
-		if _, err := tx.Exec(ctx, `
-			UPDATE recipients SET status = 'failed', feedback_status = 'bounced',
-				feedback_at = now(), feedback_enhanced_status = '5.1.1', updated_at = now()
-			WHERE message_id = $1`, messageID); err != nil {
-			return fmt.Errorf("database: mark test recipient bounced: %w", normalizeErr(err))
-		}
-		if err := appendEv(EventBounced, map[string]any{
-			"test_mode":       true,
-			"recipient":       recipient,
-			"enhanced_status": "5.1.1",
-		}); err != nil {
-			return fmt.Errorf("database: append test bounced event: %w", normalizeErr(err))
-		}
+	const rcptMatch = `message_id = $1 AND lower(btrim(address, '<>')) = lower(btrim($2, '<>')) AND status <> 'suppressed'`
+	anyDelivered := false
+	for _, o := range outcomes {
+		recipient := o.Recipient
+		switch o.Outcome {
+		case "bounced":
+			if _, err := tx.Exec(ctx, `
+				UPDATE recipients SET status = 'failed', feedback_status = 'bounced',
+					feedback_at = now(), feedback_enhanced_status = '5.1.1', updated_at = now()
+				WHERE `+rcptMatch, messageID, recipient); err != nil {
+				return fmt.Errorf("database: mark test recipient bounced: %w", normalizeErr(err))
+			}
+			if err := appendEv(EventBounced, map[string]any{
+				"test_mode":       true,
+				"recipient":       recipient,
+				"enhanced_status": "5.1.1",
+			}); err != nil {
+				return fmt.Errorf("database: append test bounced event: %w", normalizeErr(err))
+			}
 
-	case "complained":
-		if _, err := tx.Exec(ctx, `
-			UPDATE messages SET status = 'delivered', delivered_at = now(), updated_at = now() WHERE id = $1`, messageID); err != nil {
-			return fmt.Errorf("database: mark test message complained: %w", normalizeErr(err))
-		}
-		if _, err := tx.Exec(ctx, `
-			UPDATE recipients SET status = 'delivered', feedback_status = 'complained',
-				feedback_at = now(), updated_at = now()
-			WHERE message_id = $1`, messageID); err != nil {
-			return fmt.Errorf("database: mark test recipient complained: %w", normalizeErr(err))
-		}
-		if err := appendEv(EventDelivered, map[string]any{
-			"test_mode": true,
-			"recipient": recipient,
-		}); err != nil {
-			return fmt.Errorf("database: append test delivered event: %w", normalizeErr(err))
-		}
-		if err := appendEv(EventComplained, map[string]any{
-			"test_mode": true,
-			"recipient": recipient,
-		}); err != nil {
-			return fmt.Errorf("database: append test complained event: %w", normalizeErr(err))
-		}
+		case "complained":
+			anyDelivered = true
+			if _, err := tx.Exec(ctx, `
+				UPDATE recipients SET status = 'delivered', feedback_status = 'complained',
+					feedback_at = now(), updated_at = now()
+				WHERE `+rcptMatch, messageID, recipient); err != nil {
+				return fmt.Errorf("database: mark test recipient complained: %w", normalizeErr(err))
+			}
+			if err := appendEv(EventDelivered, map[string]any{"test_mode": true, "recipient": recipient}); err != nil {
+				return fmt.Errorf("database: append test delivered event: %w", normalizeErr(err))
+			}
+			if err := appendEv(EventComplained, map[string]any{"test_mode": true, "recipient": recipient}); err != nil {
+				return fmt.Errorf("database: append test complained event: %w", normalizeErr(err))
+			}
 
-	default: // "delivered"
+		default: // "delivered"
+			anyDelivered = true
+			if _, err := tx.Exec(ctx, `
+				UPDATE recipients SET status = 'delivered', updated_at = now() WHERE `+rcptMatch, messageID, recipient); err != nil {
+				return fmt.Errorf("database: mark test recipient delivered: %w", normalizeErr(err))
+			}
+			if err := appendEv(EventDelivered, map[string]any{"test_mode": true, "recipient": recipient}); err != nil {
+				return fmt.Errorf("database: append test delivered event: %w", normalizeErr(err))
+			}
+		}
+	}
+	if anyDelivered {
 		if _, err := tx.Exec(ctx, `
 			UPDATE messages SET status = 'delivered', delivered_at = now(), updated_at = now() WHERE id = $1`, messageID); err != nil {
 			return fmt.Errorf("database: mark test message delivered: %w", normalizeErr(err))
 		}
-		if _, err := tx.Exec(ctx, `
-			UPDATE recipients SET status = 'delivered', updated_at = now() WHERE message_id = $1`, messageID); err != nil {
-			return fmt.Errorf("database: mark test recipient delivered: %w", normalizeErr(err))
-		}
-		if err := appendEv(EventDelivered, map[string]any{
-			"test_mode": true,
-			"recipient": recipient,
-		}); err != nil {
-			return fmt.Errorf("database: append test delivered event: %w", normalizeErr(err))
-		}
+	} else if _, err := tx.Exec(ctx, `
+		UPDATE messages SET status = 'bounced', updated_at = now() WHERE id = $1`, messageID); err != nil {
+		return fmt.Errorf("database: mark test message bounced: %w", normalizeErr(err))
 	}
 
 	if err := tx.Commit(ctx); err != nil {

@@ -106,6 +106,9 @@ type NewMessage struct {
 	UnbilledRecipients int
 	// Tags are optional caller-supplied key/value labels stored in message_tags.
 	Tags []MessageTag
+	// TopicID, when set, is the subscription topic the message is sent
+	// under; the worker skips recipients who opted out of it.
+	TopicID string
 }
 
 // ErrSenderNotAuthorized means the tenant does not (or no longer does) own the
@@ -278,6 +281,11 @@ func (db *DB) InsertMessage(ctx context.Context, in NewMessage) (Message, error)
 	}
 	if err := results.Close(); err != nil {
 		return Message{}, fmt.Errorf("database: close recipient batch: %w", normalizeErr(err))
+	}
+	if in.TopicID != "" {
+		if _, err := tx.Exec(ctx, `UPDATE messages SET topic_id = $2 WHERE id = $1`, msg.ID, in.TopicID); err != nil {
+			return Message{}, fmt.Errorf("database: set message topic: %w", normalizeErr(err))
+		}
 	}
 
 	eventID, err := newID()

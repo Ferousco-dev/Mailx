@@ -451,10 +451,9 @@ func (e *Expander) materializeOne(ctx context.Context, b database.Broadcast, fro
 		return fmt.Errorf("render: %w: %w", errDeterministic, err)
 	}
 	messageID := "<" + r.ID + "@" + e.msgDomain + ">"
+	// No mailto: unsubscribe address. Nothing at MailX reads mail sent to
+	// one, so the one-click https link is the only advertised method.
 	unsubMailto := ""
-	if fromDomain != "" {
-		unsubMailto = "mailto:unsubscribe@" + fromDomain + "?subject=unsubscribe"
-	}
 	built, err := outbound.Build(outbound.Request{
 		From: b.FromAddress, To: []string{r.Email}, ReplyTo: b.ReplyTo,
 		Subject: rendered.Subject, Text: rendered.Text, HTML: rendered.HTML,
@@ -508,6 +507,7 @@ func (e *Expander) materializeOne(ctx context.Context, b database.Broadcast, fro
 		Recipients:                  []database.RecipientInput{{Address: built.Envelope[0], HeaderKind: &role}},
 		SenderDomain:                fromDomain,
 		RequireBroadcastRecipientID: r.ID,
+		TopicID:                     derefString(b.TopicID),
 	})
 	if errors.Is(err, database.ErrBroadcastStateConflict) || errors.Is(err, database.ErrPlanLimit) {
 		var delErr error
@@ -586,4 +586,11 @@ func mergeVariables(global map[string]string, r database.BroadcastRecipient) map
 	}
 	vars["email"] = r.Email
 	return vars
+}
+
+func derefString(s *string) string {
+	if s == nil {
+		return ""
+	}
+	return *s
 }

@@ -19,8 +19,14 @@ type MessageTag struct {
 	Value string `json:"value"`
 }
 
-func validTagToken(s string, allowSpace bool) bool {
+// validTagToken: names exclude ':' because the list filter is
+// ?tag=name:value and splits on the first ':'. Values may contain ':' but
+// not leading or trailing spaces, which the filter trims away.
+func validTagToken(s string, isValue bool) bool {
 	if len(s) == 0 || len(s) > MaxMessageTagLen {
+		return false
+	}
+	if isValue && strings.TrimSpace(s) != s {
 		return false
 	}
 	for i := 0; i < len(s); i++ {
@@ -29,10 +35,10 @@ func validTagToken(s string, allowSpace bool) bool {
 			continue
 		}
 		switch c {
-		case '-', '_', '.', '/', ':':
+		case '-', '_', '.', '/':
 			continue
-		case ' ':
-			if allowSpace {
+		case ':', ' ':
+			if isValue {
 				continue
 			}
 		}
@@ -49,10 +55,10 @@ func ValidateMessageTags(tags []MessageTag) error {
 	seen := make(map[string]bool, len(tags))
 	for _, t := range tags {
 		if !validTagToken(t.Name, false) {
-			return fmt.Errorf("invalid tag name %q: use 1-128 ASCII letters, digits, or -_./:", t.Name)
+			return fmt.Errorf("invalid tag name %q: use 1-128 ASCII letters, digits, or -_./", t.Name)
 		}
 		if !validTagToken(t.Value, true) || strings.TrimSpace(t.Value) == "" {
-			return fmt.Errorf("invalid tag value for %q: use 1-128 printable ASCII characters", t.Name)
+			return fmt.Errorf("invalid tag value for %q: use 1-128 letters, digits, spaces or -_./: with no space at either end", t.Name)
 		}
 		lower := strings.ToLower(t.Name)
 		if seen[lower] {

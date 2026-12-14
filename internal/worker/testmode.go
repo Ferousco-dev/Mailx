@@ -6,6 +6,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Ferousco-dev/mailx/internal/database"
 	"github.com/Ferousco-dev/mailx/internal/queue"
 )
 
@@ -17,7 +18,7 @@ const TestModeDomain = "test.mailx.dev"
 // TestModeGate is an optional interface implemented by durable OutcomeStores
 // (production databaseOutcomeStore) to record simulated test-mode outcomes.
 type TestModeGate interface {
-	RecordTestOutcome(ctx context.Context, messageID, outcome, recipient string) error
+	RecordTestOutcomes(ctx context.Context, messageID string, outcomes []database.TestOutcome) error
 }
 
 // ClassifyTestAddress returns the simulated outcome ("delivered", "bounced", or
@@ -43,14 +44,23 @@ func (p *Pool) handleTestMode(ctx context.Context, c queue.Claim, domain string,
 	if !strings.EqualFold(domain, TestModeDomain) {
 		return false
 	}
-	outcome := "delivered"
-	bare := ""
-	if len(recipients) > 0 {
-		outcome, bare, _ = ClassifyTestAddress(recipients[0])
+	// Every recipient gets its own simulated outcome. recipients are the
+	// ones the suppression check left deliverable.
+	outcomes := make([]database.TestOutcome, 0, len(recipients))
+	for _, r := range recipients {
+		outcome, bare, ok := ClassifyTestAddress(r)
+		if !ok {
+			continue
+		}
+		outcomes = append(outcomes, database.TestOutcome{Recipient: bare, Outcome: outcome})
 	}
-	if gate, ok := p.outcomes.(TestModeGate); ok {
+	outcome := "none"
+	if len(outcomes) > 0 {
+		outcome = outcomes[0].Outcome
+	}
+	if gate, ok := p.outcomes.(TestModeGate); ok && len(outcomes) > 0 {
 		persistCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-		err := gate.RecordTestOutcome(persistCtx, c.Job.MessageID, outcome, bare)
+		err := gate.RecordTestOutcomes(persistCtx, c.Job.MessageID, outcomes)
 		cancel()
 		if err != nil {
 			p.onError(fmt.Errorf("worker: test mode outcome for job %s: %w", c.Job.ID, err))

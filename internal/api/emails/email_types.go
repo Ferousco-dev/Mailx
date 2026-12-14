@@ -3,6 +3,7 @@ package emails
 import (
 	"encoding/base64"
 	"fmt"
+	"net/mail"
 	"strings"
 	"time"
 
@@ -94,6 +95,19 @@ func (req sendEmailRequest) validate(now time.Time, maxRecipients int) (schedule
 	if len(req.Headers) > 0 {
 		if err := outbound.ValidateCustomHeaders(req.Headers); err != nil {
 			return time.Time{}, httpx.NewError(httpx.ErrValidation, "invalid_headers", err.Error())
+		}
+	}
+	if req.Unsubscribe && len(req.To)+len(req.Cc)+len(req.Bcc) > 1 {
+		// One List-Unsubscribe link is shared by every copy of the message,
+		// so with several recipients a click would unsubscribe the wrong one.
+		return time.Time{}, httpx.NewError(httpx.ErrValidation, "unsubscribe_single_recipient", "unsubscribe works only on emails with one recipient")
+	}
+	if req.UnsubscribeMailto != "" {
+		if !req.Unsubscribe {
+			return time.Time{}, httpx.NewError(httpx.ErrValidation, "invalid_unsubscribe_mailto", "unsubscribe_mailto requires unsubscribe: true")
+		}
+		if _, ok := normalizeUnsubscribeMailto(req.UnsubscribeMailto); !ok {
+			return time.Time{}, httpx.NewError(httpx.ErrValidation, "invalid_unsubscribe_mailto", "unsubscribe_mailto must be one email address")
 		}
 	}
 	if len(req.Tags) > 0 {
@@ -206,4 +220,21 @@ func decodeCursor(token string) (database.MessageCursor, error) {
 		return database.MessageCursor{}, err
 	}
 	return database.MessageCursor{CreatedAt: t, ID: parts[1]}, nil
+}
+
+// normalizeUnsubscribeMailto accepts "addr" or "mailto:addr" for a single
+// plain address and returns "mailto:addr".
+func normalizeUnsubscribeMailto(raw string) (string, bool) {
+	v := strings.TrimSpace(raw)
+	if len(v) >= 7 && strings.EqualFold(v[:7], "mailto:") {
+		v = v[7:]
+	}
+	if v == "" || len(v) > 254 || strings.ContainsAny(v, "<>,;?& \t\r\n\x00") {
+		return "", false
+	}
+	a, err := mail.ParseAddress(v)
+	if err != nil || a.Name != "" || a.Address != v {
+		return "", false
+	}
+	return "mailto:" + v, true
 }

@@ -181,9 +181,9 @@ func (s databaseOutcomeStore) RecordSuppressed(ctx context.Context, messageID st
 	return err
 }
 
-// RecordTestOutcome implements worker.TestModeGate.
-func (s databaseOutcomeStore) RecordTestOutcome(ctx context.Context, messageID, outcome, recipient string) error {
-	return s.db.RecordTestOutcome(ctx, messageID, outcome, recipient)
+// RecordTestOutcomes implements worker.TestModeGate.
+func (s databaseOutcomeStore) RecordTestOutcomes(ctx context.Context, messageID string, outcomes []database.TestOutcome) error {
+	return s.db.RecordTestOutcomes(ctx, messageID, outcomes)
 }
 
 func decisionToDatabase(decision retry.Decision) database.Decision {

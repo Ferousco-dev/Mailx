@@ -228,10 +228,10 @@ func (h *EmailHandler) acceptOne(ctx context.Context, tenantID string, req sendE
 	}
 	var unsubURL, unsubMailto string
 	if req.Unsubscribe {
+		// No default mailto: nothing at MailX reads replies to it, so only a
+		// sender-supplied address that the sender handles is advertised.
 		if req.UnsubscribeMailto != "" {
-			unsubMailto = strings.TrimSpace(req.UnsubscribeMailto)
-		} else if d, derr := maildomain.FromDomain(req.From); derr == nil && d != "" {
-			unsubMailto = "mailto:unsubscribe@" + d + "?subject=unsubscribe"
+			unsubMailto, _ = normalizeUnsubscribeMailto(req.UnsubscribeMailto)
 		}
 		if h.TrackingBaseURL != "" && len(h.TrackingSecret) > 0 && len(req.To) > 0 {
 			tok, terr := tracking.Sign(h.TrackingSecret, tracking.Payload{
@@ -353,7 +353,7 @@ func (h *EmailHandler) acceptOne(ctx context.Context, tenantID string, req sendE
 		Subject: subject, MessageIDHeader: h.messageID(id),
 		Recipients: recipients, AvailableAt: scheduledAt, IdempotencyCompletion: idemCompletion,
 		SenderDomain: fromDomain, UnbilledRecipients: len(recipients) - deliverable,
-		Tags: req.Tags,
+		Tags: req.Tags, TopicID: req.TopicID,
 	})
 	if errors.Is(err, database.ErrPlanLimit) {
 		// Out of free emails and credit, decided in the same transaction
@@ -391,9 +391,14 @@ func (h *EmailHandler) acceptOne(ctx context.Context, tenantID string, req sendE
 			}
 		}
 		// Clean up the uncommitted message content on disk and release our
-		// idempotency claim so retries are not stalled (Audit M15).
-		if derr := h.store.Delete(id); derr != nil {
-			h.Abuse.Logger().Error("send_error_content_cleanup_failed", "message_id", id, "error", derr.Error())
+		// idempotency claim so retries are not stalled (Audit M15). A commit
+		// error can be ambiguous (connection lost after Postgres committed),
+		// so only delete when the row is confirmed absent: deleting the
+		// content of a saved message would leave a job that can never load.
+		if !h.messageRowExists(tenantID, id) {
+			if derr := h.store.Delete(id); derr != nil {
+				h.Abuse.Logger().Error("send_error_content_cleanup_failed", "message_id", id, "error", derr.Error())
+			}
 		}
 		if !errors.Is(err, database.ErrConflict) {
 			h.releaseClaim(tenantID, idemCompletion, idemClaimedAt)
@@ -747,4 +752,14 @@ func (h *EmailHandler) authorizeAndSign(ctx context.Context, tenantID, envelopeF
 		return "", "", httpx.NewError(httpx.ErrTemporarilyUnavailable, "dkim_signing_unavailable", "message signing is unavailable for this domain right now; retry later")
 	}
 	return fromDomain, string(out), nil
+}
+
+// messageRowExists reports whether the message row was committed. It uses
+// its own short context because the request context may already be done.
+// When the answer is unknown it reports true, so content is kept.
+func (h *EmailHandler) messageRowExists(tenantID, id string) bool {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	_, err := h.DB.GetMessage(ctx, tenantID, id)
+	return !errors.Is(err, database.ErrNotFound)
 }

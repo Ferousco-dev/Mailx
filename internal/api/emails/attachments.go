@@ -6,6 +6,7 @@ import (
 	"mime"
 	"path"
 	"strings"
+	"unicode"
 
 	"github.com/Ferousco-dev/mailx/internal/api/httpx"
 	"github.com/Ferousco-dev/mailx/internal/outbound"
@@ -47,6 +48,8 @@ var blockedAttachmentExtensions = map[string]bool{
 	".psm1": true, ".reg": true, ".scf": true, ".scr": true, ".sct": true,
 	".sh": true, ".shb": true, ".sys": true, ".vb": true, ".vbe": true,
 	".vbs": true, ".wsf": true, ".wsh": true,
+	".iso": true, ".img": true, ".vhd": true, ".vhdx": true, ".msix": true,
+	".appx": true, ".xll": true, ".one": true, ".application": true,
 }
 
 func cleanAttachmentFilename(raw string) (string, error) {
@@ -67,7 +70,20 @@ func cleanAttachmentFilename(raw string) (string, error) {
 	if len(s) > maxAttachmentFilename {
 		return "", fmt.Errorf("attachment filename must be at most %d characters", maxAttachmentFilename)
 	}
-	ext := strings.ToLower(path.Ext(s))
+	// Control and invisible formatting runes (for example the right-to-left
+	// override that makes "invoiceRLOexe.txt" display as "...txt.exe") and
+	// ':' (Windows alternate data streams) have no place in a filename.
+	for _, r := range s {
+		if r == ':' || unicode.IsControl(r) || unicode.Is(unicode.Cf, r) {
+			return "", fmt.Errorf("attachment filename contains invalid characters")
+		}
+	}
+	// Windows ignores trailing dots and spaces, so "a.exe. ." is "a.exe".
+	trimmed := strings.TrimRight(s, ". ")
+	if trimmed == "" {
+		return "", fmt.Errorf("attachment filename is invalid")
+	}
+	ext := strings.ToLower(path.Ext(trimmed))
 	if blockedAttachmentExtensions[ext] {
 		return "", fmt.Errorf("attachment file type %s is not allowed", ext)
 	}
@@ -83,6 +99,7 @@ func decodeAndValidateAttachments(in []AttachmentInput) ([]outbound.Attachment, 
 			fmt.Sprintf("at most %d attachments are allowed per email", MaxAttachments))
 	}
 	out := make([]outbound.Attachment, 0, len(in))
+	seenCIDs := make(map[string]bool)
 	totalBytes := 0
 	for i, item := range in {
 		name, err := cleanAttachmentFilename(item.Filename)
@@ -118,11 +135,22 @@ func decodeAndValidateAttachments(in []AttachmentInput) ([]outbound.Attachment, 
 			if strings.ContainsAny(ct, "\r\n\x00") {
 				return nil, httpx.NewError(httpx.ErrValidation, "invalid_attachment", fmt.Sprintf("attachment %d: invalid content_type", i))
 			}
-			mt, _, perr := mime.ParseMediaType(ct)
+			mt, params, perr := mime.ParseMediaType(ct)
 			if perr != nil || mt == "" {
 				return nil, httpx.NewError(httpx.ErrValidation, "invalid_attachment", fmt.Sprintf("attachment %d: invalid content_type", i))
 			}
+			// Multipart and message types cannot be sent base64-encoded
+			// (RFC 2045 section 6.4), and MailX encodes every attachment.
+			if strings.HasPrefix(mt, "multipart/") || strings.HasPrefix(mt, "message/") {
+				return nil, httpx.NewError(httpx.ErrValidation, "invalid_attachment", fmt.Sprintf("attachment %d: content_type %s is not allowed", i, mt))
+			}
 			ct = mt
+			if cs := params["charset"]; cs != "" && strings.HasPrefix(mt, "text/") {
+				ct = mime.FormatMediaType(mt, map[string]string{"charset": cs})
+				if ct == "" {
+					return nil, httpx.NewError(httpx.ErrValidation, "invalid_attachment", fmt.Sprintf("attachment %d: invalid content_type", i))
+				}
+			}
 		} else {
 			if guessed := mime.TypeByExtension(strings.ToLower(path.Ext(name))); guessed != "" {
 				if mt, _, perr := mime.ParseMediaType(guessed); perr == nil && mt != "" {
@@ -137,9 +165,13 @@ func decodeAndValidateAttachments(in []AttachmentInput) ([]outbound.Attachment, 
 		cid := strings.TrimSpace(item.ContentID)
 		if cid != "" {
 			cid = strings.Trim(cid, "<>")
-			if cid == "" || len(cid) > maxContentIDLen || strings.ContainsAny(cid, " \t\r\n\x00<>") {
+			if !validContentID(cid) {
 				return nil, httpx.NewError(httpx.ErrValidation, "invalid_attachment", fmt.Sprintf("attachment %d: invalid content_id", i))
 			}
+			if seenCIDs[strings.ToLower(cid)] {
+				return nil, httpx.NewError(httpx.ErrValidation, "invalid_attachment", fmt.Sprintf("attachment %d: duplicate content_id", i))
+			}
+			seenCIDs[strings.ToLower(cid)] = true
 		}
 
 		out = append(out, outbound.Attachment{
@@ -150,4 +182,19 @@ func decodeAndValidateAttachments(in []AttachmentInput) ([]outbound.Attachment, 
 		})
 	}
 	return out, nil
+}
+
+// validContentID accepts printable ASCII without the RFC 5322 specials that
+// would break the Content-ID header or a cid: URL.
+func validContentID(cid string) bool {
+	if cid == "" || len(cid) > maxContentIDLen {
+		return false
+	}
+	for i := 0; i < len(cid); i++ {
+		c := cid[i]
+		if c < 0x21 || c > 0x7e || strings.IndexByte(`<>()",;:\\[]`, c) >= 0 {
+			return false
+		}
+	}
+	return true
 }

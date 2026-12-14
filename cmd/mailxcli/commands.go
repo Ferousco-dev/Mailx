@@ -198,7 +198,15 @@ func (a app) logout(args []string) error {
 		return usageError("logout takes no arguments")
 	}
 	var revoked, revokeFailed bool
-	if cfg, err := config.Load(a.env); err == nil && cfg.APIKey != "" {
+	// Revoke only the key saved by `mailx login`. MAILX_API_KEY may hold a
+	// production key the developer did not mean to revoke.
+	savedOnly := func(k string) string {
+		if k == "MAILX_API_KEY" {
+			return ""
+		}
+		return a.env(k)
+	}
+	if cfg, err := config.Load(savedOnly); err == nil && cfg.APIKey != "" {
 		apiURL := cfg.APIURL
 		if apiURL == "" {
 			apiURL = config.DefaultAPIURL
