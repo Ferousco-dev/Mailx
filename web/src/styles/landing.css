@@ -284,3 +284,32 @@
 }
 .lp-plan .soon { flex: 1; margin-top: 8px; }
 .lp-plan .soon-bars { justify-content: space-evenly; }
+
+/* Code in many languages: tabs in the window bar, one panel. */
+.lp-code { min-width: 0; }
+.lp-code-tabs { display: flex; gap: 2px; padding: 6px; background: #161618; overflow-x: auto; scrollbar-width: none; }
+.lp-code-tabs::-webkit-scrollbar { display: none; }
+.lp-code-tabs button {
+  flex: none; height: 32px; padding: 0 12px; border: 0; border-radius: 9px; background: none;
+  color: #9a9a98; font: inherit; font-size: 13px; font-weight: 600; cursor: pointer;
+}
+.lp-code-tabs button:hover { color: #e9e9e7; }
+.lp-code-tabs button.is-on { background: #2a2a2d; color: #fff; }
+.lp-code-tabs button:focus-visible { outline: none; box-shadow: 0 0 0 2px #e9e9e7; }
+.lp-code-body { position: relative; }
+.lp-code-body pre {
+  margin: 0; padding: 20px 22px; height: 420px; overflow: auto; font-size: 13px; line-height: 1.6;
+  font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace; white-space: pre; tab-size: 4;
+}
+.lp-code-body pre:focus-visible { outline: none; box-shadow: inset 0 0 0 2px #e9e9e7; }
+.lp-code-body .copy-btn { position: absolute; top: 12px; right: 12px; background: rgba(255, 255, 255, .1); color: #e9e9e7; }
+.lp-code-body .copy-btn:hover { background: rgba(255, 255, 255, .2); }
+@media (max-width: 860px) { .lp-code-body pre { height: 360px; font-size: 12.5px; } }
+
+/* Blog index: one row per post. */
+.lp-prose .lp-posts { list-style: none; margin: 0; padding: 0; display: block; }
+.lp-posts li { border-top: 1px solid var(--line); }
+.lp-prose .lp-posts a { display: flex; flex-direction: column; gap: 4px; padding: 20px 0; color: var(--ink); text-decoration: none; }
+.lp-prose .lp-posts a b { font-size: 21px; letter-spacing: -0.01em; }
+.lp-posts a > span:last-child { color: var(--ink-soft); }
+.lp-posts a:hover b { text-decoration: underline; text-underline-offset: 3px; }

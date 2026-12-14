@@ -239,6 +239,7 @@ Abuse controls (v0.31), all optional, invalid value FAILS STARTUP: `MAILX_ABUSE_
 
 - Account creation (DEC-270, DEC-272): Terms acceptance, email format and password strength are all checked by the server on every path that creates an account or sets a password; the web forms repeat the checks only for speed.
 - Secret storage (RSK-063): passwords bcrypt; random tokens stored as SHA-256; API keys peppered HMAC; secrets that must be read back (webhook, DKIM, TOTP) AES-256-GCM.
+- Dashboard role gating (web): `useIsOwner()` reads `/v1/orgs/{id}/members` and hides webhook, topic and team write controls for members. This is display only; `dashboardScopes(role)` on the server is the guard (members get `emails:send` plus every `:read` scope).
 - Domain list icons (web, `app/DomainIcon.tsx`): the browser loads `https://<domain>/favicon.ico`, then the parent domain's, straight from the site with `referrerPolicy=no-referrer`; never through a third-party favicon service. The name must match a plain-hostname pattern before it goes in a URL. No icon, or one under 8px, falls back to the globe. Trade-off: the site owner can see the viewer's IP when the dashboard loads the icon.
 
 ## Worker / concurrency
@@ -262,6 +263,8 @@ Redis queue polling (200ms..2s), not blocking primitives (multi-condition wake-u
 12. PostgreSQL integration tests use `MAILX_TEST_DATABASE_URL` when set, otherwise a local default DSN, and **skip** if unreachable; Redis tests **fail** if Redis is unreachable. Neither self-provisions. Validation runs must set the DSN explicitly or DB coverage is silently lost.
 13. `newMux` (`internal/api/routes.go`) falls back to a zero-key `SecretBox` when no `routeServices` are passed. Production always passes a real webhook service (`api.Config.Webhooks` is required), so this is a test-scaffold footgun, not an active bug.
 14. Webhook secret has a single master key and no key-versioning/rotation path for the master key.
+
+- Automatic top-up (DEC-285): opt-in, owner-only, pay as you go with a saved card. 5-minute pass claims under the tenant row lock, one pending charge per tenant (partial unique index), monthly cap over 30 rolling days, unknown outcomes reconciled not re-charged, failure turns it off, owner emailed every charge. `PATCH /v1/billing/auto-topup`; state in `GET /v1/billing/subscription` `auto_topup`.
 
 ## Superseded (do not treat as current)
 - DEC-243 (pre DEC-265): email verification was informational only and gated nothing. Superseded: a confirmed email is now required to act on an organization when the server can send the link.

@@ -1,3 +1,5 @@
+import { Search01Icon } from "@hugeicons/core-free-icons";
+import Icon from "../components/Icon";
 import { PageHead } from "./Shell";
 import { SkelTable } from "./Skeleton";
 import EmptyState from "./EmptyState";
@@ -146,15 +148,19 @@ export default function Emails() {
       <PageHead title="Emails" intro="Every email you send. We delete the content once it's delivered and keep the receipt." />
       <section className="card">
         <form className="email-filter" onSubmit={applyTagFilter}>
-          <input
-            type="text"
-            className="input"
-            placeholder="Filter by tag (name:value)"
-            aria-label="Filter by tag"
-            value={tagInput}
-            onChange={(e) => setTagInput(e.target.value)}
-          />
-          <button className="btn" type="submit" disabled={busy}>Filter</button>
+          <div className="combo">
+            <Icon icon={Search01Icon} size={18} className="combo-lead" />
+            <input
+              type="text"
+              className="combo-input"
+              placeholder="Filter by tag, like plan:pro"
+              aria-label="Filter by tag"
+              value={tagInput}
+              onChange={(e) => setTagInput(e.target.value)}
+              autoComplete="off"
+            />
+            <button className="btn btn-primary btn-sm" type="submit" disabled={busy}>Filter</button>
+          </div>
           {activeTag && (
             <button className="btn btn-ghost" type="button" onClick={clearTagFilter} disabled={busy}>Clear</button>
           )}

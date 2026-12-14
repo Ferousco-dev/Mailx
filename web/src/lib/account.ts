@@ -106,3 +106,19 @@ export function useApi<T>(load: () => Promise<T>, deps: unknown[] = []) {
   }, [tick, ...deps]); // eslint-disable-line react-hooks/exhaustive-deps
   return { ...state, reload: () => setTick((n) => n + 1) };
 }
+
+/**
+ * Whether the signed-in person owns the current workspace. Owners can change
+ * webhooks, topics and the team; members can only look. The server enforces
+ * this; the dashboard uses it to hide buttons that would only be refused.
+ */
+export function useIsOwner(): boolean | null {
+  const { me } = useMe();
+  const org = currentOrg()?.id ?? "";
+  const { data } = useApi(
+    () => (org ? authed<{ data: { human_id: string; role: string }[] }>(`/v1/orgs/${org}/members`) : Promise.resolve({ data: [] })),
+    [org],
+  );
+  if (!data || !me) return null;
+  return data.data.find((m) => m.human_id === me.id)?.role === "owner";
+}

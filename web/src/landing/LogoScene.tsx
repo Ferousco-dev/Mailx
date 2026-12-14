@@ -1,3 +1,5 @@
+import type { ReactNode } from "react";
+
 /**
  * The MailX logo drawn as a lifelike object for the landing page: a paper
  * envelope with real thickness, a painted rocket with glass windows, and
@@ -9,8 +11,8 @@
  * Same shapes as components/LogoMark.tsx, in the same coordinates.
  */
 
-const BACK = "M580,500 C580,472 602,450 630,450 H797 C812,340 862,262 922,262 C982,262 1032,340 1047,450 H1233 C1261,450 1283,472 1283,500 V546 L947,651 C931,656 913,656 897,651 L580,556 Z";
-const FRONT = "M580,606 C580,590 592,580 607,585 L906,669 C916,672 928,672 938,669 L1256,582 C1271,578 1283,588 1283,604 V835 C1283,863 1261,885 1233,885 H630 C602,885 580,863 580,835 Z";
+export const BACK = "M580,500 C580,472 602,450 630,450 H797 C812,340 862,262 922,262 C982,262 1032,340 1047,450 H1233 C1261,450 1283,472 1283,500 V546 L947,651 C931,656 913,656 897,651 L580,556 Z";
+export const FRONT = "M580,606 C580,590 592,580 607,585 L906,669 C916,672 928,672 938,669 L1256,582 C1271,578 1283,588 1283,604 V835 C1283,863 1261,885 1233,885 H630 C602,885 580,863 580,835 Z";
 const ROCKET = "M922,306 C876,312 843,400 837,522 C814,538 796,563 793,600 C842,584 1002,584 1051,600 C1048,563 1030,538 1007,522 C1001,400 968,312 922,306 Z";
 const BODY = "M922,306 C876,312 843,400 837,522 L837,588 C870,583 974,583 1007,588 L1007,522 C1001,400 968,312 922,306 Z";
 const FIN_L = "M837,522 C814,538 796,563 793,600 C806,595 822,591 840,588 Z";
@@ -32,7 +34,28 @@ const PUFFS: [number, number, number, number][] = [
 // The smoke trail the rocket left, for the launched scene.
 const WISP = "M922,300 C924,230 950,170 1000,128 C1046,90 1100,70 1160,64";
 
-export default function LogoScene({ variant = "ready", id }: { variant?: "ready" | "launched" | "mark"; id: string }) {
+type Layer = (url: (name: string) => string, u: (name: string) => string) => ReactNode;
+
+export default function LogoScene({
+  variant = "ready",
+  id,
+  viewBox,
+  className,
+  decorative = false,
+  behind,
+  extra,
+}: {
+  variant?: "ready" | "launched" | "mark";
+  id: string;
+  /** Frame override, in the logo's own coordinates. */
+  viewBox?: string;
+  className?: string;
+  /** Hidden from screen readers when the text next to it says it all. */
+  decorative?: boolean;
+  /** Drawn under the envelope / over everything, with this scene's gradients. */
+  behind?: Layer;
+  extra?: Layer;
+}) {
   const u = (name: string) => `${id}-${name}`;
   const url = (name: string) => `url(#${u(name)})`;
   const ready = variant === "ready";
@@ -41,11 +64,12 @@ export default function LogoScene({ variant = "ready", id }: { variant?: "ready"
   const rocket = ready || mark;
   return (
     <svg
-      className={`logo-scene is-${variant}`}
-      viewBox={ready ? "450 236 944 760" : mark ? "560 250 744 660" : "430 40 1000 900"}
-      preserveAspectRatio={ready ? "xMidYMin slice" : "xMidYMid meet"}
-      role="img"
-      aria-label={rocket ? "The MailX logo: a rocket rising out of an envelope" : "An open envelope with a smoke trail where the rocket left"}
+      className={`logo-scene is-${variant}${className ? ` ${className}` : ""}`}
+      viewBox={viewBox ?? (ready ? "450 236 944 760" : mark ? "560 250 744 660" : "430 40 1000 900")}
+      preserveAspectRatio={ready && !viewBox ? "xMidYMin slice" : "xMidYMid meet"}
+      {...(decorative
+        ? { "aria-hidden": true, focusable: "false" }
+        : { role: "img", "aria-label": rocket ? "The MailX logo: a rocket rising out of an envelope" : "An open envelope with a smoke trail where the rocket left" })}
     >
       <defs>
         <linearGradient id={u("back")} x1="0" y1="0" x2="0" y2="1">
@@ -149,6 +173,8 @@ export default function LogoScene({ variant = "ready", id }: { variant?: "ready"
         </clipPath>
       </defs>
 
+      {behind?.(url, u)}
+
       {/* the envelope: a thick back with the arch, lit from above */}
       <g filter={url("shadow")}>
         <path d={BACK} fill={url("back")} />
@@ -248,6 +274,8 @@ export default function LogoScene({ variant = "ready", id }: { variant?: "ready"
           <path d={WISP} fill="none" stroke={url("wisp")} strokeWidth="12" strokeLinecap="round" filter={url("soft")} />
         </g>
       )}
+
+      {extra?.(url, u)}
     </svg>
   );
 }

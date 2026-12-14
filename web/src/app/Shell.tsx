@@ -1,5 +1,5 @@
 import { useEffect, useState, type ReactNode } from "react";
-import { Analytics01Icon, Cancel01Icon, DashboardSquare01Icon, Globe02Icon, Key01Icon, Logout01Icon, Mail01Icon, Menu01Icon, SidebarLeft01Icon } from "@hugeicons/core-free-icons";
+import { Analytics01Icon, Cancel01Icon, DashboardSquare01Icon, Globe02Icon, Key01Icon, Logout01Icon, Mail01Icon, Menu01Icon, SidebarLeft01Icon, Tag01Icon, WebhookIcon } from "@hugeicons/core-free-icons";
 import Icon from "../components/Icon";
 import Link from "../components/Link";
 import Wordmark from "../components/Wordmark";
@@ -17,6 +17,8 @@ const NAV = [
   { to: "/metrics", label: "Metrics", icon: Analytics01Icon },
   { to: "/domains", label: "Domains", icon: Globe02Icon },
   { to: "/api-keys", label: "API keys", icon: Key01Icon },
+  { to: "/webhooks", label: "Webhooks", icon: WebhookIcon },
+  { to: "/topics", label: "Topics", icon: Tag01Icon },
 ];
 
 const KEY = "mailx.sidebar";

@@ -30,21 +30,23 @@ Done
 - Public landing page at `/`, Privacy/Terms, pre-rendered docs at `/guide/<page>` (`llms.txt`), and developer API reference at `/docs`.
 - Deep bug audit fixes across delivery, worker lease heartbeats, queue resilience, broadcasts, webhooks, GDPR, auth/MFA, migrations, and error redaction.
 - Core email sending features: RFC 8058 one-click unsubscribe headers, working unsubscribe page + `email.unsubscribed` webhook, base64 attachments (up to 10 files / 10 MB, dangerous types blocked, deleted after delivery), inline `cid:` images, custom headers (`In-Reply-To`/`References` allowed), tags (API, filtering, webhooks, dashboard), `@test.mailx.dev` local test mode, and subscription topics (`/v1/topics`).
+- Dashboard Webhooks (add, event picker, signing secret shown once, new secret, recent deliveries, delete), Topics (create, delete, unsubscribe list, resubscribe) pages, and Team inside Settings (blurred with "Upgrade to pay as you go" on Free, which allows one member); owners change things, members see them. Landing "send from your code" section with the same request in 8 languages (standard library only, no SDK), and a blog at `/blog`.
+- Two-step setup shows a QR code (drawn in the page) with the key to copy below it; backup codes download as a text file once the first code is accepted.
+- Automatic top-up (optional, off by default) on Plan and billing, shown once a card is saved.
+- Empty pages (Emails, Domains, API keys, Webhooks, Topics) show the lifelike MailX logo with one object per page, drawn in the same materials.
 
 Now
-- Owner review of the consolidated audit + email-features PR.
 - Test month: free plan only; paid plans show "Coming soon". A trust section comes after the test month, from real results.
 - Animating the logo (the founder's design is in; it is drawn so its parts can move).
 
 Next
 1. Serve `web/dist` from the Go server, so production needs one process.
 2. One-click DNS setup at common providers (Cloudflare first).
-3. Auto top-up, replacing the old monthly renewal code.
-4. Dashboard webhooks, team, and subscription topics pages; `mailx keys` commands.
-5. New-account warm-up, so new senders can't burn shared IPs.
-6. Deferred developer platform items (`docs/roadmap-next-and-competitor-notes.md`): inbound email webhooks, official SDKs, DMARC aggregate report (`RUA`) reading, and pre-send spam checks.
-7. Stress test (v0.49), then deploy.
-8. Full-screen terminal app and an MCP server for agents.
+3. `mailx keys` commands.
+4. New-account warm-up, so new senders can't burn shared IPs.
+5. Deferred developer platform items (`docs/roadmap-next-and-competitor-notes.md`): inbound email webhooks, official SDKs, DMARC aggregate report (`RUA`) reading, and pre-send spam checks.
+6. Stress test (v0.49), then deploy, with Cloudflare in front of the API (see "Deployment plan").
+7. Full-screen terminal app and an MCP server for agents.
 
 ## Plans
 
@@ -64,7 +66,20 @@ Everyone gets 500 free emails a day. Past that, each email costs from a prepaid 
 | Webhooks | 1 endpoint | no limit |
 | Broadcasts | no | yes |
 
-Your first top-up unlocks pay as you go, and you keep it even when the balance is empty. Free has no broadcasts because bulk mail is where spam comes from. Automatic top-up is coming next.
+Your first top-up unlocks pay as you go, and you keep it even when the balance is empty. Free has no broadcasts because bulk mail is where spam comes from. Automatic top-up is optional and off until you turn it on: pick a low balance, how much to add, and the most to spend in 30 days. We email you after every charge and turn it off if a card is declined.
+
+## Deployment plan
+
+The Go server (API, queue workers, SMTP) runs on a server we control that allows outbound port 25, with PostgreSQL and Redis. It cannot run on Cloudflare Workers: Workers block port 25, can't listen for SMTP, and don't run background workers.
+
+Cloudflare sits in front of it for DNS and protection:
+
+- **DNS on Cloudflare.** Our own domain's records live there. This is also the first provider for one-click DNS setup.
+- **Proxy the API and dashboard** (orange cloud) for DDoS protection, TLS at the edge and caching of the static web app. TLS mode "Full (strict)" with a Cloudflare origin certificate on our server.
+- **Mail hostnames stay DNS only** (grey cloud): the MX host and the SMTP submission host. Cloudflare's proxy only carries web traffic, and mail servers must reach ours directly.
+- **Real visitor IPs:** set `MAILX_TRUSTED_PROXY_CIDRS` to Cloudflare's published IP ranges, so sign-in and tracking rate limits see each visitor, not Cloudflare. Keep the list current when Cloudflare changes it.
+- **No way around it:** the server's firewall accepts web traffic (443) only from Cloudflare's ranges, so nobody can skip the protection by hitting the server's IP.
+- **Later:** the web app can move to Cloudflare Pages, with the API behind it.
 
 ## What we will not claim
 

@@ -2,6 +2,7 @@ import { renderToString } from "react-dom/server";
 import Landing from "./landing/Landing";
 import { DOC_PAGES, Docs } from "./landing/Docs";
 import { Privacy, Terms } from "./landing/Pages";
+import { Blog, POSTS } from "./landing/Blog";
 
 /**
  * Build-time rendering of the public pages (scripts/prerender.mjs).
@@ -26,6 +27,8 @@ export function render(): Page[] {
       html: renderToString(<Docs path={d.path} />),
     })),
     { path: "/privacy", title: "Privacy policy · MailX", description: "What MailX keeps about you and your email, and for how long.", html: renderToString(<Privacy />) },
+    { path: "/blog", title: "Blog · MailX", description: "What we're building at MailX and how to use it.", html: renderToString(<Blog path="/blog" />) },
+    ...POSTS.map((p) => ({ path: `/blog/${p.slug}`, title: `${p.title} · MailX`, description: p.lead, html: renderToString(<Blog path={`/blog/${p.slug}`} />) })),
     { path: "/terms", title: "Terms of service · MailX", description: "The terms for using MailX.", html: renderToString(<Terms />) },
   ];
   return pages;

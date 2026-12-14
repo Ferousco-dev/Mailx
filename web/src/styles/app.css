@@ -124,7 +124,7 @@
 .tr-click { cursor: pointer; border-radius: 8px; }
 .tr-click:hover, .tr-selected { background: var(--field); }
 .email-filter { display: flex; gap: 8px; align-items: center; margin-bottom: 14px; flex-wrap: wrap; }
-.email-filter .input { max-width: 280px; }
+.email-filter .combo { flex: 1; }
 .email-subj-cell { display: flex; align-items: center; gap: 8px; }
 .tag-list { display: inline-flex; flex-wrap: wrap; gap: 4px; }
 .tag-badge { display: inline-block; padding: 1px 7px; border-radius: var(--pill); font-size: 11.5px; font-weight: 500; background: var(--field); color: var(--ink-soft); border: 1px solid var(--line); }
@@ -251,14 +251,7 @@ button.list-head:hover { background: rgb(11 11 12 / .02); }
 .confirm { display: inline-flex; gap: 6px; }
 .empty-state { display: flex; flex-direction: column; align-items: center; text-align: center; padding: 36px 24px 40px; }
 .empty-state.is-bare { padding: 18px 8px 22px; }
-.empty-art { display: block; margin-bottom: 4px; }
-.empty-art .ea-shadow { fill: var(--line); }
-.empty-art .ea-paper { fill: var(--raised, #fff); }
-.empty-art .ea-soft { fill: #dcdcda; }
-.empty-art .ea-ink { fill: var(--ink); }
-.empty-art .ea-stroke { stroke: var(--ink); stroke-width: 2.5; stroke-linejoin: round; }
-.empty-art .ea-line { fill: none; stroke: var(--ink); stroke-width: 2.5; stroke-linecap: round; stroke-linejoin: round; }
-.empty-art .ea-thin { stroke: #b4b4b2; stroke-width: 2; }
+.empty-state .empty-art { display: block; width: 260px; height: 195px; margin-bottom: 8px; }
 .empty-state h2 { margin: 14px 0 6px; }
 .empty-state p { margin: 0 0 18px; max-width: 40ch; color: var(--ink-mute); font-size: 14.5px; line-height: 1.5; }
 
@@ -500,3 +493,57 @@ button.list-head:hover { background: rgb(11 11 12 / .02); }
 .bars-tip { position: absolute; top: 0; transform: translateX(-50%); display: grid; gap: 2px; padding: 10px 12px; border-radius: 12px; background: var(--ink); color: #fff; font-size: 12.5px; white-space: nowrap; pointer-events: none; }
 .bars-tip span { color: rgba(255, 255, 255, .72); font-variant-numeric: tabular-nums; }
 @media (max-width: 760px) { .metric-tiles { grid-template-columns: 1fr 1fr; } }
+
+/* Webhooks: event picker, deliveries table. Topics: id row, unsubscribe list. */
+.event-picks { display: flex; flex-wrap: wrap; gap: 8px; margin: 0; padding: 0; border: 0; }
+.event-picks legend { width: 100%; margin-bottom: 8px; font-size: 13.5px; font-weight: 600; color: var(--ink-soft); }
+.event-pick {
+  display: inline-flex; align-items: center; height: 34px; padding: 0 14px; border-radius: var(--pill);
+  background: var(--field); color: var(--ink-soft); font-size: 13.5px; font-weight: 600; cursor: pointer; user-select: none;
+}
+.event-pick input { position: absolute; opacity: 0; pointer-events: none; }
+.event-pick.is-on { background: var(--ink); color: #fff; }
+.event-pick:has(input:focus-visible) { box-shadow: var(--focus-ring); }
+.status.is-bad { background: var(--danger-soft); color: var(--danger); }
+.row-actions { display: flex; flex-wrap: wrap; gap: 8px; margin: 14px 0 6px; }
+.deliveries-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 8px; }
+.deliveries h3, .unsubs h3 { margin: 0; font-size: 14px; font-weight: 700; }
+.unsubs h3 { margin: 14px 0 8px; }
+.dlv-table { width: 100%; border-collapse: collapse; font-size: 13.5px; }
+.dlv-table th { padding: 6px 8px; text-align: left; font-size: 12px; font-weight: 600; color: var(--ink-mute); }
+.dlv-table td { padding: 8px; border-top: 1px solid var(--line); white-space: nowrap; }
+.deliveries { overflow-x: auto; }
+.id-row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.id-row code { font-size: 13px; padding: 4px 8px; border-radius: 8px; background: var(--field); }
+.unsub-list { list-style: none; margin: 0; padding: 0; }
+.unsub-list li { display: flex; align-items: center; gap: 12px; padding: 8px 0; border-top: 1px solid var(--line); font-size: 14px; }
+.unsub-list li span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.field-plain {
+  height: 42px; padding: 0 14px; border: 0; border-radius: 12px; background: var(--field); font: inherit; font-size: 14.5px; color: var(--ink);
+}
+.field-plain:hover { background: var(--field-hover); }
+.field-plain:focus { outline: none; background: #fff; box-shadow: var(--focus-ring); }
+.twostep .qr { display: block; margin: 8px 0 6px; border-radius: 12px; box-shadow: var(--card-shadow); }
+
+/* A feature the plan doesn't include: blurred, with the way to get it on top. */
+.settings-block.is-locked { position: relative; }
+.is-locked .lock-body { filter: blur(5px); opacity: .6; pointer-events: none; user-select: none; }
+.lock-cta {
+  position: absolute; inset: 40px 0 0; display: flex; flex-direction: column; align-items: center; justify-content: center;
+  gap: 6px; text-align: center; font-size: 14px;
+}
+.lock-cta b { font-size: 15px; }
+.lock-cta span { color: var(--ink-mute); max-width: 300px; }
+.lock-cta .btn { margin-top: 6px; }
+.is-locked .lock-body { min-height: 170px; }
+
+/* Automatic top-up: three money fields in a row. */
+.topup-rule { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
+.topup-field { display: flex; flex-direction: column; gap: 6px; font-size: 14px; font-weight: 700; }
+.topup-field small { font-weight: 400; color: var(--ink-mute); font-size: 12.5px; }
+.topup-input { position: relative; display: block; }
+.topup-input > span { position: absolute; left: 14px; top: 50%; transform: translateY(-50%); color: var(--ink-mute); font-weight: 500; pointer-events: none; }
+.topup-input .field-plain { padding-left: 28px; font-variant-numeric: tabular-nums; }
+.topup-field .field-plain:disabled { opacity: .6; cursor: not-allowed; }
+.topup-note { margin: 0; font-size: 13.5px; }
+@media (max-width: 640px) { .topup-rule { grid-template-columns: 1fr; } }

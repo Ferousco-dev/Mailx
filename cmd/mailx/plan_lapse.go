@@ -39,3 +39,24 @@ func runPlanLapse(ctx context.Context, db *database.DB, renewer *subscriptions.R
 		}
 	}
 }
+
+// autoTopUpInterval is how often balances are checked for automatic top-up
+// (DEC-285). Short, so a busy sender's balance is refilled before it runs out.
+const autoTopUpInterval = 5 * time.Minute
+
+// runAutoTopUp runs the automatic top-up pass every autoTopUpInterval.
+// renewer nil (no system mailer) means no top-up is ever charged.
+func runAutoTopUp(ctx context.Context, renewer *subscriptions.Renewer) error {
+	ticker := time.NewTicker(autoTopUpInterval)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return nil
+		case <-ticker.C:
+			if renewer != nil {
+				renewer.RunAutoTopUps(ctx, time.Now().UTC())
+			}
+		}
+	}
+}
