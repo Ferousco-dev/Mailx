@@ -230,8 +230,8 @@ const GROUPS: Group[] = [
               <li>
                 <b>One-click unsubscribe (<code>unsubscribe</code>, <code>topic_id</code>):</b> broadcasts include
                 RFC 8058 <code>List-Unsubscribe</code> and <code>List-Unsubscribe-Post</code> headers automatically.
-                Transactional sends can opt in with <code>unsubscribe: true</code> (and optional{" "}
-                <code>unsubscribe_mailto</code>). Pass a <code>topic_id</code> from <code>/v1/topics</code> so contacts
+                Transactional sends to a single recipient can opt in with <code>unsubscribe: true</code> (and an optional{" "}
+                <code>unsubscribe_mailto</code> address you read yourself). Pass a <code>topic_id</code> from <code>/v1/topics</code> so contacts
                 can opt out of one category (like newsletters) while still receiving others (like receipts).
               </li>
             </ul>

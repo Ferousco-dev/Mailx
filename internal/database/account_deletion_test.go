@@ -243,6 +243,13 @@ func TestPurgeDeletedAccountsOnlyPast30DaysIdempotentAndBlocksEmailForever(t *te
 	}); err != nil {
 		t.Fatal(err)
 	}
+	dueTopic, err := db.CreateTopic(ctx, dueOrg.ID, "news", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.UnsubscribeFromTopic(ctx, dueOrg.ID, dueTopic.ID, "left@example.net"); err != nil {
+		t.Fatal(err)
+	}
 	avatarID, err := db.SetHumanAvatar(ctx, dueUser.ID, []byte("fake-jpeg"))
 	if err != nil {
 		t.Fatal(err)

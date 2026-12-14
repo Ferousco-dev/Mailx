@@ -80,8 +80,9 @@ func TestOneClickUnsubscribeHeadersAndWorkingFlow(t *testing.T) {
 	if !strings.Contains(raw, "List-Unsubscribe: <https://track.example.com/unsubscribe/") {
 		t.Fatalf("missing https List-Unsubscribe header in:\n%s", raw)
 	}
-	if !strings.Contains(raw, "<mailto:unsubscribe@example.com?subject=unsubscribe>") {
-		t.Fatalf("missing mailto List-Unsubscribe header in:\n%s", raw)
+	// No default mailto: nothing at MailX reads mail sent to it.
+	if strings.Contains(raw, "mailto:") {
+		t.Fatalf("unexpected default mailto List-Unsubscribe header in:\n%s", raw)
 	}
 	if !strings.Contains(raw, "List-Unsubscribe-Post: List-Unsubscribe=One-Click\r\n") {
 		t.Fatalf("missing List-Unsubscribe-Post header in:\n%s", raw)
