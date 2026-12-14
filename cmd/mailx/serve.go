@@ -206,6 +206,7 @@ func runFull() error {
 			o.Log.Warn("billing_auto_renew_unavailable", "hint", "MAILX_BILLING_MASTER_KEY not set: cards are not saved and auto-renewal cannot be enabled; reminders still sent")
 		}
 		components = append(components, o.logged("plan-lapse", func(ctx context.Context) error { return runPlanLapse(ctx, db, renewer, o) }))
+		components = append(components, o.logged("auto-topup", func(ctx context.Context) error { return runAutoTopUp(ctx, renewer) }))
 	}
 	if addr := observabilityAddr(); addr != "" {
 		op := observability.NewServer(addr, observability.OperatorMux(o.Metrics, ready))

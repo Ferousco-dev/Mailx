@@ -11,6 +11,7 @@ import Link from "../components/Link";
 import Wordmark from "../components/Wordmark";
 import { CopyButton } from "../app/parts";
 import LogoScene from "./LogoScene";
+import { SNIPPETS } from "./snippets";
 import "../styles/landing.css";
 import ComingSoon from "../components/ComingSoon";
 
@@ -27,6 +28,7 @@ const FOOTER: { title: string; links: { label: string; to: string; external?: bo
   { title: "Developers", links: [
     { label: "Docs", to: "/guide" },
     { label: "API reference", to: "/docs", external: true },
+    { label: "Blog", to: "/blog" },
     { label: "Source code", to: REPO, external: true },
     { label: "Report a bug", to: `${REPO}/issues`, external: true },
   ] },
@@ -41,6 +43,7 @@ const FOOTER: { title: string; links: { label: string; to: string; external?: bo
 // Same order as the sections, top to bottom.
 const NAV = [
   { label: "How it works", href: "/#how" },
+  { label: "API", href: "/#api" },
   { label: "Features", href: "/#features" },
   { label: "Pricing", href: "/#pricing" },
   { label: "FAQ", href: "/#faq" },
@@ -61,6 +64,7 @@ export default function Landing() {
         <Promise />
         <How />
         <Terminal />
+        <Languages />
         <Features />
         <Pricing />
         <OpenSource />
@@ -294,6 +298,64 @@ function Terminal() {
             ),
           )}
         </pre>
+      </div>
+    </section>
+  );
+}
+
+/** One API call, shown in the languages people write most. All built-ins. */
+function Languages() {
+  const [tab, setTab] = useState(SNIPPETS[0].id);
+  const tabs = useRef<(HTMLButtonElement | null)[]>([]);
+  const current = SNIPPETS.find((s) => s.id === tab) ?? SNIPPETS[0];
+
+  function onKey(e: React.KeyboardEvent, i: number) {
+    const step = e.key === "ArrowRight" ? 1 : e.key === "ArrowLeft" ? -1 : 0;
+    if (!step) return;
+    e.preventDefault();
+    const next = (i + step + SNIPPETS.length) % SNIPPETS.length;
+    setTab(SNIPPETS[next].id);
+    tabs.current[next]?.focus();
+  }
+
+  return (
+    <section className="lp-section lp-split" id="api" aria-labelledby="api-title">
+      <div className="lp-copy">
+        <p className="lp-kicker">Any language</p>
+        <h2 id="api-title">Or send from your code.</h2>
+        <p>It's one HTTPS request with JSON. Every language can make it with what's built in, so there's no SDK to install.</p>
+        <ul className="lp-cmds">
+          <li><code>POST /v1/emails</code><span>Send one email</span></li>
+          <li><code>POST /v1/emails/batch</code><span>Send up to 100 at once</span></li>
+          <li><code>GET /v1/emails/{"{id}"}</code><span>See what happened to it</span></li>
+          <li><code>POST /v1/webhooks</code><span>Get told when it lands</span></li>
+        </ul>
+        <a className="text-link" href="/docs" target="_blank" rel="noopener noreferrer">Read the API reference</a>
+      </div>
+      <div className="lp-term lp-code">
+        <div className="lp-code-tabs" role="tablist" aria-label="Language">
+          {SNIPPETS.map((s, i) => (
+            <button
+              key={s.id}
+              ref={(el) => { tabs.current[i] = el; }}
+              type="button"
+              role="tab"
+              id={`code-tab-${s.id}`}
+              aria-selected={s.id === tab}
+              aria-controls="code-panel"
+              tabIndex={s.id === tab ? 0 : -1}
+              className={s.id === tab ? "is-on" : undefined}
+              onClick={() => setTab(s.id)}
+              onKeyDown={(e) => onKey(e, i)}
+            >
+              {s.label}
+            </button>
+          ))}
+        </div>
+        <div className="lp-code-body" role="tabpanel" id="code-panel" aria-labelledby={`code-tab-${current.id}`}>
+          <CopyButton text={current.code} what={`${current.label} example`} />
+          <pre tabIndex={0}><code>{current.code}</code></pre>
+        </div>
       </div>
     </section>
   );

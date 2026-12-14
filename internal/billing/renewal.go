@@ -89,9 +89,23 @@ func (p *Paystack) ChargeAuthorization(ctx context.Context, email, authorization
 	if plan.PriceUSDCents <= 0 {
 		return ChargeResult{Outcome: ChargeFailed, Reason: "plan is not purchasable"}, fmt.Errorf("billing: plan %q is not purchasable", plan.ID)
 	}
+	return p.chargeAuthorization(ctx, email, authorizationCode, plan.PriceUSDCents, reference, meta)
+}
+
+// ChargeTopUp charges a saved card amountCents for an automatic top-up
+// (DEC-285). The amount must be a valid top-up ($10 to $1,000); the caller
+// takes it from the owner's server-side setting, never from a request.
+func (p *Paystack) ChargeTopUp(ctx context.Context, email, authorizationCode string, amountCents int64, reference string, meta Metadata) (ChargeResult, error) {
+	if amountCents < MinTopUpCents || amountCents > MaxTopUpCents {
+		return ChargeResult{Outcome: ChargeFailed, Reason: "top-up amount is out of range"}, fmt.Errorf("billing: top-up of %d cents is out of range", amountCents)
+	}
+	return p.chargeAuthorization(ctx, email, authorizationCode, amountCents, reference, meta)
+}
+
+func (p *Paystack) chargeAuthorization(ctx context.Context, email, authorizationCode string, amountCents int64, reference string, meta Metadata) (ChargeResult, error) {
 	raw, err := json.Marshal(map[string]any{
 		"email":              email,
-		"amount":             plan.PriceUSDCents,
+		"amount":             amountCents,
 		"currency":           Currency,
 		"authorization_code": authorizationCode,
 		"reference":          reference,
@@ -176,4 +190,11 @@ func redactURLErr(err error) error {
 // Paystack accepts in a reference are used (alphanumerics and '-').
 func RenewalReference(tenantID string, periodEndUnixMicro int64, attempt int) string {
 	return fmt.Sprintf("mailx-renew-%s-%d-%d", tenantID, periodEndUnixMicro, attempt)
+}
+
+// TopUpReference is the Paystack reference for one automatic top-up charge:
+// unique per (tenant, claim time), with a prefix checkout references never
+// carry. Alphanumerics and '-' only.
+func TopUpReference(tenantID string, claimedUnixMicro int64) string {
+	return fmt.Sprintf("mailx-topup-%s-%d", tenantID, claimedUnixMicro)
 }

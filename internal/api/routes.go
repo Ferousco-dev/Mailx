@@ -307,6 +307,7 @@ func newMux(h *emails.EmailHandler, authSvc authService, readiness func() error,
 			mux.Handle("POST /v1/billing/checkout", billingAuthenticated(httpx.Chain(http.HandlerFunc(bh.HandleCheckout), limits.AuthIPLimitMiddleware(abuse))))
 			mux.Handle("GET /v1/billing/subscription", billingAuthenticated(http.HandlerFunc(bh.HandleSubscription)))
 			mux.Handle("PATCH /v1/billing/auto-renew", billingAuthenticated(http.HandlerFunc(bh.HandleAutoRenew)))
+			mux.Handle("PATCH /v1/billing/auto-topup", billingAuthenticated(http.HandlerFunc(bh.HandleAutoTopUp)))
 		}
 	}
 	if len(extras) > 0 && extras[0].feedback != nil {

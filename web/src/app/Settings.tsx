@@ -1,5 +1,5 @@
 import { useRef, useState, type ChangeEvent, type FormEvent } from "react";
-import { Camera01Icon, CheckmarkBadge01Icon, Mail01Icon, UserAdd01Icon } from "@hugeicons/core-free-icons";
+import { Camera01Icon, CheckmarkBadge01Icon } from "@hugeicons/core-free-icons";
 import Icon from "../components/Icon";
 import { PageHead } from "./Shell";
 import { Skel, SkelText } from "./Skeleton";
@@ -9,10 +9,10 @@ import { ApiError } from "../lib/api";
 import { authed, deleteAccount, forgotPassword, logOut, resendVerification } from "../lib/session";
 import { confirm } from "./Confirm";
 import { CopyButton } from "./parts";
-import { shortDate } from "./types";
-import { currentOrg, loadMe, useApi, useMe } from "../lib/account";
+import QrCode from "./QrCode";
+import { TeamCard } from "./Team";
+import { currentOrg, loadMe, useMe } from "../lib/account";
 import { navigate } from "../lib/router";
-import { looksLikeEmail } from "../lib/email";
 
 const msg = (e: unknown) => (e instanceof ApiError ? e.message : "Something went wrong. Try again.");
 
@@ -41,15 +41,15 @@ export default function Settings() {
 
         {org && (
           <>
-            <h3 className="settings-group">Workspace</h3>
-            <Team key={org.id} orgId={org.id} orgName={org.name} meId={me.id} />
+            <h3 className="settings-group">Team</h3>
+            <TeamCard key={org.id} orgId={org.id} orgName={org.name} meId={me.id} />
           </>
         )}
 
         <h3 className="settings-group">Security</h3>
         <section className="card settings-list">
           <Password email={me.email} />
-          <TwoStep on={Boolean(me.mfa_enabled)} />
+          <TwoStep on={Boolean(me.mfa_enabled)} email={me.email} />
         </section>
 
         <section className="card settings-list">
@@ -251,141 +251,32 @@ function ConfirmEmail({ email }: { email: string }) {
   );
 }
 
-type Member = { human_id: string; name: string; email: string; avatar_url?: string | null; role: string; joined_at: string };
-type Invite = { id: string; email: string; expires_at: string; created_at: string };
-
-/** Workspace name, people and invitations. Owners can change them; others see them. */
-function Team({ orgId, orgName, meId }: { orgId: string; orgName: string; meId: string }) {
-  const members = useApi(() => authed<{ data: Member[] }>(`/v1/orgs/${orgId}/members`), [orgId]);
-  const owner = members.data?.data.find((m) => m.human_id === meId)?.role === "owner";
-  const invites = useApi(() => (owner ? authed<{ data: Invite[] }>(`/v1/orgs/${orgId}/invites`) : Promise.resolve({ data: [] as Invite[] })), [orgId, owner]);
-  const [name, setName] = useState(orgName);
-  const [email, setEmail] = useState("");
-  const [busy, setBusy] = useState<"name" | "invite" | null>(null);
-  const [note, setNote] = useState<string | null>(null);
-  const [error, setError] = useState<string | null>(null);
-
-  async function rename(e: FormEvent) {
-    e.preventDefault();
-    if (!name.trim()) return setError("The workspace needs a name.");
-    setBusy("name");
-    setError(null);
-    setNote(null);
-    try {
-      await authed(`/v1/orgs/${orgId}`, { method: "PATCH", body: { name: name.trim() } });
-      await loadMe(true);
-      setNote("Workspace name saved.");
-    } catch (err) {
-      setError(msg(err));
-    } finally {
-      setBusy(null);
-    }
-  }
-
-  async function invite(e: FormEvent) {
-    e.preventDefault();
-    if (!looksLikeEmail(email)) return setError("Enter the email address of the person to invite.");
-    setBusy("invite");
-    setError(null);
-    setNote(null);
-    try {
-      await authed(`/v1/orgs/${orgId}/invites`, { method: "POST", body: { email: email.trim() } });
-      setNote(`Invite sent to ${email.trim()}.`);
-      setEmail("");
-      invites.reload();
-    } catch (err) {
-      setError(msg(err));
-    } finally {
-      setBusy(null);
-    }
-  }
-
-  async function removeMember(m: Member) {
-    if (!(await confirm({ title: `Remove ${m.name || m.email}?`, text: "They lose access to this workspace at once. You can invite them again later.", yes: "Remove", danger: true }))) return;
-    setError(null);
-    try {
-      await authed(`/v1/orgs/${orgId}/members/${m.human_id}`, { method: "DELETE" });
-      members.reload();
-    } catch (err) {
-      setError(msg(err));
-    }
-  }
-
-  async function cancelInvite(i: Invite) {
-    if (!(await confirm({ title: "Cancel this invite?", text: `The link sent to ${i.email} stops working.`, yes: "Cancel invite", no: "Keep it", danger: true }))) return;
-    setError(null);
-    try {
-      await authed(`/v1/orgs/${orgId}/invites/${i.id}`, { method: "DELETE" });
-      invites.reload();
-    } catch (err) {
-      setError(msg(err));
-    }
-  }
-
-  return (
-    <section className="card settings-list">
-      <div className="settings-block">
-        <h2>Workspace name</h2>
-        <p className="muted small">Your domains, keys and emails belong to it.</p>
-        {owner ? (
-          <form className="combo" onSubmit={rename} noValidate>
-            <input className="combo-input" value={name} onChange={(e) => setName(e.target.value)} aria-label="Workspace name" maxLength={200} />
-            <button type="submit" className="btn btn-primary btn-sm" disabled={busy === "name"}>{busy === "name" ? "Saving..." : "Save"}</button>
-          </form>
-        ) : (
-          <b className="settings-value">{orgName}</b>
-        )}
-      </div>
-
-      <div className="settings-block">
-        <h2>People</h2>
-        {!members.data && !members.error && <SkelText lines={2} />}
-        {members.error && <p className="empty">{members.error}</p>}
-        {members.data && (
-          <ul className="people">
-            {members.data.data.map((m) => (
-              <li key={m.human_id}>
-                <Avatar name={m.name || m.email} url={m.avatar_url} size={36} />
-                <span className="people-text">
-                  <b>{m.name || m.email}{m.human_id === meId && <span className="muted"> (you)</span>}</b>
-                  <span>{m.email}</span>
-                </span>
-                <span className="status">{m.role === "owner" ? "Owner" : "Member"}</span>
-                {owner && m.human_id !== meId && (
-                  <button type="button" className="btn btn-ghost btn-sm btn-danger-text" onClick={() => removeMember(m)}>Remove</button>
-                )}
-              </li>
-            ))}
-            {(invites.data?.data ?? []).map((i) => (
-              <li key={i.id} className="is-invite">
-                <span className="avatar people-pending" style={{ width: 36, height: 36 }} aria-hidden="true"><Icon icon={Mail01Icon} size={16} /></span>
-                <span className="people-text">
-                  <b>{i.email}</b>
-                  <span>Invited {shortDate(i.created_at)}</span>
-                </span>
-                <span className="status is-wait">Invited</span>
-                <button type="button" className="btn btn-ghost btn-sm btn-danger-text" onClick={() => cancelInvite(i)}>Cancel</button>
-              </li>
-            ))}
-          </ul>
-        )}
-        {owner && (
-          <form className="combo" onSubmit={invite} noValidate>
-            <span className="combo-lead"><Icon icon={UserAdd01Icon} size={18} /></span>
-            <input className="combo-input" type="email" value={email} onChange={(e) => setEmail(e.target.value)} placeholder="Invite by email" aria-label="Email to invite" autoComplete="off" />
-            <button type="submit" className="btn btn-primary btn-sm" disabled={busy === "invite"}>{busy === "invite" ? "Sending..." : "Invite"}</button>
-          </form>
-        )}
-      </div>
-      {note && <p className="settings-note">{note}</p>}
-      <AuthAlert message={error} />
-    </section>
-  );
+/** Two-step sign-in with an authenticator app (TOTP). */
+/** Saves backup codes as a text file. Built in the page; nothing is uploaded. */
+function downloadBackupCodes(codes: string[], email: string) {
+  const text = [
+    "MailX backup codes",
+    `Account: ${email}`,
+    `Made: ${new Date().toISOString().slice(0, 10)}`,
+    "",
+    "Each code works once. Use one if you lose your authenticator app.",
+    "",
+    ...codes,
+    "",
+  ].join("\n");
+  const url = URL.createObjectURL(new Blob([text], { type: "text/plain" }));
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = "mailx-backup-codes.txt";
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  window.setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
-/** Two-step sign-in with an authenticator app (TOTP). */
-function TwoStep({ on }: { on: boolean }) {
+function TwoStep({ on, email }: { on: boolean; email: string }) {
   const [setup, setSetup] = useState<{ secret: string; otpauth_uri: string; backup_codes: string[] } | null>(null);
+  const [saved, setSaved] = useState<string[] | null>(null);
   const [code, setCode] = useState("");
   const [disableCode, setDisableCode] = useState("");
   const [password, setPassword] = useState("");
@@ -412,6 +303,10 @@ function TwoStep({ on }: { on: boolean }) {
     setError(null);
     try {
       await authed("/v1/auth/mfa/confirm", { method: "POST", body: { code: code.trim() } });
+      // Two-step is on now: hand over the backup codes as a file right away.
+      const codes = setup?.backup_codes ?? [];
+      if (codes.length) downloadBackupCodes(codes, email);
+      setSaved(codes);
       setSetup(null);
       setCode("");
       await loadMe(true);
@@ -453,7 +348,7 @@ function TwoStep({ on }: { on: boolean }) {
           </h2>
           <p className="muted small">Ask for a code from an authenticator app when you sign in.</p>
         </div>
-        {!setup && !turningOff && (
+        {!setup && !turningOff && !saved && (
           on ? (
             <button type="button" className="btn btn-ghost btn-danger-text" onClick={() => setTurningOff(true)}>Turn off</button>
           ) : (
@@ -466,17 +361,15 @@ function TwoStep({ on }: { on: boolean }) {
         <div className="twostep">
           <ol className="twostep-steps">
             <li>
-              <b>Add MailX to your authenticator app.</b>
-              <span>Type this key in, or <a className="text-link" href={setup.otpauth_uri}>open it in the app</a> on this device.</span>
+              <b>Scan this with your authenticator app.</b>
+              <span>Google Authenticator, 1Password, Authy or any app that makes 6-digit codes.</span>
+              <QrCode text={setup.otpauth_uri} label="QR code to add MailX to your authenticator app" />
+              <span>Can't scan it? Copy this key into the app, or <a className="text-link" href={setup.otpauth_uri}>open it in the app</a> on this device.</span>
               <span className="secret"><code>{grouped(setup.secret)}</code><CopyButton text={setup.secret} what="key" /></span>
             </li>
             <li>
-              <b>Save your backup codes.</b>
-              <span>Each one works once if you lose your phone. You won't see them again.</span>
-              <span className="backup"><ul className="backup-codes">{setup.backup_codes.map((c) => <li key={c}><code>{c}</code></li>)}</ul><CopyButton text={setup.backup_codes.join("\n")} what="backup codes" /></span>
-            </li>
-            <li>
               <b>Enter the code your app shows.</b>
+              <span>We'll download your backup codes as soon as it's on.</span>
               <form className="combo" onSubmit={finish} noValidate>
                 <input className="combo-input" inputMode="numeric" autoComplete="one-time-code" maxLength={6} value={code} onChange={(e) => setCode(e.target.value.replace(/\D/g, ""))} placeholder="6-digit code" aria-label="Code from your app" />
                 <button type="submit" className="btn btn-primary btn-sm" disabled={busy}>{busy ? "Checking..." : "Turn on"}</button>
@@ -484,6 +377,18 @@ function TwoStep({ on }: { on: boolean }) {
             </li>
           </ol>
           <button type="button" className="text-link" onClick={() => { setSetup(null); setError(null); }}>Cancel</button>
+        </div>
+      )}
+
+      {saved && (
+        <div className="twostep">
+          <p className="settings-note">Two-step sign-in is on. Your backup codes were saved to your downloads as mailx-backup-codes.txt.</p>
+          <p className="muted small">Keep them somewhere safe. Each one works once if you lose your phone. You won't see them again after you leave this page.</p>
+          <span className="backup"><ul className="backup-codes">{saved.map((c) => <li key={c}><code>{c}</code></li>)}</ul><CopyButton text={saved.join("\n")} what="backup codes" /></span>
+          <div className="row-actions">
+            <button type="button" className="btn btn-ghost btn-sm" onClick={() => downloadBackupCodes(saved, email)}>Download again</button>
+            <button type="button" className="btn btn-primary btn-sm" onClick={() => setSaved(null)}>Done</button>
+          </div>
         </div>
       )}
 
@@ -557,7 +462,7 @@ function DeleteAccount({ email, hasPassword, mfaOn }: { email: string; hasPasswo
           <label className="field-label" htmlFor="delete-email">Type {email} to confirm</label>
           <input
             id="delete-email"
-            className="input"
+            className="field-plain"
             type="email"
             autoComplete="off"
             placeholder={email}
@@ -569,7 +474,7 @@ function DeleteAccount({ email, hasPassword, mfaOn }: { email: string; hasPasswo
               <label className="field-label" htmlFor="delete-password">Password</label>
               <input
                 id="delete-password"
-                className="input"
+                className="field-plain"
                 type="password"
                 autoComplete="current-password"
                 placeholder="Your password"
@@ -583,7 +488,7 @@ function DeleteAccount({ email, hasPassword, mfaOn }: { email: string; hasPasswo
               <label className="field-label" htmlFor="delete-mfa">Two-step code</label>
               <input
                 id="delete-mfa"
-                className="input"
+                className="field-plain"
                 type="text"
                 autoComplete="one-time-code"
                 placeholder="6-digit app code or backup code"

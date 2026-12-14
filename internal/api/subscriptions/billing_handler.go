@@ -143,6 +143,25 @@ type SubscriptionResponse struct {
 	AutoRenew        bool    `json:"auto_renew"`
 	CardOnFile       bool    `json:"card_on_file"`
 	CreditEmails     int64   `json:"credit_emails"`
+	// AutoTopUp is the org's automatic top-up rule (DEC-285).
+	AutoTopUp AutoTopUpJSON `json:"auto_topup"`
+}
+
+// AutoTopUpJSON is the wire shape of database.AutoTopUp. Amounts in US cents.
+type AutoTopUpJSON struct {
+	Enabled         bool  `json:"enabled"`
+	BelowCents      int64 `json:"below_cents"`
+	AmountCents     int64 `json:"amount_cents"`
+	MonthlyCapCents int64 `json:"monthly_cap_cents"`
+	SpentCents      int64 `json:"spent_cents"`
+	// Available is false when this server can't save cards (no
+	// MAILX_BILLING_MASTER_KEY), so it can never be turned on.
+	Available bool `json:"available"`
+}
+
+func (h *BillingHandler) autoTopUpJSON(a database.AutoTopUp) AutoTopUpJSON {
+	return AutoTopUpJSON{Enabled: a.Enabled, BelowCents: a.BelowCents, AmountCents: a.AmountCents,
+		MonthlyCapCents: a.MonthlyCapCents, SpentCents: a.SpentCents, Available: h.Cfg.AuthBox != nil}
 }
 
 // HandleSubscription returns an org's plan to any of its members.
@@ -177,7 +196,13 @@ func (h *BillingHandler) HandleSubscription(w http.ResponseWriter, r *http.Reque
 		httpx.WriteError(w, r, httpx.NewError(httpx.ErrInternal, "internal_error", "failed to load plan"))
 		return
 	}
-	resp := SubscriptionResponse{TenantID: tenantID, Plan: tp.Plan, Status: tp.Status, AutoRenew: rs.AutoRenew, CardOnFile: rs.CardOnFile, CreditEmails: tp.CreditEmails}
+	at, err := h.DB.GetAutoTopUp(r.Context(), tenantID, h.Now())
+	if err != nil {
+		httpx.WriteError(w, r, httpx.NewError(httpx.ErrInternal, "internal_error", "failed to load plan"))
+		return
+	}
+	resp := SubscriptionResponse{TenantID: tenantID, Plan: tp.Plan, Status: tp.Status, AutoRenew: rs.AutoRenew, CardOnFile: rs.CardOnFile, CreditEmails: tp.CreditEmails,
+		AutoTopUp: h.autoTopUpJSON(at)}
 	if tp.CurrentPeriodEnd != nil {
 		s := tp.CurrentPeriodEnd.UTC().Format(time.RFC3339)
 		resp.CurrentPeriodEnd = &s
@@ -360,4 +385,85 @@ func (h *BillingHandler) HandleAutoRenew(w http.ResponseWriter, r *http.Request)
 	}
 	h.Log.Info("billing_auto_renew_set", "tenant_id", req.TenantID, "auto_renew", rs.AutoRenew, "by_human_id", humanID)
 	httpx.WriteJSON(w, http.StatusOK, map[string]any{"tenant_id": req.TenantID, "auto_renew": rs.AutoRenew, "card_on_file": rs.CardOnFile})
+}
+
+type autoTopUpRequest struct {
+	TenantID        string `json:"tenant_id"`
+	Enabled         *bool  `json:"enabled"`
+	BelowCents      int64  `json:"below_cents"`
+	AmountCents     int64  `json:"amount_cents"`
+	MonthlyCapCents int64  `json:"monthly_cap_cents"`
+}
+
+// HandleAutoTopUp lets an org OWNER set automatic top-up (DEC-285). It never
+// charges: the background pass does, later, with the saved amount. Off by
+// default; turning it on needs pay as you go and a saved card.
+func (h *BillingHandler) HandleAutoTopUp(w http.ResponseWriter, r *http.Request) {
+	humanID, ok := httpx.HumanIDFromContext(r.Context())
+	if !ok {
+		httpx.WriteError(w, r, httpx.NewError(httpx.ErrAuthentication, "invalid_access_token", "missing or invalid access token"))
+		return
+	}
+	if !httpx.AcceptsJSONContentType(r.Header.Get("Content-Type")) {
+		httpx.WriteError(w, r, httpx.NewError(httpx.ErrUnsupportedMediaType, "unsupported_media_type", "Content-Type must be application/json"))
+		return
+	}
+	var req autoTopUpRequest
+	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, httpx.MaxBodyBytes))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&req); err != nil {
+		httpx.WriteError(w, r, httpx.NewError(httpx.ErrInvalidRequest, "invalid_json", "request body is not valid JSON"))
+		return
+	}
+	if req.TenantID == "" {
+		httpx.WriteError(w, r, httpx.NewError(httpx.ErrValidation, "invalid_tenant", "tenant_id is required"))
+		return
+	}
+	if req.Enabled == nil {
+		httpx.WriteError(w, r, httpx.NewError(httpx.ErrValidation, "invalid_auto_topup", "enabled (boolean) is required"))
+		return
+	}
+	isOwner, err := h.DB.IsTenantOwner(r.Context(), req.TenantID, humanID)
+	if err != nil {
+		httpx.WriteError(w, r, httpx.NewError(httpx.ErrInternal, "internal_error", "failed to check organization ownership"))
+		return
+	}
+	if !isOwner {
+		httpx.WriteError(w, r, httpx.NewError(httpx.ErrForbidden, "not_org_owner", "only an organization owner can change automatic top-up"))
+		return
+	}
+	if *req.Enabled {
+		owner, err := h.DB.GetHuman(r.Context(), humanID)
+		if err != nil {
+			httpx.WriteError(w, r, httpx.NewError(httpx.ErrInternal, "internal_error", "failed to load account"))
+			return
+		}
+		if h.RequireEmailVerified && owner.EmailVerifiedAt == nil {
+			httpx.WriteError(w, r, httpx.NewError(httpx.ErrForbidden, "email_not_verified", "confirm your email to continue"))
+			return
+		}
+		if h.Cfg.AuthBox == nil {
+			httpx.WriteError(w, r, httpx.NewError(httpx.ErrTemporarilyUnavailable, "auto_topup_unavailable", "automatic top-up is not available on this server"))
+			return
+		}
+	}
+	at, err := h.DB.SetAutoTopUp(r.Context(), req.TenantID, *req.Enabled, req.BelowCents, req.AmountCents, req.MonthlyCapCents, h.Now())
+	switch {
+	case errors.Is(err, database.ErrAutoTopUpInvalid):
+		httpx.WriteError(w, r, httpx.NewError(httpx.ErrValidation, "invalid_auto_topup",
+			"below_cents must be $1 to $500 and less than amount_cents; amount_cents $10 to $1,000; monthly_cap_cents at least amount_cents and at most $5,000"))
+		return
+	case errors.Is(err, database.ErrAutoTopUpNoCard):
+		httpx.WriteError(w, r, httpx.NewError(httpx.ErrConflictType, "no_saved_card", "add emails once by card first, then turn on automatic top-up"))
+		return
+	case errors.Is(err, database.ErrNotFound):
+		httpx.WriteError(w, r, httpx.NewError(httpx.ErrNotFoundType, "organization_not_found", "organization not found"))
+		return
+	case err != nil:
+		httpx.WriteError(w, r, httpx.NewError(httpx.ErrInternal, "internal_error", "failed to update automatic top-up"))
+		return
+	}
+	h.Log.Info("billing_auto_topup_set", "tenant_id", req.TenantID, "enabled", at.Enabled, "below_cents", at.BelowCents,
+		"amount_cents", at.AmountCents, "monthly_cap_cents", at.MonthlyCapCents, "by_human_id", humanID)
+	httpx.WriteJSON(w, http.StatusOK, h.autoTopUpJSON(at))
 }
